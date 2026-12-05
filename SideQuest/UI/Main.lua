@@ -146,7 +146,7 @@ local RECRUITMENT_RULES_LINE = "Invite new players to the guild. Whoever brings 
 -- Why a drive recruit doesn't count (site DriveRecruitReason), as the site's drive page words it.
 local DRIVE_REASON_TEXT = {
     returning = "was in the guild before", own_alt = "inviter's own alt", left = "left during the week",
-    low_level = "below level 10", never_joined = "never joined",
+    low_level = "below level 10", never_joined = "never joined", officer = "invited by an officer",
 }
 local DRIVE_SHOWN_LEADERS, DRIVE_SHOWN_RECRUITS = 5, 8
 local DRIVE_LINE_HEIGHT = 14
@@ -228,7 +228,7 @@ local DISCORD_URL = "https://discord.gg/nwncP7H9Hh"
 local VIEW_AS_LABEL = { nonmember = "Non-member", member = "Member", officer = "Officer" }
 local VIEW_AS_ROLES = { "nonmember", "member", "officer" }
 
-local TABS = { "You", "Guild", "Crafters", "Market", "Raids", "Ledger", "News" }
+local TABS = { "You", "Guild", "Crafters", "Market", "Raids", "Ledger", "News", "Recruiting" }
 -- Internal tab keys (and SideQuestDB.ui.tab's saved value) stay as-is;
 -- TAB_LABELS only changes what's drawn on the tab button.
 local TAB_LABELS = { Raids = "Events" }
@@ -873,13 +873,14 @@ function UI.BuildMainFrame()
 
     -- PanelTabButtonTemplate placement: the first tab at (11, 2) under the
     -- frame's bottom-left, each next one 3 to the right of the last.
-    local prev
+    local MAIN_TAB_INSET, MAIN_TAB_GAP = 11, 3
+    local orderedTabs, prev = {}, nil
     for _, tabName in ipairs(allTabs) do
         local btn = UI.CreatePanelTab(main, TAB_LABELS[tabName] or tabName, false, tabName == OFFICER_TAB)
         if prev then
-            btn:SetPoint("LEFT", prev, "RIGHT", 3, 0)
+            btn:SetPoint("LEFT", prev, "RIGHT", MAIN_TAB_GAP, 0)
         else
-            btn:SetPoint("TOPLEFT", main, "BOTTOMLEFT", 11, 2)
+            btn:SetPoint("TOPLEFT", main, "BOTTOMLEFT", MAIN_TAB_INSET, 2)
         end
         prev = btn
         UI.SetPanelTabSelected(btn, false)
@@ -890,7 +891,15 @@ function UI.BuildMainFrame()
             btn:Hide() -- shown only for officers, see UI.RefreshOfficerVisibility
         end
         UI.tabButtons[tabName] = btn
+        orderedTabs[#orderedTabs + 1] = btn
     end
+    -- one more tab than the row was first designed for: narrow side padding to fit, same as Console's
+    -- sub-tab row (UI.FitTabRow does nothing once the row already fits inside the window).
+    function main.FitMainTabs()
+        UI.FitTabRow(orderedTabs, (main:GetWidth() or 0) - 2 * MAIN_TAB_INSET, MAIN_TAB_GAP)
+    end
+    main:HookScript("OnShow", main.FitMainTabs)
+    main:HookScript("OnSizeChanged", main.FitMainTabs)
 
     UI.BuildYouPanel(body)
     UI.BuildGuildPanel(body)
@@ -899,6 +908,7 @@ function UI.BuildMainFrame()
     UI.BuildRaidsPanel(body)
     UI.BuildLedgerPanel(body)
     UI.BuildNewsPanel(body)
+    UI.BuildRecruitingPanel(body)
     UI.BuildConsolePanel(body)
 
     main.viewAsBanner = createViewAsBanner(main)
@@ -1120,6 +1130,9 @@ function UI.RefreshOfficerVisibility()
             UI.ShowTab("You")
         end
     end
+    if UI.main and UI.main.FitMainTabs then
+        UI.main.FitMainTabs()
+    end
 
     local consolePanel = UI.panels and UI.panels[OFFICER_TAB]
     local debugBtn = consolePanel and consolePanel.subButtons and consolePanel.subButtons["Debug"]
@@ -1219,6 +1232,8 @@ function UI.ShowTab(tabName)
         UI.RefreshLedger()
     elseif tabName == "News" then
         UI.RefreshNews()
+    elseif tabName == "Recruiting" then
+        UI.RefreshRecruiting()
     elseif tabName == OFFICER_TAB then
         UI.RefreshConsole()
     end
@@ -3727,6 +3742,679 @@ SideQuest.On("SQ_ANNOUNCEMENT_RECEIVED", function(item)
 end)
 
 --------------------------------------------------------------------------
+-- RECRUITING tab: all-time stats, a drive picker, and for the selected
+-- drive a funnel, a daily invite/join chart and a recruiter leaderboard
+-- (contract GameImportRecruiting, SideQuest.Recruiting). The site already
+-- leaves officers and the Guild Master out of every drive and the
+-- all-time recruiters list, so there is nothing to filter here.
+--------------------------------------------------------------------------
+
+local RECRUITING_CONTENT_W = 756
+local RECRUITING_STATE_LABEL = { live = "Live", settling = "Settling", settled = "Settled" }
+local RECRUITING_STATE_COLOR = { live = C.online, settling = C.gold, settled = C.mist2 }
+local RECRUITING_TILES = {
+    { key = "drives", label = "Drives Run" },
+    { key = "invited", label = "Recruits Invited" },
+    { key = "joined", label = "Joined" },
+    { key = "qualified", label = "Qualified" },
+    { key = "wonCopper", label = "Gold Won" },
+}
+-- Funnel steps and their bar colours, faintest (least-qualified) to gold (qualified).
+local RECRUITING_FUNNEL_STEPS = {
+    { key = "invited", label = "Invited", color = C.mist2 },
+    { key = "joined", label = "Joined", color = C.mist },
+    { key = "counting", label = "Counting", color = C.goldDeep },
+    { key = "qualified", label = "Qualified", color = C.gold },
+}
+-- Leaderboard bar segments: qualified solid, counting lighter, joined-but-disqualified fainter,
+-- invited-only faintest.
+local RECRUITING_LEADER_SEGMENT_COLORS = {
+    { C.gold[1], C.gold[2], C.gold[3], 1 },
+    { C.gold[1], C.gold[2], C.gold[3], 0.55 },
+    { C.mist[1], C.mist[2], C.mist[3], 0.35 },
+    { C.mist2[1], C.mist2[2], C.mist2[3], 0.18 },
+}
+local RECRUITING_BAR_W, RECRUITING_BAR_H = 280, 14
+
+--- Whether `name` is in `list` (a drive's winners/paid, both plain inviter-name arrays).
+local function listHas(list, name)
+    for _, v in ipairs(list or {}) do
+        if v == name then
+            return true
+        end
+    end
+    return false
+end
+
+--- A stat tile: a big number over a tracked-caps label, a shade darker than the chamber behind it.
+local function createStatTile(parent)
+    local tile = CreateFrame("Frame", nil, parent)
+    local bg = tile:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(tile)
+    setColor(bg, C.night3)
+    local border = hairline(tile)
+    border:SetPoint("BOTTOMLEFT", tile, "BOTTOMLEFT")
+    border:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT")
+    local big = makeFontString(tile, FONT_DISPLAY, 18, C.gold, "CENTER")
+    big:SetPoint("TOP", 0, -12)
+    local label = makeFontString(tile, FONT_BODY, 10, C.mist2, "CENTER")
+    label:SetPoint("BOTTOM", 0, 8)
+    tile.big, tile.label = big, label
+    return tile
+end
+
+--- A drive's state as a small coloured chip (Live/Settling/Settled).
+local function createStateChip(parent)
+    local chip = CreateFrame("Frame", nil, parent)
+    chip:SetSize(64, 16)
+    local bg = chip:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(chip)
+    local label = makeFontString(chip, FONT_DISPLAY, 9, C.inkOnGold, "CENTER")
+    label:SetPoint("CENTER")
+    chip.bg, chip.label = bg, label
+    function chip:SetState(state)
+        setColor(bg, RECRUITING_STATE_COLOR[state] or C.mist2)
+        label:SetText(trackedCaps(RECRUITING_STATE_LABEL[state] or state or "?"))
+    end
+    return chip
+end
+
+--- A plain horizontal bar of `segCount` stacked segments over a night track, mouse-enabled for a hover tooltip.
+local function createBar(parent, width, height, segCount)
+    local bar = CreateFrame("Frame", nil, parent)
+    bar:SetSize(width, height)
+    bar:EnableMouse(true)
+    local track = bar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints(bar)
+    setColor(track, C.night3)
+    bar.segs = {}
+    for i = 1, segCount do
+        local seg = bar:CreateTexture(nil, "ARTWORK", nil, i)
+        seg:SetHeight(height)
+        bar.segs[i] = seg
+    end
+    return bar
+end
+
+--- Fills a bar's segments left to right; `parts` is an ordered list of { value = n, color = {r,g,b,a} },
+-- `scale` converts a value into pixels.
+local function setBarParts(bar, parts, scale)
+    local x = 0
+    for i, seg in ipairs(bar.segs) do
+        local part = parts[i]
+        local w = part and math.max(0, math.floor((part.value or 0) * scale + 0.5)) or 0
+        seg:ClearAllPoints()
+        if w > 0 then
+            seg:SetWidth(w)
+            seg:SetPoint("LEFT", bar, "LEFT", x, 0)
+            setColor(seg, part.color)
+            seg:Show()
+        else
+            seg:Hide()
+        end
+        x = x + w
+    end
+end
+
+local function showHoverTooltip(frame, text)
+    frame:SetScript("OnEnter", function()
+        if GameTooltip then
+            GameTooltip:SetOwner(frame, "ANCHOR_TOP")
+            GameTooltip:SetText(text)
+            GameTooltip:Show()
+        end
+    end)
+    frame:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+end
+
+--- A row of colour-swatch + label legend items, left to right; `items` is an ordered list of
+-- { color = {r,g,b,a}, text = "...", w = approxPixelWidth }.
+local function createLegendRow(parent, items)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(10)
+    local x = 0
+    for _, item in ipairs(items) do
+        local sw = row:CreateTexture(nil, "ARTWORK")
+        sw:SetSize(8, 8)
+        sw:SetPoint("LEFT", x, 0)
+        setColor(sw, item.color)
+        local label = makeFontString(row, FONT_BODY, 9, C.mist2, "LEFT")
+        label:SetPoint("LEFT", sw, "RIGHT", 4, 0)
+        label:SetText(item.text)
+        x = x + 12 + (item.w or 50) + 14
+    end
+    row:SetWidth(math.max(1, x - 14))
+    return row
+end
+
+--- Which 1-based day indices of an `n`-long daily array get a date label: every `step` days, always the first
+-- and last -- except when the automatic step's last mark would land right next to the final label (e.g. day 30
+-- of a 31-day drive sitting one column before day 31), in which case that mark is dropped so the two dates
+-- never overlap.
+local function dailyLabelIndices(n, step)
+    step = step or 5
+    local idx = {}
+    for i = 1, n, step do
+        idx[#idx + 1] = i
+    end
+    if idx[#idx] ~= n then
+        idx[#idx + 1] = n
+    end
+    if #idx >= 2 and (idx[#idx] - idx[#idx - 1]) < step then
+        table.remove(idx, #idx - 1)
+    end
+    local shown = {}
+    for _, i in ipairs(idx) do
+        shown[i] = true
+    end
+    return shown
+end
+
+local RECRUITING_DRIVE_CHIP_W, RECRUITING_DRIVE_CHIP_H, RECRUITING_DRIVE_CHIP_GAP = 182, 36, 8
+
+--- A compact drive-pick chip: title, then its dates and state word (coloured by state) on one line below,
+-- laid out in a wrapping grid so the picker stays short and the recruiter leaderboard below it needs no
+-- scrolling to reach.
+local function createDriveChip(parent)
+    local chip = CreateFrame("Button", nil, parent)
+    chip:SetSize(RECRUITING_DRIVE_CHIP_W, RECRUITING_DRIVE_CHIP_H)
+    local bg = chip:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(chip)
+    local title = makeFontString(chip, FONT_BODY, 11, C.ink, "LEFT")
+    title:SetPoint("TOPLEFT", 8, -5)
+    title:SetWidth(RECRUITING_DRIVE_CHIP_W - 16)
+    local meta = makeFontString(chip, FONT_BODY, 9, C.mist2, "LEFT")
+    meta:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
+    chip.bg, chip.title, chip.meta = bg, title, meta
+    return chip
+end
+
+--- A leaderboard/all-time row: a name, a bar and its numbers, created lazily and reused across refreshes.
+local function createRecruiterRow(parent, segCount)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(RECRUITING_CONTENT_W, 22)
+    row.name = makeFontString(row, FONT_BODY, 11, C.ink, "LEFT")
+    row.name:SetPoint("TOPLEFT", 0, -3)
+    row.name:SetWidth(170)
+    row.bar = createBar(row, RECRUITING_BAR_W, RECRUITING_BAR_H, segCount)
+    row.bar:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
+    row.numbers = makeFontString(row, FONT_BODY, 10, C.mist2, "LEFT")
+    row.numbers:SetPoint("LEFT", row.bar, "RIGHT", 8, 0)
+    return row
+end
+
+function UI.BuildRecruitingPanel(body)
+    local panel = CreateFrame("Frame", nil, body)
+    panel:SetAllPoints(body)
+    UI.panels.Recruiting = panel
+
+    local chamber = createChamber(panel, "SideQuestRecruitingChamber")
+    chamber:SetPoint("TOPLEFT", 12, -12)
+    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
+    createRibbon(chamber, "Recruiting")
+
+    local scroll, content = buildScroll(chamber.inner, -34)
+    chamber.scroll, chamber.content = scroll, content
+    panel.chamber = chamber
+
+    chamber.emptyText = makeFontString(content, FONT_BODY, 12, C.mist2, "LEFT")
+    chamber.emptyText:SetPoint("TOPLEFT")
+    chamber.emptyText:SetWidth(RECRUITING_CONTENT_W)
+    chamber.emptyText:SetWordWrap(true)
+    chamber.emptyText:Hide()
+
+    -- all-time stat tiles
+    chamber.tiles = {}
+    local tileW = math.floor((RECRUITING_CONTENT_W - 4 * 8) / 5)
+    for i, def in ipairs(RECRUITING_TILES) do
+        local tile = createStatTile(content)
+        tile:SetSize(tileW, 52)
+        tile:SetPoint("TOPLEFT", (i - 1) * (tileW + 8), 0)
+        tile.label:SetText(trackedCaps(def.label))
+        chamber.tiles[def.key] = tile
+    end
+
+    -- drive picker
+    chamber.drivesHeading = createSubHeading(content, "Drives")
+    chamber.drivesHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.driveRows = {}
+
+    -- selected drive: title/dates/chip, funnel, daily chart
+    chamber.selectedHeading = createSubHeading(content, "Selected Drive")
+    chamber.selectedHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.driveTitle = makeFontString(content, FONT_BODY, 13, C.ink, "LEFT")
+    chamber.driveChip = createStateChip(content)
+    chamber.driveMeta = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+
+    chamber.funnelHeading = createSubHeading(content, "Funnel")
+    chamber.funnelHeading:SetWidth(RECRUITING_CONTENT_W)
+    local funnel = CreateFrame("Frame", nil, content)
+    funnel:SetSize(RECRUITING_CONTENT_W, 70)
+    funnel.cols = {}
+    local funnelColW = math.floor((RECRUITING_CONTENT_W - 3 * 16) / 4)
+    for i, step in ipairs(RECRUITING_FUNNEL_STEPS) do
+        local col = CreateFrame("Frame", nil, funnel)
+        col:SetSize(funnelColW, 70)
+        col:SetPoint("TOPLEFT", (i - 1) * (funnelColW + 16), 0)
+        local number = makeFontString(col, FONT_DISPLAY, 16, C.ink, "LEFT")
+        number:SetPoint("TOPLEFT", 0, 0)
+        local bar = createBar(col, funnelColW, 16, 1)
+        bar:SetPoint("TOPLEFT", number, "BOTTOMLEFT", 0, -6)
+        local label = makeFontString(col, FONT_BODY, 10, C.mist2, "LEFT")
+        label:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
+        label:SetText(trackedCaps(step.label))
+        col.number, col.bar = number, bar
+        funnel.cols[i] = col
+    end
+    chamber.funnel = funnel
+    chamber.funnelNote = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+    chamber.funnelNote:SetWidth(RECRUITING_CONTENT_W)
+    chamber.funnelNote:SetWordWrap(true)
+
+    -- daily chart
+    chamber.dailyHeading = createSubHeading(content, "Daily Invites & Joins")
+    chamber.dailyHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.dailyLegend = createLegendRow(content, {
+        { color = C.mist2, text = "Invites", w = 40 },
+        { color = C.gold, text = "Joins", w = 30 },
+    })
+    chamber.dailyLegend:SetPoint("RIGHT", chamber.dailyHeading, "RIGHT", 0, 0)
+    local dailyChart = CreateFrame("Frame", nil, content)
+    dailyChart:SetSize(RECRUITING_CONTENT_W, 152)
+    dailyChart.cols = {}
+    chamber.dailyChart = dailyChart
+    chamber.dailyMaxTick = makeFontString(dailyChart, FONT_BODY, 9, C.mist2, "LEFT")
+    chamber.dailyMaxTick:SetPoint("TOPLEFT", dailyChart, "TOPLEFT", 0, 0)
+    chamber.dailyEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+    chamber.dailyEmpty:SetWidth(RECRUITING_CONTENT_W)
+
+    -- this drive's recruiter leaderboard
+    chamber.leadersHeading = createSubHeading(content, "Drive Recruiters")
+    chamber.leadersHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.leadersLegend = createLegendRow(content, {
+        { color = RECRUITING_LEADER_SEGMENT_COLORS[1], text = "Qualified", w = 55 },
+        { color = RECRUITING_LEADER_SEGMENT_COLORS[2], text = "Counting", w = 50 },
+        { color = RECRUITING_LEADER_SEGMENT_COLORS[3], text = "Joined, out", w = 65 },
+        { color = RECRUITING_LEADER_SEGMENT_COLORS[4], text = "Invited only", w = 70 },
+    })
+    chamber.leaderRows = {}
+    chamber.leadersEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+    chamber.leadersEmpty:SetWidth(RECRUITING_CONTENT_W)
+
+    -- all-time top recruiters
+    chamber.allTimeHeading = createSubHeading(content, "All-Time Top Recruiters")
+    chamber.allTimeHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.allTimeRows = {}
+    chamber.allTimeEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+    chamber.allTimeEmpty:SetWidth(RECRUITING_CONTENT_W)
+
+    chamber.footnote = makeFontString(content, FONT_BODY_ITALIC, 10, C.mist2, "LEFT")
+    chamber.footnote:SetWidth(RECRUITING_CONTENT_W)
+    chamber.footnote:SetWordWrap(true)
+end
+
+function UI.RefreshRecruiting()
+    local panel = UI.panels and UI.panels.Recruiting
+    if not panel then
+        return
+    end
+    local chamber = panel.chamber
+    local Recruiting = SideQuest.Recruiting
+
+    if not Recruiting.EverReceived() then
+        for _, tile in pairs(chamber.tiles) do tile:Hide() end
+        chamber.drivesHeading:Hide()
+        for _, r in ipairs(chamber.driveRows) do r:Hide() end
+        chamber.selectedHeading:Hide()
+        chamber.driveTitle:Hide()
+        chamber.driveChip:Hide()
+        chamber.driveMeta:Hide()
+        chamber.funnelHeading:Hide()
+        chamber.funnel:Hide()
+        chamber.funnelNote:Hide()
+        chamber.dailyHeading:Hide()
+        chamber.dailyLegend:Hide()
+        chamber.dailyChart:Hide()
+        chamber.dailyEmpty:Hide()
+        chamber.leadersHeading:Hide()
+        chamber.leadersLegend:Hide()
+        for _, r in ipairs(chamber.leaderRows) do r:Hide() end
+        chamber.leadersEmpty:Hide()
+        chamber.allTimeHeading:Hide()
+        for _, r in ipairs(chamber.allTimeRows) do r:Hide() end
+        chamber.allTimeEmpty:Hide()
+        chamber.footnote:Hide()
+        chamber.emptyText:SetText("No recruiting data yet. It arrives from an officer's next site sync.")
+        chamber.emptyText:Show()
+        setScrollContentHeight(chamber.scroll, 40)
+        return
+    end
+    chamber.emptyText:Hide()
+    for _, tile in pairs(chamber.tiles) do tile:Show() end
+    chamber.drivesHeading:Show()
+    chamber.selectedHeading:Show()
+    chamber.driveTitle:Show()
+    chamber.allTimeHeading:Show()
+    chamber.footnote:Show()
+
+    local y = 0
+    local stats = Recruiting.AllTimeStats()
+    local tileValues = {
+        drives = tostring(stats.drives),
+        invited = tostring(stats.invited),
+        joined = string.format("%d (%d%%)", stats.joined, stats.joinedPct),
+        qualified = string.format("%d (%d%%)", stats.qualified, stats.qualifiedPct),
+        wonCopper = money(stats.wonCopper),
+    }
+    for _, def in ipairs(RECRUITING_TILES) do
+        chamber.tiles[def.key].big:SetText(tileValues[def.key])
+    end
+    y = y + 52 + 14
+
+    chamber.drivesHeading:ClearAllPoints()
+    chamber.drivesHeading:SetPoint("TOPLEFT", 0, -y)
+    y = y + 20
+
+    local drives = Recruiting.Drives()
+    for _, r in ipairs(chamber.driveRows) do r:Hide() end
+    if not panel.selectedDriveId then
+        local default = Recruiting.DefaultDrive()
+        panel.selectedDriveId = default and default.event_id
+    end
+    local chipCols = math.max(1, math.floor((RECRUITING_CONTENT_W + RECRUITING_DRIVE_CHIP_GAP)
+        / (RECRUITING_DRIVE_CHIP_W + RECRUITING_DRIVE_CHIP_GAP)))
+    for i, drive in ipairs(drives) do
+        local chip = chamber.driveRows[i]
+        if not chip then
+            chip = createDriveChip(chamber.content)
+            chip:SetScript("OnClick", function()
+                panel.selectedDriveId = chip.driveId
+                UI.RefreshRecruiting()
+            end)
+            chamber.driveRows[i] = chip
+        end
+        chip.driveId = drive.event_id
+        local col, gridRow = (i - 1) % chipCols, math.floor((i - 1) / chipCols)
+        chip:ClearAllPoints()
+        chip:SetPoint("TOPLEFT", col * (RECRUITING_DRIVE_CHIP_W + RECRUITING_DRIVE_CHIP_GAP),
+            -y - gridRow * (RECRUITING_DRIVE_CHIP_H + RECRUITING_DRIVE_CHIP_GAP))
+        setColor(chip.bg, (drive.event_id == panel.selectedDriveId) and C.royal or C.night3)
+        chip.title:SetText(drive.title or "Recruitment drive")
+        local stateColor = RECRUITING_STATE_COLOR[drive.state] or C.mist2
+        chip.meta:SetTextColor(stateColor[1], stateColor[2], stateColor[3], 1)
+        chip.meta:SetText(date("%b %d", drive.starts_at or now()) .. " - " .. date("%b %d", drive.ends_at or now())
+            .. "  --  " .. (RECRUITING_STATE_LABEL[drive.state] or drive.state or "?"))
+        chip:Show()
+    end
+    if #drives > 0 then
+        y = y + math.ceil(#drives / chipCols) * (RECRUITING_DRIVE_CHIP_H + RECRUITING_DRIVE_CHIP_GAP)
+            - RECRUITING_DRIVE_CHIP_GAP
+    end
+    y = y + 14
+
+    local selectedDrive = Recruiting.FindDrive(panel.selectedDriveId) or Recruiting.DefaultDrive()
+    chamber.selectedHeading:ClearAllPoints()
+    chamber.selectedHeading:SetPoint("TOPLEFT", 0, -y)
+    y = y + 20
+
+    chamber.driveTitle:ClearAllPoints()
+    chamber.driveTitle:SetPoint("TOPLEFT", 0, -y)
+    if not selectedDrive then
+        chamber.driveTitle:SetText("No drives have run yet.")
+        chamber.driveChip:Hide()
+        chamber.driveMeta:Hide()
+        chamber.leadersHeading:Hide()
+        chamber.leadersLegend:Hide()
+        chamber.leadersEmpty:Hide()
+        chamber.funnelHeading:Hide()
+        chamber.funnel:Hide()
+        chamber.funnelNote:Hide()
+        chamber.dailyHeading:Hide()
+        chamber.dailyLegend:Hide()
+        chamber.dailyChart:Hide()
+        chamber.dailyEmpty:Hide()
+        y = y + 20
+    else
+        chamber.driveTitle:SetText(selectedDrive.title or "Recruitment drive")
+        chamber.driveChip:ClearAllPoints()
+        chamber.driveChip:SetPoint("LEFT", chamber.driveTitle, "RIGHT", 10, 0)
+        chamber.driveChip:SetState(selectedDrive.state)
+        chamber.driveChip:Show()
+        y = y + 18
+        chamber.driveMeta:ClearAllPoints()
+        chamber.driveMeta:SetPoint("TOPLEFT", 0, -y)
+        chamber.driveMeta:SetText(date("%A %b %d", selectedDrive.starts_at or now()) .. " to "
+            .. date("%A %b %d", selectedDrive.ends_at or now()) .. "  --  prize " .. money(selectedDrive.prize_copper or 0))
+        chamber.driveMeta:Show()
+        y = y + 20
+
+        -- who recruited how many, first: the question this tab exists to answer
+        chamber.leadersHeading:Show()
+        chamber.leadersHeading:ClearAllPoints()
+        chamber.leadersHeading:SetPoint("TOPLEFT", 0, -y)
+        y = y + 20
+        chamber.leadersLegend:ClearAllPoints()
+        chamber.leadersLegend:SetPoint("TOPLEFT", 0, -y)
+        local leaders = selectedDrive.leaders or {}
+        for _, r in ipairs(chamber.leaderRows) do r:Hide() end
+        if #leaders == 0 then
+            chamber.leadersLegend:Hide()
+            chamber.leadersEmpty:ClearAllPoints()
+            chamber.leadersEmpty:SetPoint("TOPLEFT", 0, -y)
+            chamber.leadersEmpty:SetText("No invites yet.")
+            chamber.leadersEmpty:Show()
+            y = y + 20
+        else
+            chamber.leadersLegend:Show()
+            y = y + 14
+            chamber.leadersEmpty:Hide()
+            local maxInvited = 1
+            for _, l in ipairs(leaders) do
+                maxInvited = math.max(maxInvited, l.invited or 0)
+            end
+            for i, leader in ipairs(leaders) do
+                local row = chamber.leaderRows[i]
+                if not row then
+                    row = createRecruiterRow(chamber.content, 4)
+                    chamber.leaderRows[i] = row
+                end
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", 0, -y)
+                local isWinner = listHas(selectedDrive.winners, leader.inviter)
+                local name = leader.member_name or displayName(leader.inviter)
+                if isWinner then
+                    name = name .. (selectedDrive.state == "settled" and " (won)" or " (leading)")
+                end
+                local nameColor = isWinner and C.gold or C.ink
+                row.name:SetTextColor(nameColor[1], nameColor[2], nameColor[3], 1)
+                row.name:SetText(name)
+                local parts = {
+                    { value = leader.qualified or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[1] },
+                    { value = leader.counting or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[2] },
+                    { value = math.max(0, (leader.joined or 0) - (leader.counting or 0) - (leader.qualified or 0)),
+                        color = RECRUITING_LEADER_SEGMENT_COLORS[3] },
+                    { value = math.max(0, (leader.invited or 0) - (leader.joined or 0)),
+                        color = RECRUITING_LEADER_SEGMENT_COLORS[4] },
+                }
+                setBarParts(row.bar, parts, RECRUITING_BAR_W / maxInvited)
+                showHoverTooltip(row.bar, string.format("%d qualified, %d counting, %d joined, %d invited",
+                    leader.qualified or 0, leader.counting or 0, leader.joined or 0, leader.invited or 0))
+                local extra = ""
+                if selectedDrive.state == "settled" and isWinner then
+                    extra = listHas(selectedDrive.paid, leader.inviter) and "  --  Paid" or "  --  Owed"
+                end
+                row.numbers:SetText(string.format("%d qualified \194\183 %d counting \194\183 %d invited%s",
+                    leader.qualified or 0, leader.counting or 0, leader.invited or 0, extra))
+                row:Show()
+                y = y + 22
+            end
+        end
+        y = y + 14
+
+        chamber.funnelHeading:Show()
+        chamber.funnelHeading:ClearAllPoints()
+        chamber.funnelHeading:SetPoint("TOPLEFT", 0, -y)
+        y = y + 20
+        local funnelData = Recruiting.DriveFunnel(selectedDrive)
+        local maxVal = math.max(1, funnelData.invited)
+        chamber.funnel:ClearAllPoints()
+        chamber.funnel:SetPoint("TOPLEFT", 0, -y)
+        chamber.funnel:Show()
+        for i, step in ipairs(RECRUITING_FUNNEL_STEPS) do
+            local col = chamber.funnel.cols[i]
+            local val = funnelData[step.key] or 0
+            col.number:SetText(tostring(val))
+            setBarParts(col.bar, { { value = val, color = step.color } }, col.bar:GetWidth() / maxVal)
+            showHoverTooltip(col.bar, string.format("%s: %d", step.label, val))
+        end
+        y = y + 70 + 6
+        chamber.funnelNote:ClearAllPoints()
+        chamber.funnelNote:SetPoint("TOPLEFT", 0, -y)
+        chamber.funnelNote:SetText(string.format("%d disqualified (%d invited by an officer, so they can't count).",
+            funnelData.disqualified, funnelData.officer))
+        chamber.funnelNote:Show()
+        y = y + 14 + 14
+
+        chamber.dailyHeading:Show()
+        chamber.dailyHeading:ClearAllPoints()
+        chamber.dailyHeading:SetPoint("TOPLEFT", 0, -y)
+        y = y + 20
+        local invites, joins = selectedDrive.daily_invites or {}, selectedDrive.daily_joins or {}
+        if #invites == 0 then
+            chamber.dailyLegend:Hide()
+            chamber.dailyChart:Hide()
+            chamber.dailyEmpty:ClearAllPoints()
+            chamber.dailyEmpty:SetPoint("TOPLEFT", 0, -y)
+            chamber.dailyEmpty:SetText("No days recorded for this drive yet.")
+            chamber.dailyEmpty:Show()
+            y = y + 20
+        else
+            chamber.dailyLegend:Show()
+            chamber.dailyEmpty:Hide()
+            chamber.dailyChart:ClearAllPoints()
+            chamber.dailyChart:SetPoint("TOPLEFT", 0, -y)
+            chamber.dailyChart:Show()
+            local maxDaily = 1
+            for i = 1, #invites do
+                maxDaily = math.max(maxDaily, invites[i] or 0, joins[i] or 0)
+            end
+            chamber.dailyMaxTick:SetText(tostring(maxDaily))
+            local TICK_H, barMaxH = 12, 96
+            local colW = RECRUITING_CONTENT_W / #invites
+            local todayIndex = Recruiting.DriveTodayIndex(selectedDrive, now())
+            local labeled = dailyLabelIndices(#invites, 5)
+            for i = 1, #invites do
+                local col = chamber.dailyChart.cols[i]
+                if not col then
+                    col = CreateFrame("Frame", nil, chamber.dailyChart)
+                    col:EnableMouse(true)
+                    local invBar = col:CreateTexture(nil, "ARTWORK")
+                    local joinBar = col:CreateTexture(nil, "ARTWORK", nil, 1)
+                    local dayLbl = makeFontString(col, FONT_BODY, 8, C.mist2, "CENTER")
+                    col.invBar, col.joinBar, col.dayLbl = invBar, joinBar, dayLbl
+                    chamber.dailyChart.cols[i] = col
+                end
+                col:SetSize(colW - 2, barMaxH + 16)
+                col:ClearAllPoints()
+                col:SetPoint("TOPLEFT", (i - 1) * colW, -TICK_H)
+                local invVal, joinVal = invites[i] or 0, joins[i] or 0
+                -- a live drive hasn't happened yet past today: show no bar at all for those days, instead of a
+                -- zero-height one indistinguishable from "measured, zero invites"
+                local isFuture = todayIndex and i > todayIndex
+                col.invBar:ClearAllPoints()
+                col.joinBar:ClearAllPoints()
+                if isFuture then
+                    col.invBar:Hide()
+                    col.joinBar:Hide()
+                else
+                    local invH = math.max(1, math.floor(invVal / maxDaily * barMaxH))
+                    local joinH = joinVal > 0 and math.max(1, math.floor(joinVal / maxDaily * barMaxH)) or 0
+                    col.invBar:SetSize(colW - 4, invH)
+                    col.invBar:SetPoint("BOTTOM", col, "BOTTOM", 0, 16)
+                    setColor(col.invBar, (i == todayIndex) and C.royal2 or C.mist2)
+                    col.invBar:Show()
+                    col.joinBar:SetSize(math.max(1, (colW - 4) * 0.5), joinH)
+                    col.joinBar:SetPoint("BOTTOM", col, "BOTTOM", 0, 16)
+                    setColor(col.joinBar, C.gold)
+                    col.joinBar:SetShown(joinH > 0)
+                end
+                col.dayLbl:ClearAllPoints()
+                col.dayLbl:SetPoint("BOTTOM", col, "BOTTOM", 0, 0)
+                col.dayLbl:SetText(labeled[i]
+                    and date("%b %d", (selectedDrive.starts_at or now()) + (i - 1) * 86400) or "")
+                showHoverTooltip(col, isFuture and date("%a %b %d (not yet)",
+                    (selectedDrive.starts_at or now()) + (i - 1) * 86400)
+                    or string.format("%s: %d invited, %d joined",
+                        date("%a %b %d", (selectedDrive.starts_at or now()) + (i - 1) * 86400), invVal, joinVal))
+                col:Show()
+            end
+            for i = #invites + 1, #chamber.dailyChart.cols do
+                chamber.dailyChart.cols[i]:Hide()
+            end
+            y = y + TICK_H + barMaxH + 16 + 14
+        end
+    end
+
+    chamber.allTimeHeading:ClearAllPoints()
+    chamber.allTimeHeading:SetPoint("TOPLEFT", 0, -y)
+    y = y + 20
+    local recruiters = Recruiting.Recruiters()
+    for _, r in ipairs(chamber.allTimeRows) do r:Hide() end
+    if #recruiters == 0 then
+        chamber.allTimeEmpty:ClearAllPoints()
+        chamber.allTimeEmpty:SetPoint("TOPLEFT", 0, -y)
+        chamber.allTimeEmpty:SetText("No recruiters yet.")
+        chamber.allTimeEmpty:Show()
+        y = y + 20
+    else
+        chamber.allTimeEmpty:Hide()
+        local maxQualified = 1
+        for _, r in ipairs(recruiters) do
+            maxQualified = math.max(maxQualified, r.qualified or 0)
+        end
+        for i, r in ipairs(recruiters) do
+            local row = chamber.allTimeRows[i]
+            if not row then
+                row = createRecruiterRow(chamber.content, 1)
+                chamber.allTimeRows[i] = row
+            end
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -y)
+            row.name:SetTextColor(C.ink[1], C.ink[2], C.ink[3], 1)
+            row.name:SetText(r.name or "?")
+            setBarParts(row.bar, { { value = r.qualified or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[1] } },
+                RECRUITING_BAR_W / maxQualified)
+            showHoverTooltip(row.bar, string.format("%d qualified of %d joined, %d invited", r.qualified or 0,
+                r.joined or 0, r.invited or 0))
+            local wins = r.wins or 0
+            if wins > 0 then
+                row.numbers:SetText(string.format("%d qualified \194\183 %d win%s \194\183 %s", r.qualified or 0,
+                    wins, wins == 1 and "" or "s", money(r.won_copper or 0)))
+            else
+                row.numbers:SetText(string.format("%d qualified", r.qualified or 0))
+            end
+            row:Show()
+            y = y + 22
+        end
+    end
+    y = y + 14
+
+    chamber.footnote:ClearAllPoints()
+    chamber.footnote:SetPoint("TOPLEFT", 0, -y)
+    local officerRecruits = Recruiting.OfficerRecruits()
+    local freshness = (SideQuestDB.recruitingAt or 0) > 0
+        and (" Last synced " .. date("%b %d, %H:%M", SideQuestDB.recruitingAt) .. ".") or ""
+    chamber.footnote:SetText("Officers and the Guild Master can't win, so they're left out. "
+        .. officerRecruits .. " recruit" .. (officerRecruits == 1 and "" or "s")
+        .. " were invited by officers." .. freshness)
+    y = y + 28
+
+    setScrollContentHeight(chamber.scroll, y)
+end
+
+--------------------------------------------------------------------------
 -- CONSOLE tab (officers/GMs only, gold-edged): sub-views, tabs chrome
 --------------------------------------------------------------------------
 
@@ -4919,7 +5607,9 @@ function UI.RefreshConsolePayouts()
             chamber.rows[i] = r
         end
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 0, -46 * (i - 1))
+        -- the Mail button is 20 tall against a 13pt title line at the row's own top; pin TOPLEFT 2px down so its
+        -- top edge clears the scroll frame's clip instead of poking 1px above row 1's title.
+        r:SetPoint("TOPLEFT", 0, -2 - 46 * (i - 1))
         r.titleText:SetText(tostring(row.title or "Recruitment drive") .. "  --  " .. displayName(row.inviter))
         r.metaText:SetText((row.recruits and #row.recruits or 0) .. " recruit(s): "
             .. table.concat(row.recruits or {}, ", "))
@@ -4942,7 +5632,7 @@ function UI.RefreshConsolePayouts()
         end)
         r:Show()
     end
-    setScrollContentHeight(chamber.scroll, 46 * #rows)
+    setScrollContentHeight(chamber.scroll, 2 + 46 * #rows)
 end
 
 -- Bank sub-view: who has put what into the guild bank (Bank.Contributors, kept across syncs), then the log rows
@@ -5515,6 +6205,10 @@ end)
 SideQuest.On("SQ_EVENTS_UPDATED", function()
     if UI.activeTab == "You" then UI.RefreshYou() end
     if UI.activeTab == "Raids" then UI.RefreshRaids() end
+end)
+
+SideQuest.On("SQ_RECRUITING_UPDATED", function()
+    if UI.activeTab == "Recruiting" then UI.RefreshRecruiting() end
 end)
 
 SideQuest.On("SQ_IMPORT_APPLIED", function()

@@ -52,6 +52,7 @@ The full rules and prices are on the [Ledger page](https://sidequest-guild.com/l
 | Events | Upcoming events, how many have signed up for each role, and your own answer, then the last 30 days' past events with how many went. A recruitment drive stays listed until it ends and shows its rules, its leaderboard (qualified, potential and invited recruits per inviter) and each recruit's status instead of a sign-up. |
 | Ledger | Everyone's EP, GP and PR, then your own points history and loot. |
 | News | Guild announcements and recent activity. |
+| Recruiting | All-time recruiting stats, a drive picker and, for the selected drive, its funnel (invited, joined, counting, qualified, disqualified), a daily invite/join chart and a recruiter leaderboard with the winner marked; plus all-time top recruiters. Officers and the Guild Master can't win drives, so the site leaves them out everywhere here. |
 
 Click someone on the Guild tab to see their level, spec, item level, professions, Onyxia attunement, tracked
 reputations and cooldowns; whichever of item level, spec, professions and reputations the addon hasn't scanned live

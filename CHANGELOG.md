@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- A new Recruiting tab shows all-time recruiting stats, a drive picker, each selected drive's funnel, its daily invites and joins, and a recruiter leaderboard, plus all-time top recruiters
+
+### Fixed
+
+- Officers and the Guild Master can't win a recruitment drive or appear on its leaderboard, matching the site; a recruit they invite says "invited by an officer"
+- Console > Payouts' Mail button no longer clips its top edge
+
 ## v0.20.1 (2026-11-27)
 
 ### Fixed

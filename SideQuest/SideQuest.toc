@@ -26,6 +26,7 @@ Recorder.lua
 Loot.lua
 Standings.lua
 Events.lua
+Recruiting.lua
 Calendar.lua
 Roster.lua
 GuildLog.lua

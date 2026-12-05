@@ -1309,6 +1309,10 @@ local function newMockRegion(kind, name, parent, template)
 
     self.SetScrollChild = function(_, child) self.__scrollChild = child end
     self.GetScrollChild = function() return self.__scrollChild end
+    -- real ScrollFrames offset their scroll child's rendered position by this; the layout preview renders the
+    -- scrolled-down state by reading it back in resolveRect() (record.lua)
+    self.SetVerticalScroll = function(_, v) self.__vscroll = v end
+    self.GetVerticalScroll = function() return self.__vscroll or 0 end
 
     local text = ""
     self.SetText = function(_, t) text = t or "" end

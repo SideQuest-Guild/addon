@@ -240,3 +240,11 @@ files["tests/test_loot_council.lua"] = {
 files["tests/test_ui_loot_council.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
+
+files["tests/test_recruiting.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_ui_recruiting.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}

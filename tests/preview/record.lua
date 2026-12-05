@@ -579,6 +579,12 @@ local function resolveRect(obj) -- memoized, recursive on relativeTo/parent (cre
     else
         top = 0
     end
+    -- a ScrollFrame renders its scroll child shifted up by SetVerticalScroll(), same as real WoW; every
+    -- descendant positioned relative to the scroll child inherits this through the recursive resolveRect() calls
+    -- above, so setting it here is the single place a "scrolled down" preview scene needs to touch.
+    if obj.__parent and obj.__parent.__kind == "ScrollFrame" and obj.__parent.__scrollChild == obj then
+        top = top - (obj.__parent.__vscroll or 0)
+    end
 
     resolved[obj] = { left = left, top = top, width = width, height = height, anchor = anchors[1], sizedText = sizedText,
         invalid = invalid }
@@ -930,6 +936,24 @@ local function clipPathFor(r, clipRect)
     return string.format("clip-path:inset(%.1fpx %.1fpx %.1fpx %.1fpx);", insetTop, insetRight, insetBottom, insetLeft)
 end
 
+--- `r` (an already-resolved rect) clamped to its nearest scroll ancestor's clip rect, or nil if scrolled fully out
+-- of view. clipPathFor above only hides the invisible part visually (CSS clip-path); the stage's bounding box
+-- union must use this clamped extent too, or a tall scroll child scrolled up past the viewport inflates the
+-- stage with space that never actually renders, pushing the rest of the window down in the screenshot.
+local function visibleRectForBBox(obj, r)
+    local scrollAncestor = findScrollAncestor(obj)
+    if not scrollAncestor then
+        return r
+    end
+    local clip = resolveRect(scrollAncestor)
+    local top, bottom = math.max(r.top, clip.top), math.min(r.top + r.height, clip.top + clip.height)
+    local left, right = math.max(r.left, clip.left), math.min(r.left + r.width, clip.left + clip.width)
+    if bottom <= top or right <= left then
+        return nil
+    end
+    return { top = top, left = left, width = right - left, height = bottom - top }
+end
+
 local NON_VISUAL_KINDS = {
     MaskTexture = true, AnimationGroup = true, Animation = true,
     Alpha = true, Scale = true, Translate = true, Rotation = true,
@@ -970,11 +994,14 @@ local function emitView(name, root, width, height, scale)
     for _, obj in ipairs(descendants) do
         if not NON_VISUAL_KINDS[obj.__kind] then
             local r = resolveRect(obj)
-            local l, t = r.left - rootRect.left, r.top - rootRect.top
-            minLeft = math.min(minLeft, l)
-            minTop = math.min(minTop, t)
-            maxRight = math.max(maxRight, l + r.width)
-            maxBottom = math.max(maxBottom, t + r.height)
+            local vr = visibleRectForBBox(obj, r)
+            if vr then
+                local l, t = vr.left - rootRect.left, vr.top - rootRect.top
+                minLeft = math.min(minLeft, l)
+                minTop = math.min(minTop, t)
+                maxRight = math.max(maxRight, l + vr.width)
+                maxBottom = math.max(maxBottom, t + vr.height)
+            end
         end
     end
     local padLeft, padTop = -minLeft, -minTop
@@ -1252,6 +1279,115 @@ local VIEWS = {
     { name = "console-announce", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Announce") end },
     { name = "console-sync", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Sync") end },
     { name = "console-debug", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Debug") end },
+    { name = "recruiting-empty", setup = function()
+        SideQuestDB.recruiting = { drives = {}, recruiters = {}, officer_recruits = 0 }
+        SideQuestDB.recruitingAt = 0
+        UI.ShowTab("Recruiting")
+        UI.RefreshRecruiting()
+    end },
+    { name = "recruiting", setup = function()
+        local function dailyArray(n, seedBase)
+            local out = {}
+            for i = 1, n do
+                out[i] = ((i + seedBase) % 5) + 1
+            end
+            return out
+        end
+        local function joinArray(invites)
+            local out = {}
+            for i, v in ipairs(invites) do
+                out[i] = math.max(0, math.floor(v * 0.6))
+            end
+            return out
+        end
+        local liveInvites = dailyArray(31, 0)
+        local springInvites, summerInvites = dailyArray(15, 1), dailyArray(15, 2)
+        local drives = {
+            { event_id = "drv-spring", title = "Spring Drive", starts_at = WowStub.time - 60 * 86400,
+                ends_at = WowStub.time - 46 * 86400, settles_at = WowStub.time - 39 * 86400,
+                prize_copper = 100000, state = "settled",
+                totals = { invited = 10, joined = 7, counting = 0, qualified = 3, disqualified = 7, officer = 1 },
+                leaders = {
+                    { inviter = "Demo2-Whitemane", invited = 5, joined = 4, counting = 0, qualified = 2,
+                        disqualified = 3 },
+                    { inviter = "Demo3-Whitemane", invited = 3, joined = 2, counting = 0, qualified = 1,
+                        disqualified = 2 },
+                    { inviter = "Demo4-Whitemane", invited = 2, joined = 1, counting = 0, qualified = 0,
+                        disqualified = 2 },
+                },
+                winners = { "Demo2-Whitemane" }, paid = { "Demo2-Whitemane" },
+                daily_invites = springInvites, daily_joins = joinArray(springInvites) },
+            { event_id = "drv-summer", title = "Summer Drive", starts_at = WowStub.time - 20 * 86400,
+                ends_at = WowStub.time - 6 * 86400, settles_at = WowStub.time + 1 * 86400,
+                prize_copper = 100000, state = "settling",
+                totals = { invited = 8, joined = 6, counting = 2, qualified = 2, disqualified = 2, officer = 0 },
+                leaders = {
+                    { inviter = "Demo5-Whitemane", invited = 4, joined = 3, counting = 1, qualified = 1,
+                        disqualified = 1 },
+                    { inviter = "Demo6-Whitemane", invited = 4, joined = 3, counting = 1, qualified = 1,
+                        disqualified = 1 },
+                },
+                winners = { "Demo5-Whitemane", "Demo6-Whitemane" }, paid = {},
+                daily_invites = summerInvites, daily_joins = joinArray(summerInvites) },
+            -- a full 31-day drive (the contract's cap), live with today partway through, to exercise both the
+            -- chart's full width and the "days after today render empty" rule
+            { event_id = "drv-autumn", title = "Autumn Drive", starts_at = WowStub.time - 15 * 86400,
+                ends_at = WowStub.time + 15 * 86400, settles_at = WowStub.time + 22 * 86400,
+                prize_copper = 100000, state = "live",
+                totals = { invited = 9, joined = 5, counting = 4, qualified = 1, disqualified = 1, officer = 1 },
+                leaders = {
+                    { inviter = "Demo7-Whitemane", invited = 5, joined = 3, counting = 2, qualified = 1,
+                        disqualified = 0 },
+                    { inviter = "Demo8-Whitemane", invited = 4, joined = 2, counting = 2, qualified = 0,
+                        disqualified = 1 },
+                },
+                winners = { "Demo7-Whitemane" }, paid = {},
+                daily_invites = liveInvites, daily_joins = joinArray(liveInvites) },
+        }
+        SideQuestDB.recruiting = {
+            drives = drives,
+            recruiters = {
+                { name = "Demo2", characters = { "Demo2-Whitemane" }, drives = 2, invited = 9, joined = 6,
+                    qualified = 3, wins = 1, won_copper = 100000 },
+                { name = "Demo7", characters = { "Demo7-Whitemane" }, drives = 1, invited = 5, joined = 3,
+                    qualified = 1, wins = 0, won_copper = 0 },
+                { name = "Demo5", characters = { "Demo5-Whitemane" }, drives = 1, invited = 4, joined = 3,
+                    qualified = 1, wins = 1, won_copper = 50000 },
+                { name = "Demo6", characters = { "Demo6-Whitemane" }, drives = 1, invited = 4, joined = 3,
+                    qualified = 1, wins = 1, won_copper = 50000 },
+                { name = "Demo3", characters = { "Demo3-Whitemane" }, drives = 1, invited = 3, joined = 2,
+                    qualified = 1, wins = 0, won_copper = 0 },
+                { name = "Demo8", characters = { "Demo8-Whitemane" }, drives = 1, invited = 4, joined = 2,
+                    qualified = 0, wins = 0, won_copper = 0 },
+                { name = "Demo4", characters = { "Demo4-Whitemane" }, drives = 1, invited = 2, joined = 1,
+                    qualified = 0, wins = 0, won_copper = 0 },
+                { name = "Demo9", characters = { "Demo9-Whitemane" }, drives = 1, invited = 1, joined = 0,
+                    qualified = 0, wins = 0, won_copper = 0 },
+            },
+            officer_recruits = 2,
+        }
+        SideQuestDB.recruitingAt = WowStub.time - 300
+        UI.ShowTab("Recruiting")
+        UI.RefreshRecruiting()
+    end },
+    -- scrolled states of the same seeded data above, to check the content below the fold (the daily chart, both
+    -- leaderboards and the footnote) without a real game client's scroll wheel
+    { name = "recruiting-scrolled", setup = function()
+        UI.ShowTab("Recruiting")
+        UI.RefreshRecruiting()
+        local chamber = UI.panels.Recruiting.chamber
+        local viewportH = 367 -- buildScroll's resolved clip height at the default 860x560 window
+        local total = chamber.content:GetHeight() or 0
+        chamber.scroll:SetVerticalScroll(math.max(0, (total - viewportH) / 2))
+    end },
+    { name = "recruiting-bottom", setup = function()
+        UI.ShowTab("Recruiting")
+        UI.RefreshRecruiting()
+        local chamber = UI.panels.Recruiting.chamber
+        local viewportH = 367
+        local total = chamber.content:GetHeight() or 0
+        chamber.scroll:SetVerticalScroll(math.max(0, total - viewportH))
+    end },
     -- last: it swaps the imported events for a running recruitment drive (leaderboard, potential recruits)
     { name = "raids-drive", setup = function()
         SideQuestDB.events = {

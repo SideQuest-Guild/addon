@@ -27,6 +27,9 @@ function Standings.LoadFromImport(payload)
     if payload.events then
         SideQuest.Events.Load(payload.events, payload.past_events, payload.generated_at)
     end
+    if payload.recruiting then
+        SideQuest.Recruiting.Load(payload.recruiting, payload.generated_at)
+    end
 end
 
 --- Sum of not-yet-exported-or-cleared award amounts per character, split by
@@ -88,13 +91,14 @@ function Standings.BroadcastAfterImport()
     if not SideQuest.IsOfficer() then
         return
     end
-    -- events ride along so members never need an import string; older
-    -- members' addons read only generated_at/rows and ignore the rest
+    -- events and recruiting ride along so members never need an import string; older members' addons read only
+    -- generated_at/rows and ignore the rest
     local payload = {
         generated_at = SideQuestDB.standings.generated_at,
         rows = SideQuestDB.standings.rows,
         events = SideQuestDB.events,
         past_events = SideQuestDB.pastEvents,
+        recruiting = SideQuestDB.recruiting,
     }
     local json = SideQuestJSON.encode(payload)
     SideQuest.Comm.BroadcastStandings(json)
@@ -161,6 +165,10 @@ SideQuest.On("SQ_COMM_MESSAGE", function(msgType, payload, sender)
         if type(data.events) == "table" and generatedAt > (SideQuestDB.eventsAt or 0) then
             SideQuest.Events.Load(data.events, type(data.past_events) == "table" and data.past_events or nil,
                 generatedAt)
+        end
+        -- an officer on an addon that predates recruiting sharing sends none: keep ours
+        if type(data.recruiting) == "table" and generatedAt > (SideQuestDB.recruitingAt or 0) then
+            SideQuest.Recruiting.Load(data.recruiting, generatedAt)
         end
     end
 end)
