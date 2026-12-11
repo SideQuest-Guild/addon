@@ -372,6 +372,38 @@ function GetInstanceInfo()
 end
 
 --------------------------------------------------------------------------
+-- Combat logging (CombatLogging.lua): LoggingCombat()/GetCVar/SetCVar.
+-- refuseStartCalls counts down on every LoggingCombat(true) call that the
+-- simulated client silently ignores (its own restriction for a few
+-- seconds after a loading screen), so a test can make a start take N
+-- retries to confirm, or never confirm at all.
+--------------------------------------------------------------------------
+
+WowStub.combatLog = { on = false, cvar = { advancedCombatLogging = "0" }, setCalls = 0, refuseStartCalls = 0 }
+
+function LoggingCombat(on)
+    if on == nil then
+        return WowStub.combatLog.on
+    end
+    WowStub.combatLog.setCalls = WowStub.combatLog.setCalls + 1
+    if on and WowStub.combatLog.refuseStartCalls > 0 then
+        WowStub.combatLog.refuseStartCalls = WowStub.combatLog.refuseStartCalls - 1
+        return WowStub.combatLog.on
+    end
+    WowStub.combatLog.on = on and true or false
+    return WowStub.combatLog.on
+end
+
+function GetCVar(name)
+    return WowStub.combatLog.cvar[name]
+end
+
+function SetCVar(name, value)
+    WowStub.combatLog.cvar[name] = tostring(value)
+    return true
+end
+
+--------------------------------------------------------------------------
 -- Loot
 --------------------------------------------------------------------------
 

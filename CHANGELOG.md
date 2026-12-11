@@ -5,6 +5,7 @@
 ### New
 
 - A new Recruiting tab shows all-time recruiting stats, a drive picker, each selected drive's funnel, its daily invites and joins, and a recruiter leaderboard, plus all-time top recruiters
+- SideQuest turns on combat logging the moment you enter a raid, so a pull review is ready seconds after a wipe or kill; `/sq log` shows its status, and Options > AddOns > SideQuest Guild can turn it off or extend it to 5-player dungeons
 
 ### Fixed
 

@@ -24,6 +24,7 @@ Data.lua
 SoftRes.lua
 Directory.lua
 Recorder.lua
+CombatLogging.lua
 Loot.lua
 Standings.lua
 Events.lua

@@ -113,6 +113,8 @@ local function resetAddon()
     WowStub.bankLogQueries = {}
     WowStub.currentGuildBankTab = 1
     WowStub.instance = { inInstance = false, instanceType = "none", instanceID = 0, difficultyID = 1 }
+    WowStub.combatLog = { on = false, cvar = { advancedCombatLogging = "0" }, setCalls = 0, refuseStartCalls = 0 }
+    SideQuest.CombatLogging.ResetState()
     WowStub.inRaid = false
     WowStub.raidCount = 0
     WowStub.professions = {}

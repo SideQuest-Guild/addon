@@ -80,6 +80,12 @@ If you can come to a raid but the group is full, type `/sq standby`. An officer 
 were there.
 
 ## Soft reserves
+SideQuest turns on combat logging for you the moment you enter a raid, so a pull review (replay, deaths, avoidable
+damage, boss timeline and coaching notes) is ready seconds after a wipe or kill -- nothing to type. It only switches
+the client's own log writer, the same thing typing `/combatlog` does, and never touches a session you started
+yourself. Turn it off, or also turn it on for 5-player dungeons, in Options > AddOns > SideQuest Guild, or see its
+status with `/sq log`.
+
 
 Before a PUG raid, its leader builds a soft reserve sheet on the website and shares the link so people can pick which
 drops they want. On any top-level tab click **Reserves**, paste the leader's `SQS1:` text there and click **Import**
@@ -209,6 +215,7 @@ it, Delete). Your guild rank needs the right to add guild events.
 | `/sq minimap` | everyone | Hides or shows the minimap button. |
 | `/sq options` | everyone | Opens the SideQuest settings panel (Options > AddOns > SideQuest Guild). |
 | `/sq scale <0.75-2>` | everyone | Makes the window bigger or smaller (1.25 by default); `/sq scale reset` goes back. |
+| `/sq log` | everyone | Combat logging status: on/off, Advanced Combat Logging on/off, who started it. |
 | `/sq export` | officers | Makes the text to paste into the website. |
 | `/sq export clear` | officers | Clears what was sent, once the website has accepted it. |
 | `/sq import` | officers | Loads points and events from the website. |
@@ -287,6 +294,9 @@ CallbackHandler-1.0 (BSD) and LibDataBroker-1.1 (public domain). They're copied 
 LibDBIcon's trunk on CurseForge, and luacheck skips them. To update them, copy the new files over.
 
 `tests/preview/` draws every tab and popup as an image so you can check the layout without the game. See
+`CombatLogging.lua`'s start/retry schedule and state tracking are adapted from
+[FangYuanWoW/forever-logs-companion](https://github.com/FangYuanWoW/forever-logs-companion) (MIT).
+
 [tests/preview/README.md](tests/preview/README.md).
 
 ### Releasing

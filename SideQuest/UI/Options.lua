@@ -94,6 +94,18 @@ function Options.Register()
     Settings.CreateCheckbox(category, motionSetting,
         "Skips the window-open, tab-crossfade, wax seal and toast animations.")
 
+    -- Auto combat logging (CombatLogging.lua): starts the Advanced Combat Log in raids (and, optionally,
+    -- 5-player dungeons) for after-pull reviews.
+    local autoLogSetting = Settings.RegisterAddOnSetting(category, "SIDEQUEST_AUTO_COMBAT_LOG", "autoCombatLog",
+        SideQuestDB.settings, Settings.VarType.Boolean, "Start combat logging in raids (for pull reviews)", true)
+    Settings.CreateCheckbox(category, autoLogSetting,
+        "Turns on Advanced Combat Logging and starts /combatlog automatically when you enter a raid. Same as /sq log.")
+    local autoLogDungeonsSetting = Settings.RegisterAddOnSetting(category, "SIDEQUEST_AUTO_COMBAT_LOG_DUNGEONS",
+        "autoCombatLogDungeons", SideQuestDB.settings, Settings.VarType.Boolean,
+        "Also start combat logging in 5-player dungeons", false)
+    Settings.CreateCheckbox(category, autoLogDungeonsSetting,
+        "Off by default: most pull reviews are for raids, and dungeon runs log a lot more small fights.")
+
     -- Guild directory sharing: what this character publishes, same five switches as the You tab's Sharing
     -- checklist and /sq share.
     layout:AddInitializer(Settings.CreateElementInitializer("SettingsListSectionHeaderTemplate", {

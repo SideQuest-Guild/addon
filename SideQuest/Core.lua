@@ -76,6 +76,9 @@ local function defaultDB()
             standingsBroadcastThrottle = 2, -- seconds between standings chunk sends
             reduceMotion = false, -- skip window-open/tab-crossfade/wax-seal/toast animation
             share = { prof = true, char = true, cd = true, market = true, stock = true }, -- directory.md
+            -- CombatLogging.lua: auto-start the Advanced Combat Log for pull reviews.
+            autoCombatLog = true, -- in raids
+            autoCombatLogDungeons = false, -- also in 5-player dungeons
         },
         -- Game import "prices" (contract "Game import"): item_id (number key) ->
         -- { p = unit_price, q = quantity, at = unix timestamp }, replaced wholesale

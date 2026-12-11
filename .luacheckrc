@@ -25,7 +25,7 @@ read_globals = {
     -- WoW client API used by the addon
     "CreateFrame", "UIParent", "GetServerTime", "GetTime", "GetNormalizedRealmName", "date",
     "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace", "UnitExists", "UnitIsPlayer", "IsInRaid", "IsInGroup",
-    "GetNumGroupMembers", "IsInInstance", "GetInstanceInfo",
+    "GetNumGroupMembers", "IsInInstance", "GetInstanceInfo", "LoggingCombat", "GetCVar", "SetCVar",
     "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
     "ConvertToRaid", "InviteUnit", "GetGuildInfo",
     "C_GuildInfo", "C_ChatInfo", "C_Item", "C_Timer", "Enum", "C_Calendar", "C_DateAndTime",
@@ -87,6 +87,7 @@ files["tests/wowstub.lua"] = {
         "IsInRaid", "IsInGroup", "GetNumGroupMembers", "GetNormalizedRealmName",
         "issecretvalue", "C_GuildInfo", "GetGuildInfo", "IsInInstance",
         "GetInstanceInfo", "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
+        "LoggingCombat", "GetCVar", "SetCVar",
         "C_Item", "ConvertToRaid", "InviteUnit", "Enum", "C_ChatInfo",
         "C_Timer", "CreateFrame", "UIParent", "DEFAULT_CHAT_FRAME",
         "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "C_TradeSkillUI",
@@ -254,5 +255,9 @@ files["tests/test_softres.lua"] = {
 }
 
 files["tests/test_ui_softres.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_combat_logging.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
