@@ -93,6 +93,10 @@ While you lead the raid, with "Announce reservers when loot drops" checked (on b
 reserved each dropped item to raid chat as it drops, and tells you locally when an epic has no reservers so you know
 to open it up for rolls. Hovering a reserved item anywhere also shows who reserved it.
 
+Under the sheet's name, a box holds the sheet's link and, if the leader opened a Discord group from the website, its
+invite: click it and press Ctrl+C to copy. **Post to raid** puts both in raid chat, and every Whisper button sends them
+too.
+
 ## What the addon shares
 
 SideQuest keeps a record of your character and shares it with the guild automatically: your professions and skill,

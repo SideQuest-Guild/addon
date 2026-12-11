@@ -1471,6 +1471,7 @@ for _, view in ipairs(VIEWS) do
     if view.name == "reserves" then
         SideQuest.SoftRes.Import({
             v = 1, code = "DEM0PREV", url = "https://sidequest-guild.com/softres/sheet/?id=DEM0PREV",
+            discord = "https://discord.gg/sQpUg7x",
             title = "Hyjal Summit PUG", raid = "Hyjal Summit", size = 20, reserves = 2, allow_double = true,
             locked = true, generated_at = "2026-12-11T02:00:00Z",
             items = {

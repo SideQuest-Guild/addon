@@ -37,6 +37,23 @@ return function(h)
         h.assertTrue(chamber.headerText:GetText():find("Locked", 1, true) ~= nil, "header shows locked")
     end)
 
+    h.test("Reserves tab: the link box holds the Discord invite and sheet link, and typing can't change it", function()
+        local chamber = open()
+        h.assertEq(chamber.linkBox:IsShown(), false, "hidden without a sheet")
+        SideQuest.SoftRes.Import({
+            v = 1, code = "DISC0002", url = "https://x/DISC0002", title = "Disc", raid = "Onyxia's Lair", size = 40,
+            reserves = 2, items = {}, hard_reserves = {}, entries = {}, discord = "https://discord.gg/xyz",
+        })
+        SideQuest.UI.RefreshReserves()
+        local text = chamber.linkBox:GetText()
+        h.assertTrue(chamber.linkBox:IsShown(), "shown with a sheet")
+        h.assertTrue(text:find("https://discord.gg/xyz", 1, true) == 1, "invite first")
+        h.assertTrue(text:find("https://x/DISC0002", 1, true) ~= nil, "then the sheet link")
+        chamber.linkBox:SetText("oops")
+        chamber.linkBox:GetScript("OnTextChanged")(chamber.linkBox, true)
+        h.assertEq(chamber.linkBox:GetText(), text, "typing puts the links back")
+    end)
+
     h.test("Reserves tab: an empty paste just focuses the box instead of clearing an import error onto it", function()
         local chamber = open()
         chamber.editBox:SetText("")

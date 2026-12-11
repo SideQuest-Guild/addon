@@ -3554,10 +3554,28 @@ function UI.BuildReservesPanel(body)
     local headerText = makeFontString(chamber.inner, FONT_BODY, 12, C.gold, "LEFT")
     headerText:SetPoint("TOPLEFT", announceCheck, "BOTTOMLEFT", 0, -12)
     headerText:SetWidth(520)
+    -- The sheet link (and Discord invite, when the leader opened one) in a box the leader can copy from, plus a
+    -- button that posts both to raid chat.
+    local linkBox = createLinkBox(chamber.inner, "")
+    linkBox:SetSize(400, 20)
+    linkBox:SetPoint("TOPLEFT", headerText, "BOTTOMLEFT", 0, -8)
+    linkBox:Hide()
+
+    local postLinksBtn = createButton(chamber.inner, "quiet", "Post to raid", 110, 20)
+    postLinksBtn:SetPoint("LEFT", linkBox, "RIGHT", 8, 0)
+    postLinksBtn:Hide()
+    postLinksBtn:SetScript("OnClick", function()
+        local sheet = SideQuest.SoftRes.ActiveSheet()
+        if not SideQuest.SoftRes.PostLinks(sheet) then
+            setStateText(importResult, "Join a group first.", true)
+        end
+    end)
+
     chamber.editBox, chamber.importBtn, chamber.importResult = editBox, importBtn, importResult
     chamber.announceCheck, chamber.headerText = announceCheck, headerText
+    chamber.linkBox, chamber.postLinksBtn = linkBox, postLinksBtn
 
-    local scroll, content = buildScroll(chamber.inner, -118)
+    local scroll, content = buildScroll(chamber.inner, -146)
     chamber.scroll, chamber.content = scroll, content
     chamber.mismatchRows, chamber.noReserveRows, chamber.reserveRows = {}, {}, {}
     panel.chamber = chamber
@@ -3585,6 +3603,8 @@ function UI.RefreshReserves()
 
     if not sheet then
         chamber.headerText:SetText("")
+        chamber.linkBox:Hide()
+        chamber.postLinksBtn:Hide()
         if not chamber.emptyText then
             chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 12, C.mist2, "LEFT")
             chamber.emptyText:SetPoint("TOPLEFT")
@@ -3600,6 +3620,13 @@ function UI.RefreshReserves()
     end
 
     chamber.headerText:SetText(formatSheetHeader(sheet))
+    local links = sheet.url or ""
+    if sheet.discord then
+        links = sheet.discord .. "  " .. links
+    end
+    chamber.linkBox:SetLinkText(links)
+    chamber.linkBox:SetShown(links ~= "")
+    chamber.postLinksBtn:Show()
 
     local _, noReserve, notInRaid = SoftRes.RosterCheck(sheet)
     local isLeader = SideQuest.IsGroupLeader()

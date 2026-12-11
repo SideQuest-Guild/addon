@@ -52,6 +52,7 @@ local function buildSheet(payload)
     return {
         code = payload.code,
         url = payload.url,
+        discord = type(payload.discord) == "string" and payload.discord ~= "" and payload.discord or nil,
         title = payload.title,
         raid = payload.raid,
         size = payload.size,
@@ -334,8 +335,24 @@ end
 -- fix their own entry without the leader typing anything.
 function SoftRes.WhisperText(sheet)
     local n = sheet.reserves or 2
-    return string.format("Soft reserves for %s -- reserve up to %d item%s: %s",
+    local text = string.format("Soft reserves for %s -- reserve up to %d item%s: %s",
         sheet.raid or sheet.title or "the raid", n, n == 1 and "" or "s", sheet.url or "")
+    if sheet.discord then
+        text = text .. " -- Discord: " .. sheet.discord
+    end
+    return text
+end
+
+--- Post the sheet link (and the Discord invite) to raid or party chat, for
+-- the Reserves tab's "Post to raid" button. Returns false outside a group.
+function SoftRes.PostLinks(sheet)
+    local channel = (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if not sheet or not channel or not send then
+        return false
+    end
+    send(SoftRes.WhisperText(sheet), channel)
+    return true
 end
 
 --------------------------------------------------------------------------

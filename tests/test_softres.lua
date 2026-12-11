@@ -251,6 +251,34 @@ return function(h)
         h.assertTrue(text:find("2", 1, true) ~= nil, "contains the reserve count")
     end)
 
+    h.test("A sheet's Discord invite rides along in whispers and the raid post; no invite, no Discord part", function()
+        h.resetAddon()
+        local payload = {
+            v = 1, code = "DISC0001", url = "https://x/DISC0001", title = "Disc", raid = "Onyxia's Lair", size = 40,
+            reserves = 1, items = {}, hard_reserves = {}, entries = {}, discord = "https://discord.gg/abc123",
+        }
+        SideQuest.SoftRes.Import(payload)
+        local sheet = SideQuest.SoftRes.ActiveSheet()
+        local text = SideQuest.SoftRes.WhisperText(sheet)
+        h.assertTrue(text:find("https://x/DISC0001", 1, true) ~= nil, "still carries the sheet link")
+        h.assertTrue(text:find("Discord: https://discord.gg/abc123", 1, true) ~= nil, "and the invite")
+
+        WowStub.chatLog = {}
+        WowStub.SetRaid({})
+        WowStub.inRaid = false
+        h.assertEq(SideQuest.SoftRes.PostLinks(sheet), false, "nothing to post to outside a group")
+        WowStub.SetRaid({ { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" } })
+        h.assertEq(SideQuest.SoftRes.PostLinks(sheet), true, "posts in a raid")
+        local posted = WowStub.chatLog[#WowStub.chatLog]
+        h.assertEq(posted.channel, "RAID", "to raid chat")
+        h.assertEq(posted.msg, text, "the same text the whispers use")
+
+        payload.discord = nil
+        SideQuest.SoftRes.Import(payload)
+        local plain = SideQuest.SoftRes.WhisperText(SideQuest.SoftRes.ActiveSheet())
+        h.assertEq(plain:find("Discord", 1, true), nil, "no Discord part without an invite")
+    end)
+
     h.test("Loot announce: posts reservers to raid chat once per item per loot source, hard reserves as HR, and no-SR epics print locally", function()
         h.resetAddon()
         local payload = {
