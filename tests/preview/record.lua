@@ -1268,6 +1268,7 @@ local VIEWS = {
         UI.RefreshMarketBrowse()
     end },
     { name = "raids", setup = function() UI.ShowTab("Raids") end },
+    { name = "reserves", setup = function() UI.ShowTab("Reserves") end },
     { name = "ledger", setup = function() UI.ShowTab("Ledger") end },
     { name = "news", setup = function() UI.ShowTab("News") end },
     { name = "console-raid-night", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Raid Night") end },
@@ -1466,6 +1467,31 @@ for _, view in ipairs(VIEWS) do
             { id = "aw3", kind = "gp", character = "Demo1-Whitemane", amount = 100, reason = "loot", note = "Demo Glory of the Defender", loot_id = "l1", at = WowStub.time - 900, voided = true },
         }
         UI.RefreshConsoleRaidNight()
+    end
+    if view.name == "reserves" then
+        SideQuest.SoftRes.Import({
+            v = 1, code = "DEM0PREV", url = "https://sidequest-guild.com/softres/sheet/?id=DEM0PREV",
+            title = "Hyjal Summit PUG", raid = "Hyjal Summit", size = 20, reserves = 2, allow_double = true,
+            locked = true, generated_at = "2026-12-11T02:00:00Z",
+            items = {
+                { id = 278202, name = "Dreampiercer", quality = 4, boss = "Bandalar" },
+                { id = 278217, name = "Wyr'raendor, the Rotcleaver", quality = 4, boss = "Ancient of Decay" },
+                { id = 278271, name = "Seed of Unreason", quality = 4, boss = "Ancient of Decay" },
+            },
+            hard_reserves = {},
+            entries = {
+                { name = "Demo2-Whitemane", class = "WARRIOR", items = { 278202 }, verified = true },
+                { name = "Demo3-Whitemane", class = "PRIEST", items = { 278271, 278271 }, verified = true },
+                { name = "Demo9", items = { 278217 }, verified = false }, -- typed, not a raid member
+            },
+        })
+        WowStub.SetRaid({
+            { name = "Demo2", realm = "Whitemane", class = "WARRIOR", guid = "Player-1-PREV0002" },
+            { name = "Demo3", realm = "Whitemane", class = "PRIEST", guid = "Player-1-PREV0003" },
+            { name = "Demo4", realm = "Whitemane", class = "MAGE", guid = "Player-1-PREV0004" },
+        })
+        WowStub.isGroupLeader = true
+        UI.RefreshReserves()
     end
     emit(view.name, UI.main, 860, 560, 1)
     emit(view.name .. "-064", UI.main, 860, 560, 0.64)

@@ -74,9 +74,29 @@ local function onItemTooltip(tooltip, data)
     if InCombatLockdown and InCombatLockdown() then
         return
     end
-    local Directory = SideQuest.Directory
     local itemId = data and SideQuest.Unsecret(data.id)
-    if not Directory or not itemId then
+    if not itemId then
+        return
+    end
+
+    local SoftRes = SideQuest.SoftRes
+    if SoftRes then
+        local sheet = SoftRes.ActiveSheet()
+        if sheet then
+            local reservers = SoftRes.Reservers(sheet, itemId)
+            if #reservers > 0 then
+                tooltip:AddLine("Soft reserved: " .. joinCapped(reservers, function(r)
+                    return shortName(r.character) .. (r.count > 1 and (" x" .. r.count) or "")
+                end), tipColor())
+                if tooltip.Show then
+                    tooltip:Show()
+                end
+            end
+        end
+    end
+
+    local Directory = SideQuest.Directory
+    if not Directory then
         return
     end
 

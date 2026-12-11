@@ -26,7 +26,7 @@ read_globals = {
     "CreateFrame", "UIParent", "GetServerTime", "GetTime", "GetNormalizedRealmName", "date",
     "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace", "UnitExists", "UnitIsPlayer", "IsInRaid", "IsInGroup",
     "GetNumGroupMembers", "IsInInstance", "GetInstanceInfo",
-    "GetNumLootItems", "GetLootSlotLink", "GiveMasterLoot",
+    "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
     "ConvertToRaid", "InviteUnit", "GetGuildInfo",
     "C_GuildInfo", "C_ChatInfo", "C_Item", "C_Timer", "Enum", "C_Calendar", "C_DateAndTime",
     -- Forever's chat/party calls (it has no InviteUnit/ChatFrame_SendTell/ConvertToRaid/IsRaidLeader globals)
@@ -86,7 +86,7 @@ files["tests/wowstub.lua"] = {
         "os", "date", "time",
         "IsInRaid", "IsInGroup", "GetNumGroupMembers", "GetNormalizedRealmName",
         "issecretvalue", "C_GuildInfo", "GetGuildInfo", "IsInInstance",
-        "GetInstanceInfo", "GetNumLootItems", "GetLootSlotLink", "GiveMasterLoot",
+        "GetInstanceInfo", "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
         "C_Item", "ConvertToRaid", "InviteUnit", "Enum", "C_ChatInfo",
         "C_Timer", "CreateFrame", "UIParent", "DEFAULT_CHAT_FRAME",
         "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "C_TradeSkillUI",
@@ -246,5 +246,13 @@ files["tests/test_recruiting.lua"] = {
 }
 
 files["tests/test_ui_recruiting.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_softres.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_ui_softres.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }

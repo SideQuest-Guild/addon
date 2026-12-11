@@ -79,6 +79,20 @@ guild rank can invite.
 If you can come to a raid but the group is full, type `/sq standby`. An officer approves it and you earn EP as if you
 were there.
 
+## Soft reserves
+
+Before a PUG raid, its leader builds a soft reserve sheet on the website and shares the link so people can pick which
+drops they want. On any top-level tab click **Reserves**, paste the leader's `SQS1:` text there and click **Import**
+(or type `/sq sr <the pasted text>`) -- no officer rank needed, since a PUG leader is just a member. The tab then
+shows the sheet's raid, how many items each person may reserve, and whether it's locked, plus three lists: **Not in
+raid / mistyped** (sheet entries that don't match anyone in your raid -- click **Use** on a close guess to tell
+SideQuest that's really them), **No reserve** (people in the raid who never reserved anything, each with a
+**Whisper** button, or whisper everyone at once), and the full reserves list, with double reserves marked `x2`.
+
+While you lead the raid, with "Announce reservers when loot drops" checked (on by default), SideQuest posts who
+reserved each dropped item to raid chat as it drops, and tells you locally when an epic has no reservers so you know
+to open it up for rolls. Hovering a reserved item anywhere also shows who reserved it.
+
 ## What the addon shares
 
 SideQuest keeps a record of your character and shares it with the guild automatically: your professions and skill,
@@ -184,6 +198,8 @@ it, Delete). Your guild rank needs the right to add guild events.
 |---|---|---|
 | `/sq` | everyone | Opens or closes the window. |
 | `/sq standby` | everyone | Asks to be on standby tonight. Officers in the raid add themselves. |
+| `/sq sr` | everyone | Opens the Reserves tab. |
+| `/sq sr <SQS1: string>` | everyone | Imports a pasted soft reserve sheet and opens Reserves. |
 | `/sq record` | officers | Starts or stops recording the raid you're in, same as the Raid Night tab's button. |
 | `/sq help` | everyone | Lists every command. |
 | `/sq minimap` | everyone | Hides or shows the minimap button. |

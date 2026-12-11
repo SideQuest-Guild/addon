@@ -8,9 +8,11 @@ local Codec = SideQuest.Codec
 
 local EXPORT_PREFIX = "SQX1:"
 local IMPORT_PREFIX = "SQI1:"
+local SR_PREFIX = "SQS1:"
 
 Codec.EXPORT_PREFIX = EXPORT_PREFIX
 Codec.IMPORT_PREFIX = IMPORT_PREFIX
+Codec.SR_PREFIX = SR_PREFIX
 
 local function arr(t)
     -- mark a Lua array table so SideQuestJSON always encodes it as `[]`,
@@ -334,6 +336,34 @@ function Codec.ExtractImport(text)
         return nil
     end
     return Codec.DecodeImport(token)
+end
+
+--- Soft reserves: "SQS1:" + base64(json) exactly like "SQI1:" (see
+--- Codec.EncodeImport/DecodeImport/ExtractImport); SideQuest.SoftRes decides
+--- whether the decoded payload's `v` is understood.
+function Codec.EncodeSR(payload)
+    local json = SideQuestJSON.encode(payload)
+    return SR_PREFIX .. SideQuestBase64.encode(json)
+end
+
+function Codec.DecodeSR(str)
+    if type(str) ~= "string" then
+        error("Codec.DecodeSR: expected string")
+    end
+    local b64 = str:match("^" .. SR_PREFIX .. "([A-Za-z0-9+/=]+)$")
+    if not b64 then
+        error("Codec.DecodeSR: missing/invalid SQS1: prefix")
+    end
+    local json = SideQuestBase64.decode(b64)
+    return SideQuestJSON.decode(json)
+end
+
+function Codec.ExtractSR(text)
+    local token = text:match(SR_PREFIX .. "[A-Za-z0-9+/=]+")
+    if not token then
+        return nil
+    end
+    return Codec.DecodeSR(token)
 end
 
 return Codec

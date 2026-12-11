@@ -21,6 +21,7 @@ Rules.lua
 Codec.lua
 Comm.lua
 Data.lua
+SoftRes.lua
 Directory.lua
 Recorder.lua
 Loot.lua

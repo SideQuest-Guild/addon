@@ -110,6 +110,10 @@ local function defaultDB()
         prepAnswers = {}, -- character -> prep report, cleared each time an officer opens a new PREP_Q
         -- ADDON_ACTION_BLOCKED/FORBIDDEN events + handler errors SQ.Fire swallows (Debug console view, GM-only).
         debug = { log = {} },
+        -- SoftRes.lua: pasted "SQS1:" soft reserve sheets (addon-contract.md). `sheets` keeps the last 5
+        -- imports newest first; `active` is the code of the one the Reserves view and loot announce use;
+        -- `aliases[code][typedNameLower]` remembers a leader-confirmed "not in raid" match for that sheet.
+        softres = { sheets = {}, active = nil, aliases = {}, announceLoot = true },
         ui = {
             pos = nil, width = nil, height = nil, scale = nil, tab = nil,
             -- LibDBIcon-1.0 reads and writes this table: degrees round the rim (0 = right), and hidden or not

@@ -228,7 +228,7 @@ local DISCORD_URL = "https://discord.gg/nwncP7H9Hh"
 local VIEW_AS_LABEL = { nonmember = "Non-member", member = "Member", officer = "Officer" }
 local VIEW_AS_ROLES = { "nonmember", "member", "officer" }
 
-local TABS = { "You", "Guild", "Crafters", "Market", "Raids", "Ledger", "News", "Recruiting" }
+local TABS = { "You", "Guild", "Crafters", "Market", "Raids", "Reserves", "Ledger", "News", "Recruiting" }
 -- Internal tab keys (and SideQuestDB.ui.tab's saved value) stay as-is;
 -- TAB_LABELS only changes what's drawn on the tab button.
 local TAB_LABELS = { Raids = "Events" }
@@ -906,6 +906,7 @@ function UI.BuildMainFrame()
     UI.BuildCraftersPanel(body)
     UI.BuildMarketPanel(body)
     UI.BuildRaidsPanel(body)
+    UI.BuildReservesPanel(body)
     UI.BuildLedgerPanel(body)
     UI.BuildNewsPanel(body)
     UI.BuildRecruitingPanel(body)
@@ -1228,6 +1229,8 @@ function UI.ShowTab(tabName)
         UI.RefreshMarket()
     elseif tabName == "Raids" then
         UI.RefreshRaids()
+    elseif tabName == "Reserves" then
+        UI.RefreshReserves()
     elseif tabName == "Ledger" then
         UI.RefreshLedger()
     elseif tabName == "News" then
@@ -3433,6 +3436,311 @@ function UI.RefreshRaids()
     elseif chamber.pastHeading then
         chamber.pastHeading:Hide()
     end
+    setScrollContentHeight(chamber.scroll, y)
+end
+
+--------------------------------------------------------------------------
+-- RESERVES tab: paste a site "SQS1:" soft reserve sheet, check it against
+-- the live raid roster (mistyped/missing names), whisper the missing, and
+-- see the full reserves list. Open to everyone -- a PUG leader is any
+-- member, not an officer -- so it lives as a top-level tab next to Raids
+-- rather than an officer-gated Console sub-view.
+--------------------------------------------------------------------------
+
+local function hexColor(color)
+    return string.format("%02x%02x%02x", math.floor((color[1] or 1) * 255 + 0.5),
+        math.floor((color[2] or 1) * 255 + 0.5), math.floor((color[3] or 1) * 255 + 0.5))
+end
+
+local function coloredCharacter(character, class, count)
+    local key = classKey(class)
+    local color = (key and CLASS_COLOR[key]) or C.ink
+    local label = displayName(character) .. ((count or 1) > 1 and (" x" .. count) or "")
+    return "|cff" .. hexColor(color) .. label .. "|r"
+end
+
+local function formatSheetHeader(sheet)
+    local lockedText = sheet.locked and "Locked" or "Open"
+    return string.format("%s -- %s (%d) -- %d SR%s each -- %s -- imported %s",
+        sheet.title or "Soft reserves", sheet.raid or "", sheet.size or 0,
+        sheet.reserves or 2, (sheet.reserves == 1) and "" or "s", lockedText,
+        date("%H:%M", sheet.imported_at or now()))
+end
+
+local function createMismatchRow(parent)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(540, 20)
+    row.nameText = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+    row.nameText:SetPoint("LEFT", 4, 0)
+    row.nameText:SetWidth(140)
+    row.suggestText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
+    row.suggestText:SetPoint("LEFT", row.nameText, "RIGHT", 10, 0)
+    row.suggestText:SetWidth(300)
+    row.useBtn = createButton(row, "quiet", "Use", 60, 18)
+    row.useBtn:SetPoint("RIGHT", 0, 0)
+    return row
+end
+
+local function createNoReserveRow(parent)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(540, 20)
+    row.nameRow = createNameRow(row, 12)
+    row.nameRow:SetPoint("LEFT", 4, 0)
+    row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
+    row.whisperBtn:SetPoint("RIGHT", 0, 0)
+    return row
+end
+
+local function createReserveRow(parent)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetSize(540, 16)
+    row.text = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+    row.text:SetPoint("LEFT", 4, 0)
+    row.text:SetWidth(530)
+    return row
+end
+
+function UI.BuildReservesPanel(body)
+    local panel = CreateFrame("Frame", nil, body)
+    panel:SetAllPoints(body)
+    panel:Hide()
+    UI.panels.Reserves = panel
+
+    local chamber = createChamber(panel, "SideQuestReservesChamber")
+    chamber:SetPoint("TOPLEFT", 12, -12)
+    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
+    createRibbon(chamber, "Reserves")
+
+    local editBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
+    editBox:SetSize(360, 20)
+    editBox:SetPoint("TOPLEFT", 14, -14)
+    editBox:SetAutoFocus(false)
+    skinEditBox(editBox, "Paste SQS1: soft reserve sheet")
+
+    local importBtn = createButton(chamber.inner, "primary", "Import", 90, 22)
+    importBtn:SetPoint("LEFT", editBox, "RIGHT", 8, 0)
+
+    local importResult = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
+    importResult:SetPoint("LEFT", importBtn, "RIGHT", 10, 0)
+    importResult:SetWidth(180)
+
+    local function runImport()
+        local text = (editBox:GetText() or ""):match("^%s*(.-)%s*$")
+        if text == "" then
+            editBox:SetFocus()
+            return
+        end
+        if SideQuest.SoftRes.ImportString(text) then
+            editBox:SetText("")
+            editBox:ClearFocus()
+            setStateText(importResult, "Imported.", false)
+        else
+            setStateText(importResult, "That isn't a soft reserve string -- see chat for why.", true)
+        end
+        UI.RefreshReserves()
+    end
+    importBtn:SetScript("OnClick", runImport)
+    editBox:SetScript("OnEnterPressed", runImport)
+
+    local announceCheck = createCheckbox(chamber.inner, 16)
+    announceCheck:SetPoint("TOPLEFT", editBox, "BOTTOMLEFT", 0, -10)
+    announceCheck:SetScript("OnClick", function()
+        SideQuestDB.softres.announceLoot = announceCheck:GetChecked() and true or false
+    end)
+    local announceLabel = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
+    announceLabel:SetPoint("LEFT", announceCheck, "RIGHT", 4, 0)
+    announceLabel:SetText("Announce reservers when loot drops")
+
+    local headerText = makeFontString(chamber.inner, FONT_BODY, 12, C.gold, "LEFT")
+    headerText:SetPoint("TOPLEFT", announceCheck, "BOTTOMLEFT", 0, -12)
+    headerText:SetWidth(520)
+    chamber.editBox, chamber.importBtn, chamber.importResult = editBox, importBtn, importResult
+    chamber.announceCheck, chamber.headerText = announceCheck, headerText
+
+    local scroll, content = buildScroll(chamber.inner, -118)
+    chamber.scroll, chamber.content = scroll, content
+    chamber.mismatchRows, chamber.noReserveRows, chamber.reserveRows = {}, {}, {}
+    panel.chamber = chamber
+end
+
+function UI.RefreshReserves()
+    local panel = UI.panels and UI.panels.Reserves
+    if not panel then
+        return
+    end
+    local chamber = panel.chamber
+    local SoftRes = SideQuest.SoftRes
+    local sheet = SoftRes.ActiveSheet()
+
+    chamber.announceCheck:SetChecked(SideQuestDB.softres.announceLoot and true or false)
+
+    for _, r in ipairs(chamber.mismatchRows) do r:Hide() end
+    for _, r in ipairs(chamber.noReserveRows) do r:Hide() end
+    for _, r in ipairs(chamber.reserveRows) do r:Hide() end
+    if chamber.mismatchHeading then chamber.mismatchHeading:Hide() end
+    if chamber.noReserveHeading then chamber.noReserveHeading:Hide() end
+    if chamber.whisperAllBtn then chamber.whisperAllBtn:Hide() end
+    if chamber.reserveHeading then chamber.reserveHeading:Hide() end
+    if chamber.sectionEmptyText then chamber.sectionEmptyText:SetText("") end
+
+    if not sheet then
+        chamber.headerText:SetText("")
+        if not chamber.emptyText then
+            chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 12, C.mist2, "LEFT")
+            chamber.emptyText:SetPoint("TOPLEFT")
+            chamber.emptyText:SetWidth(500)
+            chamber.emptyText:SetWordWrap(true)
+        end
+        setStateText(chamber.emptyText, "No soft reserve sheet yet -- paste the leader's SQS1: string above, "
+            .. "or /sq sr <string>.", true)
+        setScrollContentHeight(chamber.scroll, 44)
+        return
+    elseif chamber.emptyText then
+        chamber.emptyText:SetText("")
+    end
+
+    chamber.headerText:SetText(formatSheetHeader(sheet))
+
+    local _, noReserve, notInRaid = SoftRes.RosterCheck(sheet)
+    local isLeader = SideQuest.IsGroupLeader()
+    local y = 0
+
+    -- "Not in raid / mistyped": entries that aren't a confirmed raid member.
+    if not chamber.mismatchHeading then
+        chamber.mismatchHeading = createSubHeading(chamber.content, "Not in raid / mistyped")
+        chamber.mismatchHeading:SetWidth(520)
+    end
+    chamber.mismatchHeading:ClearAllPoints()
+    chamber.mismatchHeading:SetPoint("TOPLEFT", 0, -y)
+    chamber.mismatchHeading:Show()
+    y = y + 20
+    if #notInRaid == 0 then
+        if not chamber.sectionEmptyText then
+            chamber.sectionEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
+        end
+        chamber.sectionEmptyText:ClearAllPoints()
+        chamber.sectionEmptyText:SetPoint("TOPLEFT", 4, -y)
+        chamber.sectionEmptyText:SetText("Every entry matches a raid member.")
+        y = y + 18
+    end
+    for i, hit in ipairs(notInRaid) do
+        local row = chamber.mismatchRows[i]
+        if not row then
+            row = createMismatchRow(chamber.content)
+            chamber.mismatchRows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -y)
+        y = y + 22
+        row.nameText:SetText(hit.entry.character)
+        if hit.suggestion then
+            row.suggestText:SetText("Looks like " .. displayName(hit.suggestion.character) .. "?")
+            row.useBtn:SetEnabled(isLeader)
+            row.useBtn:SetScript("OnClick", function()
+                SoftRes.ConfirmAlias(sheet.code, hit.entry.character, hit.suggestion.character)
+                UI.RefreshReserves()
+            end)
+        else
+            row.suggestText:SetText("No close match in the raid.")
+            row.useBtn:SetEnabled(false)
+            row.useBtn:SetScript("OnClick", nil)
+        end
+        row:Show()
+    end
+    y = y + 10
+
+    -- "No reserve": raid members with no entry on the sheet at all.
+    if not chamber.noReserveHeading then
+        chamber.noReserveHeading = createSubHeading(chamber.content, "No reserve")
+        chamber.noReserveHeading:SetWidth(400)
+        chamber.whisperAllBtn = createButton(chamber.content, "quiet", "Whisper all missing", 150, 20)
+    end
+    chamber.noReserveHeading:ClearAllPoints()
+    chamber.noReserveHeading:SetPoint("TOPLEFT", 0, -y)
+    chamber.noReserveHeading:Show()
+    chamber.whisperAllBtn:ClearAllPoints()
+    chamber.whisperAllBtn:SetPoint("TOPRIGHT", chamber.content, "TOPRIGHT", 0, -y)
+    chamber.whisperAllBtn:SetShown(#noReserve > 0)
+    chamber.whisperAllBtn:SetScript("OnClick", function()
+        local text = SoftRes.WhisperText(sheet)
+        for _, m in ipairs(noReserve) do
+            SideQuest.SendWhisper(m.character, text)
+        end
+    end)
+    y = y + 20
+    if #noReserve == 0 then
+        if not chamber.noReserveEmptyText then
+            chamber.noReserveEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
+        end
+        chamber.noReserveEmptyText:ClearAllPoints()
+        chamber.noReserveEmptyText:SetPoint("TOPLEFT", 4, -y)
+        chamber.noReserveEmptyText:SetText("Everyone in the raid has a reserve.")
+        chamber.noReserveEmptyText:Show()
+        y = y + 18
+    elseif chamber.noReserveEmptyText then
+        chamber.noReserveEmptyText:Hide()
+    end
+    for i, m in ipairs(noReserve) do
+        local row = chamber.noReserveRows[i]
+        if not row then
+            row = createNoReserveRow(chamber.content)
+            chamber.noReserveRows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -y)
+        y = y + 22
+        setNameRow(row.nameRow, m.character, m.class)
+        row.whisperBtn:SetScript("OnClick", function()
+            SideQuest.SendWhisper(m.character, SoftRes.WhisperText(sheet))
+        end)
+        row:Show()
+    end
+    y = y + 10
+
+    -- Full reserves list, one row per reserved item.
+    if not chamber.reserveHeading then
+        chamber.reserveHeading = createSubHeading(chamber.content, "Reserves")
+        chamber.reserveHeading:SetWidth(520)
+    end
+    chamber.reserveHeading:ClearAllPoints()
+    chamber.reserveHeading:SetPoint("TOPLEFT", 0, -y)
+    chamber.reserveHeading:Show()
+    y = y + 20
+    local itemsWithReservers = SoftRes.ItemsWithReservers(sheet)
+    if #itemsWithReservers == 0 then
+        if not chamber.reserveEmptyText then
+            chamber.reserveEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
+        end
+        chamber.reserveEmptyText:ClearAllPoints()
+        chamber.reserveEmptyText:SetPoint("TOPLEFT", 4, -y)
+        chamber.reserveEmptyText:SetText("Nobody has reserved an item yet.")
+        chamber.reserveEmptyText:Show()
+        y = y + 18
+    elseif chamber.reserveEmptyText then
+        chamber.reserveEmptyText:Hide()
+    end
+    for i, hit in ipairs(itemsWithReservers) do
+        local row = chamber.reserveRows[i]
+        if not row then
+            row = createReserveRow(chamber.content)
+            chamber.reserveRows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -y)
+        y = y + 18
+        local _, itemLink = SideQuest.GetItemInfo(hit.item.id)
+        if not itemLink then
+            local qColor = QUALITY_COLOR[hit.item.quality] or QUALITY_COLOR[1]
+            itemLink = "|cff" .. hexColor(qColor) .. (hit.item.name or ("item " .. hit.item.id)) .. "|r"
+        end
+        local names = {}
+        for _, r in ipairs(hit.reservers) do
+            table.insert(names, coloredCharacter(r.character, r.class, r.count))
+        end
+        row.text:SetText(itemLink .. "  --  " .. table.concat(names, ", "))
+        row:Show()
+    end
+
     setScrollContentHeight(chamber.scroll, y)
 end
 
@@ -6193,6 +6501,11 @@ SideQuest.On("SQ_OPEN_MAIN_WINDOW", function()
     UI.Toggle()
 end)
 
+SideQuest.On("SQ_OPEN_SOFTRES", function()
+    UI.Show()
+    UI.ShowTab("Reserves")
+end)
+
 SideQuest.On("SQ_VIEW_AS_CHANGED", function()
     UI.RefreshViewAs()
 end)
@@ -6205,6 +6518,14 @@ end)
 SideQuest.On("SQ_EVENTS_UPDATED", function()
     if UI.activeTab == "You" then UI.RefreshYou() end
     if UI.activeTab == "Raids" then UI.RefreshRaids() end
+end)
+
+SideQuest.On("SQ_SOFTRES_IMPORTED", function()
+    if UI.activeTab == "Reserves" then UI.RefreshReserves() end
+end)
+
+SideQuest.On("SQ_SOFTRES_ALIAS_CONFIRMED", function()
+    if UI.activeTab == "Reserves" then UI.RefreshReserves() end
 end)
 
 SideQuest.On("SQ_RECRUITING_UPDATED", function()

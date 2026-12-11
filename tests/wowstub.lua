@@ -384,6 +384,17 @@ function GetLootSlotLink(slot)
     return item and item.link or nil
 end
 
+-- GetLootSourceInfo(slot): real returns are guid1, quantity1, guid2, ... (AoE
+-- looting can merge several corpses into one slot); tests only need the
+-- first guid, which WowStub.lootItems[slot].sourceGuid sets explicitly.
+function GetLootSourceInfo(slot)
+    local item = WowStub.lootItems[slot]
+    if not item then
+        return nil
+    end
+    return item.sourceGuid or ("loot-source-" .. slot)
+end
+
 function GiveMasterLoot(slot, candidateIndex)
     return true
 end
