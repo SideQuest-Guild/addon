@@ -1350,6 +1350,11 @@ local function newMockRegion(kind, name, parent, template)
     self.IsShown = function() return shown end
     self.SetShown = function(_, cond) setShown(cond and true or false) end
 
+    -- CheckButton state (createCheckbox/CheckButton templates); harmless on any other frame kind.
+    local checked = false
+    self.SetChecked = function(_, cond) checked = cond and true or false end
+    self.GetChecked = function() return checked end
+
     self.SetScrollChild = function(_, child) self.__scrollChild = child end
     self.GetScrollChild = function() return self.__scrollChild end
     -- real ScrollFrames offset their scroll child's rendered position by this; the layout preview renders the

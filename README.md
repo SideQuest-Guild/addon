@@ -86,6 +86,12 @@ the client's own log writer, the same thing typing `/combatlog` does, and never 
 yourself. Turn it off, or also turn it on for 5-player dungeons, in Options > AddOns > SideQuest Guild, or see its
 status with `/sq log`.
 
+Once SideQuest Companion has finished reviewing a pull, it leaves a recap for your next `/reload`: type `/sq recap`
+(or open it from the Console's Raid Night tab) to see the boss, the wipe or kill, and a tickable list of what
+happened -- deaths, stood-in-fire and similar calls, and anyone falling short on DPS or healing. Tick the ones worth
+raising, then **Post to raid** sends them to raid chat (party chat outside a raid, or just prints them locally
+solo). Logging back in with a new recap waiting prints a reminder with the `/sq recap` command.
+
 
 Before a PUG raid, its leader builds a soft reserve sheet on the website and shares the link so people can pick which
 drops they want. On any top-level tab click **Reserves**, paste the leader's `SQS1:` text there and click **Import**
@@ -211,6 +217,7 @@ it, Delete). Your guild rank needs the right to add guild events.
 | `/sq sr` | everyone | Opens the Reserves tab. |
 | `/sq sr <SQS1: string>` | everyone | Imports a pasted soft reserve sheet and opens Reserves. |
 | `/sq record` | officers | Starts or stops recording the raid you're in, same as the Raid Night tab's button. |
+| `/sq recap` | everyone | Opens the pull recap window from SideQuest Companion, with lines you can tick and post to raid chat. |
 | `/sq help` | everyone | Lists every command. |
 | `/sq minimap` | everyone | Hides or shows the minimap button. |
 | `/sq options` | everyone | Opens the SideQuest settings panel (Options > AddOns > SideQuest Guild). |

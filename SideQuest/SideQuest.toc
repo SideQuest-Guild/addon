@@ -53,6 +53,7 @@ UI\Skin.lua
 UI\Main.lua
 UI\Tooltip.lua
 UI\BidPopup.lua
+UI\PullRecap.lua
 UI\RecruitPopup.lua
 UI\MinimapButton.lua
 UI\Options.lua

@@ -11,6 +11,8 @@ globals = {
     "SLASH_SIDEQUEST1", "SideQuest_OnAddonCompartmentClick",
     -- set by SideQuest Companion's own SideQuest_Inbox addon (Inbox.lua); tests set it too
     "SideQuestCompanionInbox",
+    -- set by SideQuest Companion's SideQuest_Inbox/PullRecap.lua after a boss pull; tests set it too
+    "SideQuestCompanionPullRecap",
 }
 
 -- Blizzard-owned tables: the addon may only set its own keys. Assigning the global itself (even `X = X or {}`)
@@ -145,6 +147,10 @@ files["tests/test_tooltip_wanted.lua"] = {
 
 files["tests/test_crafters_professions_offline.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_pull_recap.lua"] = {
+    globals = { "WowStub", "SideQuestDB", "SideQuestCompanionPullRecap" },
 }
 
 files["tests/test_guild_item_level_import.lua"] = {

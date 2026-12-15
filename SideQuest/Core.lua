@@ -122,6 +122,9 @@ local function defaultDB()
             -- LibDBIcon-1.0 reads and writes this table: degrees round the rim (0 = right), and hidden or not
             minimap = { hide = false, minimapPos = 190 },
         },
+        -- UI/PullRecap.lua: the id of the SideQuestCompanionPullRecap the login notice last announced, so a
+        -- /reload with no new pull never prints the "ready" line again.
+        pullRecap = { lastShownId = nil },
     }
 end
 

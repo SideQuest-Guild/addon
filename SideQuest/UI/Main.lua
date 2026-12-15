@@ -4906,8 +4906,28 @@ function UI.BuildConsoleRaidNight(panel)
     whoList:SetPoint("TOPRIGHT", whoHeading, "BOTTOMRIGHT", 0, -6)
     chamber.whoHeading, chamber.whoList, chamber.whoRows = whoHeading, whoList, {}
 
+    -- Pull recap: SideQuest Companion's post-pull recap (UI/PullRecap.lua), one line summarizing whatever
+    -- it has, with a button to the recap window where the leader ticks lines to post.
+    local recapHeading = createSubHeading(content, "Pull recap")
+    recapHeading:SetPoint("TOPLEFT", whoList, "BOTTOMLEFT", 0, -10)
+    recapHeading:SetWidth(520)
+    local recapRow = CreateFrame("Frame", nil, content)
+    recapRow:SetSize(520, 24)
+    recapRow:SetPoint("TOPLEFT", recapHeading, "BOTTOMLEFT", 0, -6)
+    local recapText = makeFontString(recapRow, FONT_BODY, 12, C.mist, "LEFT")
+    recapText:SetPoint("LEFT", 0, 0)
+    recapText:SetWidth(380)
+    if recapText.SetWordWrap then recapText:SetWordWrap(true) end
+    local recapBtn = createButton(recapRow, "quiet", "Open recap", 110, 22)
+    recapBtn:SetPoint("RIGHT", 0, 0)
+    recapBtn:SetScript("OnClick", function()
+        SideQuest.Fire("SQ_OPEN_RECAP")
+    end)
+    chamber.recapHeading, chamber.recapRow, chamber.recapText, chamber.recapBtn =
+        recapHeading, recapRow, recapText, recapBtn
+
     local courseHeading = createSubHeading(content, "Tonight's course")
-    courseHeading:SetPoint("TOPLEFT", whoList, "BOTTOMLEFT", 0, -10)
+    courseHeading:SetPoint("TOPLEFT", recapRow, "BOTTOMLEFT", 0, -10)
     courseHeading:SetWidth(520)
     local list = CreateFrame("Frame", nil, content)
     list:SetPoint("TOPLEFT", courseHeading, "BOTTOMLEFT", 0, -6)
@@ -5108,6 +5128,8 @@ function UI.RefreshConsoleRaidNight()
     end
     chamber.whoList:SetHeight(18 * #whoLines)
 
+    chamber.recapText:SetText(SideQuest.PullRecap.Summary())
+
     -- course steps: Prep/Invite/Start raid/End raid read from the real
     -- recording state, not from a click alone; Boss and Loot are handled
     -- below the generic loop.
@@ -5234,8 +5256,8 @@ function UI.RefreshConsoleRaidNight()
         row:Show()
     end
     chamber.awardHeading.label:SetText(trackedCaps("Auto-award log (" .. #awards .. ")"))
-    -- who-can-record, course, presence and standby above the award log, then one line per award
-    setScrollContentHeight(chamber.scroll, 330 + 18 * #whoLines + 18 * shown)
+    -- who-can-record, pull recap, course, presence and standby above the award log, then one line per award
+    setScrollContentHeight(chamber.scroll, 384 + 18 * #whoLines + 18 * shown)
 end
 
 -- Council award: officers pick the winner, item, its kind (contract:

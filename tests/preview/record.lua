@@ -1549,6 +1549,29 @@ SideQuest.RecruitInvite.OnWhisper("invite please", "DemoRecruit3-Whitemane", "")
 emit("recruitpopup", UI.recruitPopup, 380, 248, 1)
 emit("recruitpopup-064", UI.recruitPopup, 380, 248, 0.64)
 
+-- the pull recap: SideQuest Companion's post-pull recap, lines tickable to post to raid chat
+SideQuestCompanionPullRecap = {
+    id = "PREVIEW1",
+    url = "https://sidequest-guild.com/pulls/pull/?id=PREVIEW1",
+    encounter = "Demo Boss",
+    attempt = 5,
+    success = false,
+    boss_hp_pct = 36.6,
+    fight_s = 713,
+    started_at = WowStub.time,
+    headline = "Close -- healing fell behind during the Wing Buffet phase.",
+    lines = {
+        { kind = "death", name = "Demo7", text = "Demo7 died to Flame Breath at 4:26" },
+        { kind = "avoidable", name = "Demo3", text = "Demo3 stood in Tail Sweep: 2 hits, 1,414 damage" },
+        { kind = "low_dps", name = "Demo9", text = "Demo9: 310 DPS, needs 450 for an 8:00 kill" },
+        { kind = "low_hps", name = "Demo12", text = "Demo12: 210 HPS, needs 380 (their share of the raid's healing)" },
+    },
+}
+UI.ShowPullRecap()
+emit("pullrecap", UI.pullRecap, 460, 460, 1)
+emit("pullrecap-064", UI.pullRecap, 460, 460, 0.64)
+SideQuestCompanionPullRecap = nil
+
 local galleryItems = {}
 for _, n in ipairs(ALL_NAMES) do
     table.insert(galleryItems, string.format(
