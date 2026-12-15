@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.22.0 (2026-12-15)
+
+### New
+
+- /sq recap shows the last boss pull's recap from SideQuest Companion, so you can tick lines like who stood in what and post them to raid chat
+
 ## v0.21.0 (2026-12-11)
 
 ### New
