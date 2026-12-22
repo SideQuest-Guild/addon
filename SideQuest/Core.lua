@@ -89,6 +89,7 @@ local function defaultDB()
             generated_at = 0,
             members = {}, -- public import "members": roster/EP/badges, broadcast to everyone
             news = {}, -- public import "news" + live NEWS items, newest first
+            herald = nil, -- optional v2 import "herald" (SideQuest Herald issue): Herald.AcceptIssue keeps it
         },
         onDemand = {
             sheets = {}, -- member_id (string key) -> { ledger = {}, loot = {} }; officer-held, answers SHEET_Q
@@ -125,6 +126,9 @@ local function defaultDB()
         -- UI/PullRecap.lua: the id of the SideQuestCompanionPullRecap the login notice last announced, so a
         -- /reload with no new pull never prints the "ready" line again.
         pullRecap = { lastShownId = nil },
+        -- Herald.lua: the week (contract "week", "YYYY-MM-DD") of the newest Herald issue this
+        -- account has already opened, so the envelope badge doesn't repeat it.
+        herald = { seenWeek = nil },
     }
 end
 

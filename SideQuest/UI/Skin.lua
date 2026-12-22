@@ -474,11 +474,13 @@ end
 -- or click so Ctrl+C always grabs the whole thing, and refuses edits.
 --------------------------------------------------------------------------
 
-local function createLinkBox(parent, text)
-    local editBox = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+local function createLinkBox(parent, text, plain)
+    local editBox = CreateFrame("EditBox", nil, parent, not plain and "InputBoxTemplate" or nil)
     editBox:SetAutoFocus(false)
-    skinEditBox(editBox, "")
-    editBox.placeholder:Hide()
+    if not plain then
+        skinEditBox(editBox, "")
+        editBox.placeholder:Hide()
+    end
     local locked = text or ""
     local function apply()
         editBox:SetText(locked)

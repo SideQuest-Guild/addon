@@ -1413,6 +1413,10 @@ local NUMERIC_GETTERS = {
     GetWidth = function(t) return lastSize(t, "w") end,
     GetHeight = function(t) return lastSize(t, "h") end,
     GetStringWidth = stringWidth,
+    GetStringHeight = function(t)
+        local width = lastSize(t, "w")
+        return 13 * (width > 0 and math.max(1, math.ceil(stringWidth(t) / width)) or 1)
+    end,
     -- A frame sits one level above its parent unless SetFrameLevel moved it;
     -- a region (texture, font string) draws at its frame's level.
     GetFrameLevel = function(t)

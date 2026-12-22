@@ -14,11 +14,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { heraldArt, seal } from "./herald.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
 const websitePkg =
-  process.argv[2] ?? path.resolve(root, "..", "website", "website", "package.json");
+  process.argv.slice(2).find(arg => !arg.startsWith("--")) ?? path.resolve(root, "..", "website", "website", "package.json");
 const { chromium } = createRequire(websitePkg)("playwright");
 
 const skinDir = path.join(root, "SideQuest", "Media", "Skin");
@@ -77,7 +78,7 @@ function innerShadow(w, h, c, start, alphas) {
     .join("");
 }
 
-const textures = [];
+const textures = [...heraldArt];
 
 // Chamber: 64x64, 9-sliced at 24 px. Chamfered gilded rim, a soft inner shadow, and the site's guild-gold-deep
 // hairline 10 px inside, parallel to the rim. The centre is empty; the frame's night fill shows through.
@@ -264,6 +265,7 @@ try {
   const crestPng = path.join(work, "crest.png");
   execFileSync("magick", [path.join(here, "Crest.tga"), crestPng]);
   const crestUri = "data:image/png;base64," + readFileSync(crestPng).toString("base64");
+  textures.push(seal(crestUri, waxSeal(crestUri)));
   textures.push({ name: "WaxSeal", w: 128, h: 128, svg: waxSeal(crestUri) });
   textures.push({ name: "CrestPortrait", w: 128, h: 128, svg: crestPortrait(crestUri) });
 
@@ -274,6 +276,7 @@ try {
   // SetTexCoord (e.g. a 128x48 button lives in a 128x64 file, v 0..0.75).
   const pow2 = (n) => 2 ** Math.ceil(Math.log2(n));
   for (const t of textures) {
+    if (process.argv.includes("--herald-only") && !t.name.startsWith("Herald")) continue;
     await page.setViewportSize({ width: t.w, height: t.h });
     await page.setContent(`<!doctype html><html><body style="margin:0;background:transparent">${t.svg}</body></html>`);
     const png = path.join(work, `${t.name}.png`);

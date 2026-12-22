@@ -26,6 +26,7 @@ read_globals = {
     "UISpecialFrames",
     -- WoW client API used by the addon
     "CreateFrame", "UIParent", "GetServerTime", "GetTime", "GetNormalizedRealmName", "date",
+    "PlaySoundFile", "StopSound",
     "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace", "UnitExists", "UnitIsPlayer", "IsInRaid", "IsInGroup",
     "GetNumGroupMembers", "IsInInstance", "GetInstanceInfo", "LoggingCombat", "GetCVar", "SetCVar",
     "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
@@ -170,6 +171,10 @@ files["tests/test_calendar.lua"] = {
 }
 
 files["tests/test_guild_log.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_herald.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
 

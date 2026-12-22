@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>herald-sealed</title>
+<style>
+@font-face { font-family: 'SQ Body Italic'; src: url('../fonts/EBGaramond-Italic.ttf'); }
+@font-face { font-family: 'SQ Display'; src: url('../fonts/LibertinusSerifDisplay.ttf'); }
+html, body { margin: 0; background: #05070c; }
+.stage { position: relative; width: 640px; height: 135px; transform: scale(1.48); transform-origin: top left; overflow: hidden; }
+.r { box-sizing: border-box; }
+.footer { font: 11px sans-serif; color: #889; background: #000c; padding: 6px 10px; max-width: 640px; }
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><filter id="tint-229-219-219-255" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0.9000 0 0 0 0  0 0.8600 0 0 0  0 0 0.8600 0 0  0 0 0 1.0000 0"/></filter></svg>
+<div class="stage">
+<div class="r frame" style="position:absolute;left:0.0px;top:0.0px;width:640.0px;height:108.0px;"></div>
+<div class="r tex" style="position:absolute;left:0.0px;top:0.0px;width:640.0px;height:64.0px;background-image:url('../tex/HeraldRoll.png');background-size:100% 100%;"></div>
+<div class="r tex" style="position:absolute;left:0.0px;top:44.0px;width:640.0px;height:64.0px;background-image:url('../tex/HeraldRoll.png');background-size:100% 100%;"></div>
+<div class="r frame" style="position:absolute;left:93.0px;top:9.0px;width:454.0px;height:90.0px;"></div>
+<div class="r frame" style="position:absolute;left:584.0px;top:16.0px;width:32.0px;height:32.0px;"></div>
+<div class="r tex" style="position:absolute;left:256.0px;top:7.0px;width:128.0px;height:128.0px;background-image:url('../tex/HeraldSash.png');background-size:100% 100%;"></div>
+<div class="r tex" style="position:absolute;left:272.0px;top:6.0px;width:96.0px;height:96.0px;background-image:url('../tex/HeraldSeal.png');background-size:100% 100%;filter:url(#tint-229-219-219-255);"></div>
+<div class="r tex" style="position:absolute;left:584.0px;top:16.0px;width:32.0px;height:32.0px;background-image:url('../tex/HeraldClose.png');background-size:100% 100%;"></div>
+<div class="r fs" style="position:absolute;left:185.0px;top:30.0px;transform:translateX(-50%) translateY(-50%);font-family:'SQ Display';font-size:21.0px;color:rgba(40,21,11,1.00);font-variant-numeric:tabular-nums;white-space:pre;overflow:visible;">SideQuest Herald</div>
+<div class="r fs" style="position:absolute;left:455.0px;top:30.0px;transform:translateX(-50%) translateY(-50%);font-family:'SQ Display';font-size:21.0px;color:rgba(40,21,11,1.00);font-variant-numeric:tabular-nums;white-space:pre;overflow:visible;">No. 1</div>
+<div class="r fs" style="position:absolute;left:185.0px;top:74.0px;transform:translateX(-50%) translateY(-50%);font-family:'SQ Body Italic';font-size:18.0px;color:rgba(86,43,20,1.00);font-variant-numeric:tabular-nums;white-space:pre;overflow:visible;">December 21, 2026</div>
+<div class="r fs" style="position:absolute;left:455.0px;top:74.0px;transform:translateX(-50%) translateY(-50%);font-family:'SQ Body Italic';font-size:19.0px;color:rgba(107,16,17,1.00);font-variant-numeric:tabular-nums;white-space:pre;overflow:visible;">Click to break the seal</div>
+</div>
+<div class="footer">SideQuest layout preview -- herald-sealed @ 640x108, UI scale 1.48. Layout check, not a pixel-identical
+render of the game: every SetAtlas-backed piece (native Forever chrome, the close button, tabs) draws real
+Blizzard "Camelot" art fetched by tests/preview/fetch_atlases.py (orange-striped boxes mean that element's art
+hasn't been fetched yet); stock UIPanelButtonTemplate/InputBoxTemplate/ScrollFrame chrome that ISN'T atlas-driven
+still isn't reproduced. Headings/body text use the shipped EB Garamond / Libertinus Serif Display TTFs (OFL);
+the game's default Friz Quadrata is proprietary and is not reproduced here.</div>
+</body></html>

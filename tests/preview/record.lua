@@ -536,7 +536,8 @@ local function resolveRect(obj) -- memoized, recursive on relativeTo/parent (cre
             local fontCalls = lastCallsOf(obj, "SetFont")
             local fontSize = (#fontCalls > 0 and fontCalls[#fontCalls][2]) or 13
             width = width or math.max(10, codepoints * fontSize * 0.56)
-            height = height or 14
+            local wrap = lastCallArgs(obj, "SetWordWrap")
+            height = height or (wrap and wrap[1] and obj:GetStringHeight()) or 14
         else
             width = width or 10
             height = height or 10
@@ -1103,6 +1104,10 @@ local function emitView(name, root, width, height, scale)
                     "font-family:'%s';font-size:%.1fpx;color:rgba(%d,%d,%d,%.2f);" ..
                     "font-variant-numeric:tabular-nums;white-space:pre;overflow:visible;",
                     cssFont, fontSize, math.floor(cr * 255), math.floor(cg * 255), math.floor(cb * 255), ca)
+                local wrap = lastCallArgs(obj, "SetWordWrap")
+                if wrap and wrap[1] then
+                    style = style .. "white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.05;align-items:flex-start;"
+                end
                 if fontFlags and tostring(fontFlags):find("OUTLINE") then
                     style = style .. "-webkit-text-stroke:1px #000;paint-order:stroke fill;"
                 end
@@ -1570,6 +1575,35 @@ SideQuestCompanionPullRecap = {
 UI.ShowPullRecap()
 emit("pullrecap", UI.pullRecap, 460, 460, 1)
 emit("pullrecap-064", UI.pullRecap, 460, 460, 0.64)
+
+-- Exercise the same delivery and seal click as a player, including at minimum UI scale.
+do
+    SideQuest.Herald.AcceptIssue({
+        week = "2026-12-21", number = 1, headline = "Macros for absolute beginners",
+        sections = {
+            { title = "Classes", lines = {
+                { text = "Mage: Fire Blast damage increased by 9%. Fireball damage increased by 13%. Scorch damage increased by 12% Arcane Missiles damage increased by 13%." },
+            } },
+            { title = "Overheard at the Tavern", lines = {
+                { text = "Demo3 finally found the dungeon entrance. The rest of us got a summon." },
+            } },
+        },
+        lesson = { title = "Ready checks", body = { "Check that everyone is ready before you pull." } },
+        macros = { { wow_class = "General", title = "Ready check", code = "/rc" } },
+    })
+    UIParent:SetSize(1920, 1080)
+    UI.ShowHerald()
+    local p = UI.heraldPopup
+    local function capture(name)
+        emit(name, p, p:GetWidth(), p:GetHeight(), p:GetScale())
+        emit(name .. "-064", p, p:GetWidth(), p:GetHeight(), .64 * p:GetScale())
+    end
+    capture("herald-sealed")
+    p.wrapper:GetScript("OnClick")(p.wrapper)
+    p:GetScript("OnUpdate")(p, .7)
+    capture("herald")
+    p:Hide()
+end
 SideQuestCompanionPullRecap = nil
 
 local galleryItems = {}

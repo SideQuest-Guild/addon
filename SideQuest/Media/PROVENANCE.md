@@ -116,6 +116,11 @@ All three are licensed SIL Open Font License 1.1 (see `OFL.txt` in this director
 
 ---
 
+## Sounds/
+
+`node tools/skin-art/herald-sound.mjs` (from the addon root, with SoX) synthesizes
+`Unseal.ogg` and `RollUp.ogg` from damped harmonics and filtered noise. No samples.
+
 ## Skin/
 
 Every custom (non-Blizzard) texture the addon ships. Blizzard's own Forever art (the window
@@ -174,6 +179,11 @@ magick website/assets/brand/sidequest-logo.png -resize 128x128 \
 | IconFrame.tga | 64x64 | 64x64 | silver chamfered frame tinted to an item's quality |
 | Plate.tga | 64x64 | 48x48 | silver chamfered number plate tinted per raid-night step state |
 | WaxSeal.tga | 128x128 | 128x128 | red wax seal with the crest pressed in: the raid-night stamp |
+| HeraldPage.tga | 512x512 | 512x512 | engraved parchment |
+| HeraldRoll.tga | 1024x128 | 1024x128 | brass-tipped roller |
+| HeraldSash.tga | 256x256 | 256x256 | ribbon beneath the guild seal |
+| HeraldSeal.tga | 256x256 | 256x256 | the guild's wax seal with gold leaf |
+| HeraldClose.tga | 64x64 | 64x64 | lacquered clasp |
 | CrestPortrait.tga | 128x128 | 128x128 | the crest on a royal disc, already round, for the portrait ring |
 
 ---

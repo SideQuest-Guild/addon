@@ -47,6 +47,7 @@ Payouts.lua
 Bank.lua
 Battlegrounds.lua
 Prep.lua
+Herald.lua
 Sync.lua
 Updates.lua
 UI\Skin.lua
@@ -55,5 +56,6 @@ UI\Tooltip.lua
 UI\BidPopup.lua
 UI\PullRecap.lua
 UI\RecruitPopup.lua
+UI\HeraldPopup.lua
 UI\MinimapButton.lua
 UI\Options.lua

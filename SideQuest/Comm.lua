@@ -9,7 +9,9 @@ SideQuest.Comm = {}
 local Comm = SideQuest.Comm
 
 Comm.PREFIX = "SideQuest1"
-Comm.MAX_CHUNK = 240 -- stay comfortably under the ~255 byte addon message limit
+-- Leave room for prefix, message type and both chunk counters. A roster with
+-- the weekly issue can run to hundreds of messages.
+Comm.MAX_CHUNK = 220
 
 local sendQueue = {}
 local ticker = nil
@@ -310,18 +312,18 @@ end
 if CreateFrame then
     local frame = CreateFrame("Frame", "SideQuestCommFrame")
     frame:RegisterEvent("CHAT_MSG_ADDON")
-    frame:SetScript("OnEvent", function(_, event, prefix, message, _channel, sender)
+    frame:SetScript("OnEvent", function(_, event, prefix, message, channel, sender)
         if prefix ~= Comm.PREFIX then
             return
         end
         local msgType, full = Comm.ReceiveChunk(sender, message)
         if msgType then
-            SideQuest.Fire("SQ_COMM_MESSAGE", msgType, full, sender)
+            SideQuest.Fire("SQ_COMM_MESSAGE", msgType, full, sender, channel)
         else
             -- unchunked single-piece control messages (RECORDER|, STANDBY_REQ|, BID_*)
             local kind, rest = message:match("^([%a_]+)|(.*)$")
             if kind then
-                SideQuest.Fire("SQ_COMM_MESSAGE", kind, rest, sender)
+                SideQuest.Fire("SQ_COMM_MESSAGE", kind, rest, sender, channel)
             end
         end
     end)

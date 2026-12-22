@@ -79,6 +79,11 @@ function Sync.ApplyImport(payload)
         for _, item in ipairs(publicPart.news) do
             SideQuest.News.Add(item)
         end
+        -- "herald" (the SideQuest Herald weekly issue) is optional and may be absent or older than
+        -- what this client already has (a stale cached import); AcceptIssue never rolls back a
+        -- newer week, and publicPart always carries the resolved result onward to the guild.
+        SideQuest.Herald.AcceptIssue(payload.herald)
+        publicPart.herald = SideQuest.Herald.Latest()
         if payload.sheets or payload.crafters or payload.recipe_names then
             SideQuestDB.onDemand.sheets = payload.sheets or {}
             SideQuestDB.onDemand.crafters = payload.crafters or {}
@@ -145,7 +150,7 @@ end, "paste an SQI1: import string, or open the import window")
 
 -- Members (and officers, redundantly) receive the public import part
 -- straight off the wire, without ever pasting anything, per the contract.
-SideQuest.On("SQ_COMM_MESSAGE", function(msgType, payload, _sender)
+SideQuest.On("SQ_COMM_MESSAGE", function(msgType, payload, _sender, channel)
     if msgType == "ROSTERPUB" then
         local ok, pub = pcall(SideQuestJSON.decode, payload)
         if not ok then
@@ -155,6 +160,7 @@ SideQuest.On("SQ_COMM_MESSAGE", function(msgType, payload, _sender)
         for _, item in ipairs(pub.news or {}) do
             SideQuest.News.Add(item)
         end
+        if channel == "GUILD" then SideQuest.Herald.AcceptIssue(pub.herald) end
         SideQuest.Fire("SQ_GUILD_UPDATED")
     elseif msgType == "OFFDATA" then
         if not SideQuest.IsOfficer() then
