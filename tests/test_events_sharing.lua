@@ -100,8 +100,8 @@ return function(h)
             WowStub.isOfficer = false
             WowStub.SetUnit("player", { name = "Membername", realm = "Whitemane", class = "HUNTER", guid = "Player-1-EVT00003" })
             SideQuest.UI.Show()
-            SideQuest.UI.ShowTab("Raids")
-            local chamber = SideQuest.UI.panels.Raids.chamber
+            SideQuest.UI.ShowTab("Events")
+            local chamber = SideQuest.UI.panels.Events.chamber
             h.assertTrue(chamber.emptyText:GetText():find("officer's SideQuest", 1, true) ~= nil,
                 "member empty text: " .. chamber.emptyText:GetText())
 

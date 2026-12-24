@@ -9,8 +9,8 @@ return function(h)
         WowStub.inCombat = false
         WowStub.SetUnit("player", { name = "Demo1", realm = "Whitemane", class = "PRIEST", guid = "Player-1-EVT0001" })
         SideQuest.UI.Show()
-        SideQuest.UI.ShowTab("Raids")
-        return SideQuest.UI.panels.Raids.chamber
+        SideQuest.UI.ShowTab("Events")
+        return SideQuest.UI.panels.Events.chamber
     end
 
     h.test("events tab: a role-kind event shows Signed: Tank/Healer/DPS counts", function()
@@ -22,7 +22,7 @@ return function(h)
                 { character = "Demo3", class = "PRIEST", role = "healer", status = "signed" },
             } },
         }
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local row = chamber.rows[1]
         h.assertTrue(row.roleCounts:GetText():find("Signed: Tank 1", 1, true) ~= nil, "role counts shown")
     end)
@@ -38,7 +38,7 @@ return function(h)
                     { character = "Demo4", status = "absent" },
                 } },
         }
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local row = chamber.rows[1]
         h.assertEq(row.roleCounts:GetText(), "Going 1  --  Maybe 1  --  Can't 1", "going/maybe/can't counts shown")
         h.assertTrue(row.roleCounts:GetText():find("Signed:", 1, true) == nil, "no role-count line")
@@ -51,7 +51,7 @@ return function(h)
         SideQuestDB.events = {
             { id = "evt-other", title = "Game Night", kind = "social", starts_at = WowStub.time + 3600, signups = {} },
         }
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local row = chamber.rows[1]
         h.assertTrue(not row.inviteBtn:IsShown(), "invite button hidden for a non-role event")
         h.assertTrue(not row.placeBtn:IsShown(), "place-groups button hidden for a non-role event")
@@ -68,7 +68,7 @@ return function(h)
         SideQuestDB.events = {
             { id = "evt-raid", title = "Molten Core", kind = "raid", starts_at = WowStub.time + 3600, signups = {} },
         }
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local row = chamber.rows[1]
         h.assertTrue(row.inviteBtn:IsShown(), "invite button shown for a raid event")
         h.assertTrue(row.placeBtn:IsShown(), "place-groups button shown for a raid event")
@@ -81,7 +81,7 @@ return function(h)
             { id = "drive-1", title = "Spring Recruitment", kind = "recruitment",
                 starts_at = WowStub.time + 3600, ends_at = WowStub.time + 15 * 86400, signups = {} },
         }
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local row = chamber.rows[1]
         h.assertTrue(row.meta:GetText():find("Recruitment Drive", 1, true) ~= nil, "shows the drive label")
         local rules = row.roleCounts:GetText() or ""
@@ -114,9 +114,10 @@ return function(h)
                     },
                 } },
         }
+        SideQuestDB.pastEvents = { { id = SideQuestDB.events[1].id, title = "Spring Recruitment" } }
         h.assertEq(#SideQuest.Events.Upcoming(), 1, "a drive past its 6h start grace is still upcoming")
-        h.assertEq(#SideQuest.Events.Past(), 0, "and not past")
-        SideQuest.UI.RefreshRaids()
+        h.assertEq(#SideQuest.Events.Past(), 0, "the past feed cannot duplicate the running drive")
+        SideQuest.UI.RefreshEvents()
         local text = chamber.rows[1].drive:GetText()
         h.assertTrue(chamber.rows[1].drive:IsShown(), "drive lines shown")
         h.assertTrue(text:find("1. Thrall-Doomhammer: 2 qualified, 1 potential, 3 invited  (leading)", 1, true) ~= nil,
@@ -137,7 +138,7 @@ return function(h)
                 starts_at = WowStub.time - 15 * 86400, ends_at = WowStub.time - 86400, signups = {} },
         }
         h.assertEq(#SideQuest.Events.Upcoming(), 0, "an ended drive is not upcoming")
-        SideQuest.UI.RefreshRaids()
+        SideQuest.UI.RefreshEvents()
         local meta = chamber.pastRows[1].meta:GetText()
         h.assertTrue(meta:find("Going", 1, true) == nil and meta:find("Recruitment Drive", 1, true) ~= nil,
             "past drive shows its dates only: " .. meta)

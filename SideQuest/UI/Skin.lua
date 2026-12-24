@@ -8,6 +8,11 @@
 -- Main.lua and by BidPopup.lua -- there is exactly one of each component.
 -- Loads before Main.lua/BidPopup.lua (see SideQuest.toc); those files pull
 -- every primitive back out of the UI table instead of redefining it.
+-- UI/PlaneTheme.lua (loads right after this file) is the opt-in Plane theme: it hooks every builder below
+-- through UI.ApplyPlaneSkin (a no-op until that file is present and SideQuestPlane is installed), repainting
+-- in place when the player opts in via /sq options, when Plane's own light/dark theme flips, or when Plane
+-- is absent/disabled -- this file's native Forever look and every field Main.lua/BidPopup.lua already read
+-- off these builders (chamber.inner, btn.SetSelected, tab.selected, ...) never change shape.
 
 SideQuest = SideQuest or {}
 SideQuest.UI = SideQuest.UI or {}
@@ -16,6 +21,14 @@ local UI = SideQuest.UI
 if not CreateFrame then
     return UI -- headless (no Blizzard UI environment); nothing to build
 end
+
+-- Fired by UI/Options.lua when the player flips the Plane-theme checkbox; UI/PlaneTheme.lua listens so every
+-- already-built widget repaints immediately instead of waiting for its next natural refresh.
+SideQuest.On("SQ_THEME_CHANGED", function()
+    if UI.RepaintTheme then
+        UI.RepaintTheme()
+    end
+end)
 
 --------------------------------------------------------------------------
 -- Media, tokens
@@ -72,6 +85,13 @@ local function makeFontString(parent, font, size, color, justify)
     end
     if justify and fs.SetJustifyH then
         fs:SetJustifyH(justify)
+    end
+    -- Opt-in Plane theme: every label built here (headings and buttons Skin.lua paints itself, and every
+    -- plain body/display label Main.lua/BidPopup.lua/... paint directly with C.ink/C.mist/...) gets a shot
+    -- at a Plane-readable colour instead of just the chrome UI.ApplyPlaneSkin covers. UI.PlaneAvailable is a
+    -- single nil check, so this costs nothing for the vast majority of players who never installed Plane.
+    if color and UI.PlaneAvailable and UI.PlaneAvailable() and UI.RetextColor then
+        UI.RetextColor(fs, color, font or FONT_BODY, size or 13)
     end
     return fs
 end
@@ -229,7 +249,7 @@ end
 
 local function createChamber(parent, name)
     local chamber = CreateFrame("Frame", name, parent)
-    nightFill(chamber)
+    chamber.fill = nightFill(chamber)
     chamber.rim = sliceNineSlice(chamber, "Chamber", CHAMBER_TEX, CHAMBER_TEX, CHAMBER_CORNER_PX)
 
     -- Content area: clear of the rim and its hairline (5 units in).
@@ -246,6 +266,12 @@ local function createChamber(parent, name)
         local yo = point:find("TOP") and -CHAMBER_RIVET or CHAMBER_RIVET
         d:SetPoint("CENTER", chamber, point, xo, yo)
         chamber.diamonds[point] = d
+    end
+    -- Opt-in Plane theme (UI/PlaneTheme.lua, loaded right after this file): hides this chamber's ornate rim
+    -- and overlays Plane's own flat card when SideQuestPlane is installed, enabled and selected; a no-op
+    -- (UI.ApplyPlaneSkin nil) otherwise, so the native Forever look above is unaffected.
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("chamber", chamber)
     end
     return chamber
 end
@@ -303,6 +329,9 @@ local function createRibbon(chamber, text)
         label:SetText(trackedCaps(t or ""))
         refit()
     end
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("ribbon", ribbon, { fontSize = 12 })
+    end
     return ribbon
 end
 
@@ -329,6 +358,9 @@ local function createSubHeading(parent, text)
         setColor(line, C.goldDeep)
     end
     row.label, row.gem, row.line = label, gem, line
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("subheading", row, { fontSize = 11 })
+    end
     return row
 end
 
@@ -349,11 +381,9 @@ local function setSliceTexture(slices, texName)
     end)
 end
 
--- `template` (optional) is passed to CreateFrame, e.g. "SecureActionButtonTemplate" for a button whose click runs a
--- protected action; the skin only sets mouse-over and press scripts, never OnClick.
-local function createButton(parent, kind, text, width, height, template)
+local function createButton(parent, kind, text, width, height)
     kind = (kind == "primary") and "primary" or "quiet"
-    local btn = CreateFrame("Button", nil, parent, template)
+    local btn = CreateFrame("Button", nil, parent)
     btn:SetSize(width or 90, height or 24)
     local slices = sliceThreeSliceH(btn, BTN_TEX[kind], BTN_TEX_W, BTN_CAP_PX, "BACKGROUND", nil, BTN_V)
     local glow = sliceThreeSliceH(btn, "ButtonGlow", BTN_TEX_W, BTN_CAP_PX, "ARTWORK", nil, BTN_V)
@@ -432,6 +462,9 @@ local function createButton(parent, kind, text, width, height, template)
         setSliceTexture(slices, BTN_TEX[(self.__selected or self.kind == "primary") and "primary" or "quiet"])
         paint(false, false)
     end
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("button", btn)
+    end
     return btn
 end
 
@@ -444,12 +477,23 @@ end
 local WELL_TEX_W, WELL_CAP_PX, WELL_V = 128, 16, 48 / 64
 
 local function skinEditBox(editBox, placeholderText)
+    -- Capture template art before adding our own slices. Some Forever
+    -- InputBoxTemplate textures are unnamed and extend beyond the field.
+    if UI.PlaneAvailable and UI.PlaneAvailable() then
+        local art = {}
+        for _, region in ipairs({ editBox:GetRegions() }) do
+            if region:GetObjectType() == "Texture" then art[#art + 1] = region end
+        end
+        editBox.templateArt = art
+    end
     local slices = sliceThreeSliceH(editBox, "FieldWell", WELL_TEX_W, WELL_CAP_PX, "BACKGROUND", nil, WELL_V)
     if editBox.SetTextInsets then
         editBox:SetTextInsets(9, 9, 0, 0)
     end
     local placeholder = makeFontString(editBox, FONT_BODY_ITALIC, 12, C.mist2, "LEFT")
     placeholder:SetPoint("LEFT", 9, 0)
+    placeholder:SetPoint("RIGHT", -9, 0)
+    placeholder:SetWordWrap(false)
     placeholder:SetText(placeholderText or "Search")
     local function refresh()
         placeholder:SetShown(not editBox.GetText or editBox:GetText() == "")
@@ -465,6 +509,9 @@ local function skinEditBox(editBox, placeholderText)
     end
     refresh()
     editBox.slices, editBox.placeholder = slices, placeholder
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("editbox", editBox)
+    end
     return editBox
 end
 
@@ -533,6 +580,9 @@ local function createCheckbox(parent, size)
         cb:SetCheckedTexture(check)
     end
     cb.bg, cb.check = bg, check
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("checkbox", cb)
+    end
     return cb
 end
 
@@ -596,6 +646,9 @@ local function buildScroll(parent, top)
         thumb:SetTexCoord(0, 1, 0, 1)
         thumb:SetSize(8, 32)
         scroll.channel = channel
+    end
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("scroll", scroll)
     end
     return scroll, content
 end
@@ -673,6 +726,9 @@ local function applyWindowChrome(main, title)
     local closeBtn = CreateFrame("Button", nil, chrome, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", main, "TOPRIGHT", 1, 0)
     main.closeBtn = closeBtn
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("windowchrome", main)
+    end
     return closeBtn
 end
 
@@ -739,10 +795,14 @@ local function createPanelTab(parent, text, isTop, isOfficer)
         tab.mark = mark
     end
     -- tab.sidePadding lets a crowded row (UI.FitTabRow) narrow its tabs; tab.Refit re-applies it.
+    tab.compactText, tab.nativeText = text, label:GetText()
     tab.extraPadding = isOfficer and 22 or 12
     tab.Refit = fitToText(tab, label, function(w)
         tab:SetWidth(w + (tab.sidePadding or TAB_SIDES_PADDING) + tab.extraPadding)
     end)
+    if UI.ApplyPlaneSkin then
+        UI.ApplyPlaneSkin("tab", tab, { text = text, nativeText = label:GetText(), highlights = { lh, mh, rh } })
+    end
     return tab
 end
 
@@ -753,8 +813,10 @@ local TAB_MIN_SIDES_PADDING = 4
 -- already fits keeps its normal look. Does nothing until the labels have been measured.
 local function fitTabRow(tabs, width, gap)
     local shown, textWidth = {}, 0
+    local native = not (UI.PlaneActive and UI.PlaneActive())
     for _, tab in ipairs(tabs) do
         if tab:IsShown() then
+            if native and tab.nativeText then tab.label:SetText(tab.nativeText) end
             shown[#shown + 1] = tab
             textWidth = textWidth + (tab.label:GetStringWidth() or 0)
         end
@@ -765,6 +827,15 @@ local function fitTabRow(tabs, width, gap)
     local fixed = (#shown - 1) * gap
     for _, tab in ipairs(shown) do
         fixed = fixed + tab.extraPadding
+    end
+    -- At minimum width the tracked native labels alone can exhaust the
+    -- row. Drop tracking before shrinking the hit targets any further.
+    if native and shown[1].compactText and textWidth + fixed + #shown * TAB_MIN_SIDES_PADDING > width then
+        textWidth = 0
+        for _, tab in ipairs(shown) do
+            tab.label:SetText(tab.compactText)
+            textWidth = textWidth + tab.label:GetStringWidth()
+        end
     end
     local pad = math.floor((width - textWidth - fixed) / #shown)
     pad = math.max(TAB_MIN_SIDES_PADDING, math.min(TAB_SIDES_PADDING, pad))

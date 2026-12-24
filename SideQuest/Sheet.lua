@@ -21,9 +21,15 @@ function Sheet.Request()
 end
 
 local function findMemberIdFor(character)
+    if not character then
+        return nil
+    end
+    -- Site-imported keys are lowercase; the requester's own name preserves
+    -- display case (addon-identity-fix), so compare lowered.
+    local key = character:lower()
     for _, member in ipairs((SideQuestDB.guild and SideQuestDB.guild.members) or {}) do
         for _, char in ipairs(member.characters or {}) do
-            if char.name == character then
+            if char.name and char.name:lower() == key then
                 return member.member_id
             end
         end

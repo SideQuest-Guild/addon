@@ -276,13 +276,9 @@ C_GuildInfo = {
         flags[22] = r.officer and true or false
         return flags
     end,
-    -- Protected on Forever: from addon code it's ADDON_ACTION_FORBIDDEN. Only a secure button's /ginvite
-    -- (SecureActionButtonTemplate, below) may call it.
     Invite = function(name)
-        if not WowStub.secureCall then
-            error("ADDON_ACTION_FORBIDDEN: AddOn tried to call the protected function 'Invite()'")
-        end
         table.insert(WowStub.guildInvites, name)
+        error("ADDON_ACTION_FORBIDDEN: AddOn tried to call the protected function 'Invite()'")
     end,
 }
 
@@ -428,10 +424,42 @@ function GetLootSourceInfo(slot)
 end
 
 function GiveMasterLoot(slot, candidateIndex)
+    WowStub.lastGive = { slot = slot, candidate = candidateIndex }
     return true
 end
 
+LOOT_SLOT_ITEM, LOOT_SLOT_MONEY, LOOT_SLOT_CURRENCY = 1, 2, 3
+local slotTypes = { item = LOOT_SLOT_ITEM, money = LOOT_SLOT_MONEY, currency = LOOT_SLOT_CURRENCY }
+function GetLootSlotType(slot)
+    return slotTypes[WowStub.lootItems[slot].slotType or "item"]
+end
+
+function LootSlot(slot)
+    table.insert(WowStub.lootedSlots, slot)
+    table.remove(WowStub.lootItems, slot)
+end
+
+function GetLootRollItemLink(id)
+    local roll = WowStub.lootRolls[id]
+    return roll and roll.link
+end
+
+function GetLootRollItemInfo(id)
+    local r = WowStub.lootRolls[id]
+    if r then return r.texture, r.name, r.count or 1, r.quality, r.bindOnPickUp, r.canNeed, r.canGreed end
+end
+
+function RollOnLoot(id, action)
+    table.insert(WowStub.rollsSubmitted, { rollID = id, rollType = action })
+end
+
 C_Item = {
+    DoesItemExistByID = function(id)
+        return WowStub.items[id] ~= nil
+    end,
+    RequestLoadItemDataByID = function(id)
+        WowStub.items[id].requested = true
+    end,
     GetItemInfoInstant = function(itemId)
         local item = WowStub.items and WowStub.items[itemId]
         if not item then
@@ -464,12 +492,12 @@ function GetItemInfo(itemLinkOrId)
         id = tonumber(itemLinkOrId:match("item:(%d+)"))
     end
     local item = id and WowStub.items and WowStub.items[id]
-    if not item then
+    if not item or item.uncached then
         return nil
     end
     return item.name, item.link or ("item:" .. id), item.quality or 1, item.ilvl or 1, item.minLevel or 1,
         item.itemType, item.itemSubType, item.stackCount or 1, item.equipLoc, item.icon, item.sellPrice or 0,
-        item.classID, item.subclassID
+        item.classID, item.subclassID, item.bindType
 end
 C_Item.GetItemInfo = GetItemInfo
 
@@ -754,22 +782,96 @@ C_PartyInfo = {
     InviteUnit = function(name)
         table.insert(WowStub.invites, name)
     end,
+    GetLootMethod = function() return WowStub.lootMethod or 3, WowStub.masterLootIndex, WowStub.masterRaidIndex end,
     ConvertToRaid = function()
         WowStub.convertToRaidCalls = WowStub.convertToRaidCalls + 1
         WowStub.inRaid = true
     end,
 }
 
+function UnitIsConnected(unit)
+    return WowStub.units[unit] and WowStub.units[unit].connected ~= false
+end
+
+function CanInspect(unit) return WowStub.units[unit] ~= nil end
+
+WowStub.inspectRequests = {}
+function NotifyInspect(unit)
+    table.insert(WowStub.inspectRequests, unit)
+end
+
+Constants.TraitConsts = { INSPECT_TRAIT_CONFIG_ID = -1 }
+WowStub.talents = {}
+C_ClassTalents = {
+    GetActiveConfigID = function() return WowStub.selfConfigId end,
+}
+C_Traits = {
+    HasValidInspectData = function() return WowStub.hasInspectData end,
+    GetGroupCurrencyInfo = function(config, ids)
+        local points = WowStub.talents[config] and WowStub.talents[config].points or {}
+        local rows = {}
+        for i, id in ipairs(ids) do
+            rows[i] = { traitNodeGroupID = id, currencyInfos = { { spent = points[i] or 0 } } }
+        end
+        return rows
+    end,
+}
+
+function GetMasterLootCandidate(slot, index)
+    if WowStub.lootItems[slot] and WowStub.masterLootCandidates then return WowStub.masterLootCandidates[index] end
+end
+
 function UnitIsGroupLeader(unit)
-    return unit == "player" and WowStub.isGroupLeader
+    if unit == "player" then return WowStub.isGroupLeader end
+    return WowStub.units[unit] and WowStub.units[unit].leader == true
+end
+
+function UnitIsGroupAssistant(unit)
+    return WowStub.units[unit] and WowStub.units[unit].assistant == true
+end
+
+function GetInventoryItemID(unit, slot)
+    local gear = WowStub.units[unit] and WowStub.units[unit].gear
+    return gear and gear[slot]
+end
+
+function hooksecurefunc(target, method, hook)
+    if type(target) == "string" then target, method, hook = _G, target, method end
+    local original = target[method]
+    target[method] = function(...)
+        local result = original(...)
+        hook(...)
+        return result
+    end
+end
+
+-- Bags, loot and links all pass a modified click through here.
+function HandleModifiedItemClick() return false end
+function IsAltKeyDown() return false end
+function IsShiftKeyDown() return false end
+function IsControlKeyDown() return false end
+
+function GetCurrentKeyBoardFocus()
+    return WowStub.keyboardFocus
+end
+
+function IsModifiedClick(action)
+    return WowStub.modifier == action
 end
 
 ChatFrameUtil = {
     SendTell = function(target)
         table.insert(WowStub.whispers, target)
     end,
+    GetActiveWindow = function() return WowStub.activeChat end,
     InsertLink = function(link)
-        return false
+        if not WowStub.activeChat then return false end
+        WowStub.activeChat:SetText(link)
+        return true
+    end,
+    -- The chat box, opened with `text` in it; nothing is sent until the player presses Enter.
+    OpenChat = function(text)
+        WowStub.chatBox = text
     end,
 }
 
@@ -1024,7 +1126,11 @@ C_ChatInfo = {
 
 C_Timer = {
     After = function(seconds, fn)
-        fn()
+        if WowStub.pendingTimers then
+            table.insert(WowStub.pendingTimers, { delay = seconds, callback = fn })
+        else
+            fn()
+        end
     end,
 }
 
@@ -1348,6 +1454,11 @@ local function newMockRegion(kind, name, parent, template)
     self.Show = function() setShown(true) end
     self.Hide = function() setShown(false) end
     self.IsShown = function() return shown end
+    self.IsVisible = function() return shown and (not self.__parent or self.__parent:IsVisible()) end
+    if kind == "EditBox" then
+        self.SetFocus = function() WowStub.keyboardFocus = self end
+        self.ClearFocus = function() if WowStub.keyboardFocus == self then WowStub.keyboardFocus = nil end end
+    end
     self.SetShown = function(_, cond) setShown(cond and true or false) end
 
     -- CheckButton state (createCheckbox/CheckButton templates); harmless on any other frame kind.
@@ -1465,36 +1576,6 @@ function CreateFrame(kind, name, parent, template)
         icon:SetAllPoints(self)
         icon:SetAtlas("RedButton-Exit", true)
         self.Icon = icon
-    elseif template == "SecureActionButtonTemplate" then
-        -- Real template: a protected button whose OnClick runs its "type" attribute securely. Only type "macro"
-        -- with a "/ginvite <name>" macrotext is modelled (Blizzard's slash handler calls C_GuildInfo.Invite).
-        -- Like the client, attributes can't change in combat; Click runs OnClick then PostClick.
-        local attributes = {}
-        self.SetAttribute = function(_, key, value)
-            if WowStub.inCombat then
-                error("ADDON_ACTION_BLOCKED: SetAttribute on a protected frame in combat")
-            end
-            attributes[key] = value
-        end
-        self.GetAttribute = function(_, key) return attributes[key] end
-        self.IsProtected = function() return true, true end
-        self:SetScript("OnClick", function()
-            local text = attributes.type == "macro" and attributes.macrotext
-            local invitee = type(text) == "string" and text:match("^/ginvite (.+)$")
-            if invitee then
-                WowStub.secureCall = true
-                local ok, err = pcall(C_GuildInfo.Invite, invitee)
-                WowStub.secureCall = nil
-                assert(ok, err)
-            end
-        end)
-        self.Click = function(btn, button)
-            btn:GetScript("OnClick")(btn, button or "LeftButton", false)
-            local post = btn:GetScript("PostClick")
-            if post then
-                post(btn, button or "LeftButton", false)
-            end
-        end
     elseif template == "UIPanelScrollFrameTemplate" then
         -- Real template: a Slider (UIPanelScrollBarTemplate) beside the
         -- frame with up/down arrow buttons and a thumb texture. The engine
@@ -1511,6 +1592,8 @@ function CreateFrame(kind, name, parent, template)
         self.ScrollBar = bar
     end
     if kind == "GameTooltip" then
+        self.GetName = function() return name end
+        self.IsForbidden = function() return false end
         -- Real GameTooltip:AddLine(text, r, g, b, wrap) appends a line; tests
         -- read them back off self.lines.
         self.lines = {}
@@ -1846,8 +1929,8 @@ function WowStub.FireEvent(eventName, ...)
     end
 end
 
-function WowStub.DeliverAddonMessage(sender, message)
-    WowStub.FireEvent("CHAT_MSG_ADDON", "SideQuest1", message, "RAID", sender)
+function WowStub.DeliverAddonMessage(sender, message, channel)
+    WowStub.FireEvent("CHAT_MSG_ADDON", "SideQuest1", message, channel or "RAID", sender)
 end
 WowStub.FrameMeta = FrameMeta -- exposed so tests/preview can wrap method dispatch to record geometry
 

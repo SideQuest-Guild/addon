@@ -22,6 +22,9 @@ trim = false
 [git]
 conventional_commits = true
 filter_unconventional = true
+# Each line of a commit body counts on its own, so one commit can list several `feat:` and `fix:` notes.
+# The subject must be a `feat:` or `fix:` too: a skipped subject skips the whole commit.
+split_commits = true
 commit_parsers = [
   { message = "^feat", group = "<!-- 0 -->New" },
   { message = "^fix", group = "<!-- 1 -->Fixed" },

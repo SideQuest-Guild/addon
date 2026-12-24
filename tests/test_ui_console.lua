@@ -2,6 +2,53 @@
 -- The officers' Console tab.
 
 return function(h)
+    h.test("navigation: raid tools stay together and a saved council page respects a demotion", function()
+        h.resetAddon()
+        local ui = SideQuest.UI
+        ui.main = nil
+        WowStub.isOfficer = true
+        WowStub.inCombat = false
+        SideQuestDB.ui.tab = "News"
+        ui.Show()
+        local bars, pages = ui.main.sections, ui.main.pageButtons
+        h.assertTrue(bars.Guild:IsShown() and ui.panels.News:IsShown(), "old News bookmark opens within Guild")
+        pages.Events:GetScript("OnClick")()
+        h.assertTrue(bars.Guild:IsShown() and ui.panels.Events:IsShown(), "Events opens within Guild")
+        ui.main:Hide()
+        SideQuestDB.ui.tab = "Raids"
+        ui.Show()
+        h.assertTrue(bars.Guild:IsShown() and ui.panels.Events:IsShown(), "old Events bookmark follows the move")
+        ui.tabButtons.Raids:GetScript("OnClick")()
+        h.assertTrue(bars.Raids:IsShown() and not bars.Guild:IsShown() and ui.panels.Reserves:IsShown(), "Raids opens reserves")
+        for _, page in ipairs({ "Reserves", "PUG Loot", "Ledger", "Pulls", "Raid Night", "Loot" }) do
+            pages[page]:GetScript("OnClick")()
+            h.assertTrue(bars.Raids:IsShown() and not bars.Console:IsShown(), "stay in Raids: " .. page)
+            h.assertTrue((ui.panels[page] or ui.panels.Console.subPanels[page]):IsShown(), "opens " .. page)
+        end
+        ui.main:Hide()
+        ui.Show()
+        h.assertTrue(ui.panels.Console.subPanels.Loot:IsShown() and bars.Raids:IsShown(), "reopen council in Raids")
+        ui.tabButtons.Console:GetScript("OnClick")()
+        h.assertTrue(bars.Console:IsShown() and ui.panels.Console.subPanels.Roster:IsShown(), "Officers opens roster tools")
+        ui.ShowConsoleSub("Loot")
+        ui.main:Hide()
+        WowStub.isOfficer = false
+        ui.Show()
+        h.assertTrue(not ui.panels.Console:IsShown() and not ui.tabButtons.Console:IsShown(), "saved officer view blocked")
+        ui.tabButtons.Raids:GetScript("OnClick")()
+        h.assertTrue(not pages.Loot:IsShown() and not pages["Raid Night"]:IsShown(), "officer pages hidden")
+        pages.Pulls:GetScript("OnClick")()
+        h.assertTrue(pages.Pulls:IsShown() and ui.panels.Pulls:IsShown(), "members can review pulls without officer tools")
+        h.assertTrue(not ui.panels.Ledger.chamber.historyBtn:IsShown(), "private award history hidden")
+        WowStub.isOfficer = true
+        SideQuest.Fire("GUILD_ROSTER_UPDATE")
+        h.assertTrue(pages.Loot:IsShown() and ui.tabButtons.Console:IsShown(), "late guild permissions take effect without reopening")
+        pages.Loot:GetScript("OnClick")()
+        WowStub.isOfficer = false
+        SideQuest.Fire("PLAYER_GUILD_UPDATE")
+        h.assertTrue(not ui.panels.Console:IsShown() and not pages.Loot:IsShown(), "losing rights exits the active council")
+    end)
+
     h.test("console roster: an inactive member with no login on record says so instead of a 1969 date", function()
         h.resetAddon()
         SideQuest.UI.main = nil
@@ -124,6 +171,11 @@ return function(h)
         -- Start raid unlocks now that we're recording
         local startRow = chamber.stepRows[3]
         h.assertTrue(startRow.btn.__enabled, "Start raid step is enabled once recording")
+        local loot = chamber.stepRows[5].btn
+        loot:GetScript("OnClick")()
+        h.assertEq(SideQuest.UI.panels.Console.activeSub, "Loot", "opens the council from the checklist")
+        SideQuest.UI.ShowConsoleSub("Raid Night")
+        h.assertTrue(loot.__enabled, "reviewing one drop cannot lock the council for the next one")
 
         SideQuest.UI.OnClickRecordButton()
         h.assertTrue(SideQuest.Recorder.current == nil, "clicking Stop recording ends the session")

@@ -569,6 +569,99 @@ local function recipeName(id)
     return nil
 end
 
+-- Item tooltips need exact recipe names, not the text search below. Index each immutable profession
+-- snapshot once. Replacing a section or pruning its owner drops the old key without a global rebuild.
+local recipeSets = setmetatable({}, { __mode = "k" })
+local unresolved = {}
+local function recipeSet(prof)
+    if recipeSets[prof] then return recipeSets[prof] end
+    local names = {}
+    for _, p in ipairs(prof.professions or {}) do
+        for _, id in ipairs(p.recipes or {}) do
+            local name = recipeName(id)
+            if name then
+                names[name] = true
+            else
+                local waiting = unresolved[id]
+                if not waiting then
+                    waiting = setmetatable({}, { __mode = "k" })
+                    unresolved[id] = waiting
+                end
+                waiting[names] = true
+            end
+        end
+    end
+    recipeSets[prof] = names
+    return names
+end
+
+SideQuest.On("SPELL_DATA_LOAD_RESULT", function(id, success)
+    local waiting = unresolved[id]
+    if not waiting or not success then return end
+    local name = recipeName(id)
+    if not name then return end
+    for names in pairs(waiting) do names[name] = true end
+    unresolved[id] = nil
+end)
+SideQuest.RegisterGameEvent("SPELL_DATA_LOAD_RESULT")
+
+-- Imports replace these tables wholesale. Build the reverse map at import/login, not per comparison.
+local imported, source, labels
+local function indexCrafters()
+    local data = SideQuestDB.onDemand
+    if data.crafters == source and data.recipe_names == labels then return end
+    source, labels = data.crafters, data.recipe_names
+    imported = {}
+    for _, row in ipairs(source) do
+        for _, id in ipairs(row.recipes or {}) do
+            local name = labels[tostring(id)]
+            if name then
+                local list = imported[name]
+                if not list then list = {}; imported[name] = list end
+                list[#list + 1] = row.character
+            end
+        end
+    end
+end
+
+SideQuest.On("SQ_IMPORT_APPLIED", indexCrafters)
+SideQuest.On("SQ_DIRECTORY_UPDATED", function(character, section)
+    if section == "prof" then
+        local prof = Directory.Section(character, section)
+        if prof then recipeSet(prof) end
+    end
+end)
+SideQuest.On("SQ_READY", function()
+    indexCrafters()
+    for _, entry in Directory.All() do
+        if entry.prof and entry.prof.d then recipeSet(entry.prof.d) end
+    end
+end)
+
+function Directory.ItemCrafters(name)
+    indexCrafters()
+    local out
+    for character, entry in Directory.All() do
+        local prof = entry.prof and entry.prof.d
+        if prof and recipeSet(prof)[name] then
+            out = out or {}
+            out[#out + 1] = character
+        end
+    end
+    local offline = imported[name]
+    if not offline then return out end
+    local seen = {}
+    out = out or {}
+    for _, character in ipairs(out) do seen[character] = true end
+    for _, character in ipairs(offline) do
+        if not seen[character] then
+            seen[character] = true
+            out[#out + 1] = character
+        end
+    end
+    return out
+end
+
 --- `{ { character, profession, skill, recipe_id, recipe_name, online } }`, matched by recipe name or
 --- profession substring.
 function Directory.WhoCrafts(query)

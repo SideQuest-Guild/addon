@@ -19,12 +19,13 @@ return function(h)
         SideQuest.UI.Show()
         SideQuest.UI.ShowTab("Crafters")
         local panel = SideQuest.UI.panels.Crafters
-        SideQuest.UI.ShowCraftersSub("Professions")
-        assertTrue(panel.subPanels["Professions"]:IsShown(), "Professions sub-view shown once chosen")
-        assertTrue(not panel.subPanels["Search"]:IsShown(), "Search sub-view hidden while Professions is active")
-        SideQuest.UI.ShowCraftersSub("Cooldowns")
-        assertTrue(panel.subPanels["Cooldowns"]:IsShown(), "switching shows Cooldowns")
-        assertTrue(not panel.subPanels["Professions"]:IsShown(), "switching hides the previous sub-view")
+        assertTrue(panel.subPanels.Professions:IsShown(), "opening Crafters lists professions without a search")
+        assertTrue(not panel.subPanels.Search:IsShown(), "Search starts hidden")
+        panel.subButtons.Cooldowns:GetScript("OnClick")()
+        assertTrue(panel.subPanels.Cooldowns:IsShown(), "switching shows Cooldowns")
+        assertTrue(not panel.subPanels.Professions:IsShown(), "switching hides the previous sub-view")
+        panel.subButtons.Search:GetScript("OnClick")()
+        assertTrue(panel.subPanels.Search:IsShown() and not panel.subPanels.Cooldowns:IsShown(), "Search is still reachable")
     end)
 
     test("crafters: Professions view lists directory members, best skill first among those online", function()
@@ -160,6 +161,34 @@ return function(h)
         SideQuest.UI.RefreshMarketBrowse()
         assertTrue(chamber.sellRows[1]:IsShown(), "a seller row is shown")
         assertTrue(chamber.buyRows[1]:IsShown(), "a buyer row is shown")
+        chamber.clearBtn:GetScript("OnClick")()
+        assertTrue(chamber.lookupItemId == nil, "Show all clears the active lookup")
+    end)
+
+    test("market: Browse's default view lists every current sell/buy listing in the guild, not just a hint", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        SideQuestDB.directory = {
+            ["Alt1-Whitemane"] = { seen_at = 1000, market = { v = "x", at = 1000, d = {
+                sell = { { item_id = 14048, price = 12000, qty = 5 } },
+            } } },
+            ["Alt2-Whitemane"] = { seen_at = 1000, market = { v = "y", at = 1000, d = {
+                buy = { { item_id = 12360, price = 9000 } },
+            } } },
+        }
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        SideQuest.UI.ShowMarketSub("Browse")
+        local chamber = SideQuest.UI.panels.Market.browseChamber
+        SideQuest.UI.RefreshMarketBrowse()
+        assertTrue(chamber.sellRows[1]:IsShown(), "a guild-wide sell listing is shown with no query typed")
+        assertTrue(chamber.buyRows[1]:IsShown(), "a guild-wide buy listing is shown with no query typed")
+        chamber.lookupBox:SetText("14048")
+        chamber.lookupBtn:GetScript("OnClick")()
+        assertTrue(not chamber.buyRows[1]:IsShown(), "unrelated buy offers disappear from an item search")
+        chamber.clearBtn:GetScript("OnClick")()
+        assertTrue(chamber.buyRows[1]:IsShown(), "Show all restores unrelated offers")
     end)
 
     test("market: Browse says what to do when nothing is looked up or nothing matches", function()
@@ -171,28 +200,176 @@ return function(h)
         SideQuest.UI.ShowTab("Market")
         SideQuest.UI.ShowMarketSub("Browse")
         local chamber = SideQuest.UI.panels.Market.browseChamber
-        assertTrue(chamber.stateLines.item:GetText():find("Who has it") ~= nil, "before a lookup it says how to start one")
-        assertTrue(chamber.stateLines.requests:IsShown(), "an empty requests feed says so")
-        chamber.lookupItemId = 14048
-        SideQuest.UI.RefreshMarketBrowse()
-        assertTrue(chamber.stateLines.item:GetText():find("No one in the directory") ~= nil,
-            "a lookup nobody can answer says so instead of showing nothing")
+        assertTrue(chamber.stateLines.item:GetText():find("Post & manage") ~= nil,
+            "with nothing listed and no lookup, it points at where to post")
+        chamber.lookupBox:SetText("14048")
+        chamber.lookupBtn:GetScript("OnClick")()
+        assertTrue(chamber.stateLines.item:GetText():find("Request item") ~= nil and chamber.requestBtn:IsShown(),
+            "a lookup nobody can answer offers a request")
+        chamber.requestBtn:GetScript("OnClick")()
+        local editor = SideQuest.UI.panels.Market.mineChamber.requestEditor
+        assertTrue(SideQuest.UI.panels.Market.subPanels.Mine:IsShown(), "the draft editor opens")
+        assertEq(#SideQuestDB.market.requests, 0, "nothing published without confirmation")
+        editor.fields.qty:SetText("4")
+        editor.addBtn:GetScript("OnClick")()
+        assertEq(SideQuestDB.market.requests[1].item_id, 14048, "request targets the selected item")
+        assertEq(SideQuestDB.market.requests[1].qty, 4, "the player chooses the quantity")
+    end)
+
+    test("market: shared materials lead to holders, not sellers, and partial searches require a choice", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        local items = WowStub.items
+        WowStub.items = { [12360] = { name = "Arcanite Bar" }, [12359] = { name = "Thorium Bar" } }
+        SideQuestDB.directory = {
+            ["Alt1-Whitemane"] = { stock = { d = { bags = { { 12360, 3 }, { 12359, 4 } }, bank = { { 12360, 5 } } } } },
+            ["Alt2-Whitemane"] = { stock = { d = { bags = { { 12360, 2 } } } } },
+        }
+        SideQuestDB.prices[12360] = { p = 25000, q = 6, w = 3 }
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        local panel = SideQuest.UI.panels.Market
+        local browse = panel.browseChamber
+        local first = browse.itemRows[1]
+        assertEq(first.name:GetText(), "Arcanite Bar", "most stock across bags, bank and characters comes first")
+        assertTrue(first.detail:GetText():find("10 held") ~= nil, "holding counts are not sale listings")
+        first.view:GetScript("OnClick")()
+        assertTrue(browse.holdRows[2]:IsShown() and not browse.sellRows[1], "two holders, no sellers")
+        assertTrue(browse.lookupFeedback:GetText():find("3 wishlists") ~= nil, "demand appears without a listing")
+        browse.lookupBox:SetText("bar")
+        browse.lookupBtn:GetScript("OnClick")()
+        assertTrue(not browse.requestBtn:IsShown() and not browse.holdRows[1]:IsShown(), "partial search clears the old result")
+        assertTrue(browse.itemRows[2]:IsShown(), "choose between matching items")
+        browse.itemRows[2].view:GetScript("OnClick")()
+        assertEq(browse.lookupItemId, 12359, "chosen result, not the previous item")
+        browse.lookupBox:SetText("Arcanite Bar")
+        browse.lookupBtn:GetScript("OnClick")()
+        assertEq(browse.lookupItemId, 12360, "typing an item name works without client reverse lookup")
+        local editor = panel.mineChamber.requestEditor
+        editor.itemBox:SetText("12359")
+        browse.requestBtn:GetScript("OnClick")()
+        assertEq(editor.itemBox:GetText(), "12359", "a different request draft survives")
+        WowStub.items = items
+    end)
+
+    test("market: site demand and offline crafters are useful without any shared inventory", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        local items = WowStub.items
+        WowStub.items = { [14048] = { name = "Bolt of Runecloth" } }
+        SideQuestDB.directory = {}
+        SideQuestDB.prices[14048] = { p = 10000, q = 4, w = 2, at = WowStub.time - 7200 }
+        SideQuestDB.onDemand.recipe_names = { ["18401"] = "Bolt of Runecloth" }
+        SideQuestDB.onDemand.crafters = { { character = "Tailor-Whitemane", recipes = { 18401 } } }
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        local browse = SideQuest.UI.panels.Market.browseChamber
+        assertTrue(browse.itemRows[1].detail:GetText():find("2 members") ~= nil, "wishlist demand isn't a buy order")
+        browse.itemRows[1].view:GetScript("OnClick")()
+        assertEq(browse.craftRows[1].character, "Tailor-Whitemane", "site crafter can be contacted")
+        assertTrue(browse.lookupFeedback:GetText():find("2h ago") ~= nil, "auction price has an age")
+        WowStub.items = items
+    end)
+
+    test("market: an invalid Browse lookup gives feedback instead of doing nothing silently", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        SideQuestDB.directory = {}
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        SideQuest.UI.ShowMarketSub("Browse")
+        local chamber = SideQuest.UI.panels.Market.browseChamber
+        chamber.lookupBox:SetText("not a real item at all")
+        chamber.lookupBtn:GetScript("OnClick")()
+        assertTrue(chamber.lookupItemId == nil, "an unparseable lookup doesn't set an item")
+        assertTrue(chamber.lookupFeedback:GetText() ~= "", "an unparseable lookup says so instead of doing nothing")
     end)
 
     test("market: Mine lists the player's own sell/buy/request entries and removes them", function()
         resetAddon()
         SideQuest.UI.main = nil
         setupPlayer()
-        SideQuestDB.directory = {
-            ["Demo1-Whitemane"] = { seen_at = 1000, market = { v = "x", at = 1000, d = {
-                sell = { { item_id = 14048, price = 12000, qty = 5 } },
-            } } },
-        }
+        SideQuest.Market.SetSell(14048, 12000, 5, false)
         SideQuest.UI.Show()
         SideQuest.UI.ShowTab("Market")
         SideQuest.UI.ShowMarketSub("Mine")
         local chamber = SideQuest.UI.panels.Market.mineChamber
         assertTrue(chamber.sellListRows[1]:IsShown(), "the player's own sell listing is shown")
+        chamber.sellListRows[1].removeBtn:GetScript("OnClick")()
+        assertEq(#SideQuestDB.market.sell, 0, "removed sale")
+    end)
+
+    test("market: private requests can still be removed independently for the same item", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        SideQuestDB.settings.share.market = false
+        local first = SideQuest.Market.AddRequest(14048, 1)
+        SideQuest.Market.AddRequest(14048, 2)
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        SideQuest.UI.panels.Market.subButtons.Mine:GetScript("OnClick")()
+        local chamber = SideQuest.UI.panels.Market.mineChamber
+        assertTrue(chamber.introText:GetText():find("Only you", 1, true) ~= nil, "private listing visibility explained")
+        chamber.requestListRows[2].removeBtn:GetScript("OnClick")()
+        assertEq(#SideQuestDB.market.requests, 1, "only one request removed")
+        assertEq(SideQuestDB.market.requests[1].id, first, "the other request for the same item stays")
+    end)
+
+    test("market: Mine's Sell editor rejects an invalid price/quantity instead of silently doing nothing", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        SideQuestDB.directory = {}
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        SideQuest.UI.ShowMarketSub("Mine")
+        local chamber = SideQuest.UI.panels.Market.mineChamber
+        local editor = chamber.sellEditor
+
+        editor.itemBox:SetText("14048")
+        editor.fields.price:SetText("not a price")
+        editor.addBtn:GetScript("OnClick")()
+        assertTrue(editor.feedback:GetText() ~= "" and editor.feedback:GetText():find("price") ~= nil,
+            "an unparseable price says so instead of silently posting as 'whisper me'")
+        local mine = SideQuestDB.market
+        assertTrue(#(mine and mine.sell or {}) == 0, "the bad submission was not saved")
+
+        editor.fields.price:SetText("1g20s")
+        editor.fields.qty:SetText("-3")
+        editor.addBtn:GetScript("OnClick")()
+        assertTrue(editor.feedback:GetText():find("whole number") ~= nil, "an invalid quantity says so")
+        assertTrue(#(SideQuestDB.market.sell or {}) == 0, "the bad quantity was not saved either")
+
+        editor.fields.qty:SetText("5")
+        editor.addBtn:GetScript("OnClick")()
+        assertTrue(editor.feedback:GetText():find("Listed") ~= nil, "a valid submission confirms")
+        assertEq(#SideQuestDB.market.sell, 1, "the valid submission was saved")
+    end)
+
+    test("market: Mine's Buy editor requires a price and says so", function()
+        resetAddon()
+        SideQuest.UI.main = nil
+        setupPlayer()
+        SideQuestDB.directory = {}
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Market")
+        SideQuest.UI.ShowMarketSub("Mine")
+        local chamber = SideQuest.UI.panels.Market.mineChamber
+        local editor = chamber.buyEditor
+
+        editor.itemBox:SetText("14048")
+        editor.addBtn:GetScript("OnClick")()
+        assertTrue(editor.feedback:GetText():find("Enter a price") ~= nil, "a blank price on Buy is rejected with feedback")
+        assertEq(#(SideQuestDB.market.buy or {}), 0, "nothing was saved without a price")
+
+        editor.fields.price:SetText("2g")
+        editor.addBtn:GetScript("OnClick")()
+        assertTrue(editor.feedback:GetText():find("posted") ~= nil, "a valid offer confirms")
+        assertEq(#SideQuestDB.market.buy, 1, "the valid offer was saved")
     end)
 
     test("market: Mine's item fields are offset clear of the scroll content's left clip edge", function()
@@ -224,8 +401,8 @@ return function(h)
             end
             return x
         end
-        local chamber = SideQuest.UI.panels.Market.mineChamber
-        for _, editor in ipairs({ chamber.sellEditor, chamber.buyEditor, chamber.requestEditor }) do
+        local mineChamber = SideQuest.UI.panels.Market.mineChamber
+        for _, editor in ipairs({ mineChamber.sellEditor, mineChamber.buyEditor, mineChamber.requestEditor }) do
             local x = leftOffset(editor.itemBox)
             -- InputBoxTemplate's native Left texture (InputBoxVisualTemplate
             -- in Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml) is

@@ -20,6 +20,20 @@ return function(h)
         return SideQuest.UI.panels.Guild.chamber
     end
 
+    test("guild: class and rank filters cycle back to the complete roster", function()
+        local chamber = open()
+        local nextClass = chamber.classFilterBtn:GetScript("OnClick")
+        nextClass()
+        assertTrue(not chamber.rows[1]:IsShown(), "the mage doesn't match Warrior")
+        for _ = 1, 9 do nextClass() end
+        assertTrue(chamber.rows[1]:IsShown(), "All brings the mage back")
+        local nextRank = chamber.rankFilterBtn:GetScript("OnClick")
+        nextRank()
+        assertEq(chamber.rankFilter, "Member")
+        nextRank()
+        assertEq(chamber.rankFilter, nil, "can clear the only rank")
+    end)
+
     test("guild: hovering onto Whisper/Invite doesn't flicker the buttons", function()
         local chamber = open()
         SideQuest.UI.RefreshGuild()

@@ -26,20 +26,37 @@ local function firstName(character)
     return character:match("^([^-]+)") or character
 end
 
+-- The leader's rules beyond the item list. The site stores them with the boss plan. nil means this sheet came from
+-- before they existed, so nothing is sent back.
+local function rulesFrom(payload)
+    if type(payload.rules) ~= "table" then return end
+    local rules = { late = payload.rules.late, hr = {} }
+    for _, kind in ipairs(payload.rules.hr_kinds or {}) do rules.hr[kind] = true end
+    return rules
+end
+
 local function buildSheet(payload)
     local items, itemOrder = {}, {}
     for _, it in ipairs(payload.items or {}) do
         items[it.id] = { id = it.id, name = it.name, quality = it.quality, boss = it.boss }
         table.insert(itemOrder, it.id)
     end
+    local function include(id)
+        if not items[id] then
+            items[id] = { id = id }
+            itemOrder[#itemOrder + 1] = id
+        end
+    end
     local hardReserves = {}
     for _, id in ipairs(payload.hard_reserves or {}) do
         hardReserves[id] = true
+        include(id)
     end
     local entries = {}
     for _, e in ipairs(payload.entries or {}) do
         local itemIds = {}
         for _, id in ipairs(e.items or {}) do
+            include(id)
             table.insert(itemIds, id)
         end
         table.insert(entries, {
@@ -56,8 +73,9 @@ local function buildSheet(payload)
         title = payload.title,
         raid = payload.raid,
         size = payload.size,
-        reserves = payload.reserves,
+        reserves = payload.reserves or 2,
         allow_double = payload.allow_double and true or false,
+        rules = rulesFrom(payload),
         locked = payload.locked and true or false,
         generated_at = payload.generated_at,
         items = items,
@@ -68,10 +86,269 @@ local function buildSheet(payload)
     }
 end
 
+--- True when two SQS1 `boss_plan` values ({order, skipped} or nil) describe
+-- the same plan: same order, same skipped set regardless of its order.
+local function sameBossPlan(a, b)
+    if a == b then
+        return true
+    end
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    local aOrder, bOrder = a.order or {}, b.order or {}
+    if #aOrder ~= #bOrder then
+        return false
+    end
+    for i, name in ipairs(aOrder) do
+        if bOrder[i] ~= name then
+            return false
+        end
+    end
+    local aSkip, bSkip = {}, {}
+    for _, name in ipairs(a.skipped or {}) do aSkip[name] = true end
+    for _, name in ipairs(b.skipped or {}) do bSkip[name] = true end
+    for name in pairs(aSkip) do
+        if not bSkip[name] then
+            return false
+        end
+    end
+    for name in pairs(bSkip) do
+        if not aSkip[name] then
+            return false
+        end
+    end
+    return true
+end
+
+--- Apply the site's `boss_plan` ({order, skipped} or nil) onto a sheet's
+-- route: rewrites `order` (rank map) and `hidden` (skipped set), leaving
+-- local `down`/`folded` state untouched either way. Re-importing the same
+-- plan (by value, not table identity) leaves any local reorder/hide made
+-- since then alone; a legacy SQS1 payload with no `boss_plan` never
+-- touches the route at all.
+local function applyBossPlan(sheet, bossPlan)
+    sheet.route = sheet.route or { hidden = {}, down = {}, folded = {} }
+    local route = sheet.route
+    if bossPlan == nil or sameBossPlan(route.webPlan, bossPlan) then
+        return
+    end
+    local order, hidden = {}, {}
+    for i, name in ipairs(bossPlan.order or {}) do
+        order[name] = i
+    end
+    for _, name in ipairs(bossPlan.skipped or {}) do
+        hidden[name] = true
+    end
+    route.order, route.hidden, route.planned, route.webPlan = order, hidden, true, bossPlan
+end
+
+--------------------------------------------------------------------------
+-- History. Every change keeps its text and a copy of the sheet from just
+-- before it, so a wrong import, edit or sheet switch can be reversed.
+--------------------------------------------------------------------------
+
+local MAX_HISTORY, MAX_COPIES, MAX_SHEET_COPIES = 300, 60, 20
+local REORDERED = "Boss order changed"
+
+-- Callers change a sheet in place, so compare against the copy from its last recorded state.
+local lastState = setmetatable({}, { __mode = "k" })
+
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do out[k] = copy(v) end
+    return out
+end
+
+local function routeFor(sheet)
+    if not sheet.route then sheet.route = { hidden = {}, down = {}, folded = {} } end
+    return sheet.route
+end
+
+local function sortedKeys(a, b)
+    local keys, seen = {}, {}
+    for _, source in ipairs({ a, b }) do
+        for key in pairs(source) do
+            if not seen[key] then seen[key], keys[#keys + 1] = true, key end
+        end
+    end
+    table.sort(keys)
+    return keys
+end
+
+local function picksByPlayer(sheet)
+    local out = {}
+    for _, entry in ipairs(sheet.entries) do
+        local counts = out[entry.character] or {}
+        out[entry.character] = counts
+        for _, id in ipairs(entry.items) do counts[id] = (counts[id] or 0) + 1 end
+    end
+    return out
+end
+
+local function describe(before, after)
+    local lines = {}
+    local function add(...) lines[#lines + 1] = string.format(...) end
+    local function itemName(id)
+        local item = after.items[id] or before.items[id]
+        return item and item.name or SideQuest.ItemName(id)
+    end
+    local old, new = picksByPlayer(before), picksByPlayer(after)
+    for _, player in ipairs(sortedKeys(old, new)) do
+        local was, is, gained, lost = old[player] or {}, new[player] or {}, {}, {}
+        for _, id in ipairs(sortedKeys(was, is)) do
+            local delta = (is[id] or 0) - (was[id] or 0)
+            for _ = 1, delta do gained[#gained + 1] = itemName(id) end
+            for _ = 1, -delta do lost[#lost + 1] = itemName(id) end
+        end
+        local name = player:gsub("-", " ", 1)
+        if #gained == 1 and #lost == 1 then
+            add("%s: swapped %s for %s", name, lost[1], gained[1])
+        else
+            if #lost > 0 then add("%s: removed %s", name, table.concat(lost, ", ")) end
+            if #gained > 0 then add("%s: added %s", name, table.concat(gained, ", ")) end
+        end
+    end
+    for _, id in ipairs(sortedKeys(before.hard_reserves, after.hard_reserves)) do
+        if before.hard_reserves[id] ~= after.hard_reserves[id] then
+            add("HR %s: %s", after.hard_reserves[id] and "added" or "removed", itemName(id))
+        end
+    end
+    local from, to = before.route or {}, after.route or {}
+    for _, change in ipairs({ { "down", "%s down", "%s kill undone" }, { "hidden", "%s skipped", "%s included" } }) do
+        local a, b = from[change[1]] or {}, to[change[1]] or {}
+        for _, boss in ipairs(sortedKeys(a, b)) do
+            if (a[boss] or false) ~= (b[boss] or false) then add(b[boss] and change[2] or change[3], boss) end
+        end
+    end
+    for _, boss in ipairs(sortedKeys(from.order or {}, to.order or {})) do
+        if (from.order or {})[boss] ~= (to.order or {})[boss] then add(REORDERED); break end
+    end
+    local was, is = before.rules or {}, after.rules or {}
+    for _, kind in ipairs(SoftRes.KINDS) do
+        local a, b = was.hr and was.hr[kind.key] or false, is.hr and is.hr[kind.key] or false
+        if a ~= b then add("HR %s: all %s", b and "added" or "removed", kind.label) end
+    end
+    if (was.late or "full") ~= (is.late or "full") then add("Late players: %s", SoftRes.LATE[is.late or "full"]) end
+    if before.reserves ~= after.reserves then add("SR limit %d, was %d", after.reserves, before.reserves) end
+    if before.locked ~= after.locked then add(after.locked and "Sheet locked" or "Sheet unlocked") end
+    return table.concat(lines, "; ")
+end
+
+local function push(entry)
+    local db = SideQuestDB.softres
+    db.history = db.history or {}
+    local history = db.history
+    entry.at, entry.who = now(), SideQuest.NormalizeUnit("player") or "Unknown"
+    table.insert(history, 1, entry)
+    local total, perSheet = 0, {}
+    for i, old in ipairs(history) do
+        if old.sheet then
+            total, perSheet[old.code] = total + 1, (perSheet[old.code] or 0) + 1
+            if total > MAX_COPIES or perSheet[old.code] > MAX_SHEET_COPIES then old.sheet = nil end
+        end
+        if i > MAX_HISTORY then history[i] = nil end
+    end
+end
+
+local function record(sheet, label, before, auto)
+    before = before or lastState[sheet]
+    lastState[sheet] = copy(sheet)
+    local text = before and describe(before, sheet) or ""
+    if text == "" and not label then return end
+    local last = SideQuestDB.softres.history and SideQuestDB.softres.history[1]
+    -- Up and Down move one place per click. Keep the copy from before the first click.
+    if text == REORDERED and not label and last and last.text == text and last.code == sheet.code
+        and now() - last.at < 60 then
+        last.at = now()
+        return
+    end
+    push({ code = sheet.code, title = sheet.title or sheet.raid, auto = auto,
+        text = label and (text ~= "" and label .. ". " .. text or label) or text,
+        sheet = text ~= "" and before or nil })
+end
+
+local function trimSheets()
+    local sheets = SideQuestDB.softres.sheets
+    for i = #sheets, MAX_SHEETS + 1, -1 do
+        local old = table.remove(sheets, i)
+        push({ code = old.code, title = old.title or old.raid, text = "Moved here to make room for a newer sheet", sheet = copy(old) })
+    end
+end
+
+SideQuest.On("SQ_READY", function()
+    for _, sheet in ipairs(SideQuestDB.softres.sheets) do lastState[sheet] = copy(sheet) end
+end)
+
+function SoftRes.History()
+    return SideQuestDB.softres.history or {}
+end
+
+--- Record something that affects a sheet's results without editing the sheet.
+function SoftRes.Note(sheet, text)
+    push({ code = sheet.code, title = sheet.title or sheet.raid, text = text })
+    SideQuest.Fire("SQ_SOFTRES_CHANGED")
+end
+
+-- `mine` marks a sheet this player runs. Raiders who only hold a copy of the leader's sheet send nothing.
+local function claim(sheet)
+    if SideQuest.PugRoster.CanRunLoot() or not IsInGroup() then sheet.mine = true end
+end
+
+--- Sheets you run sync with the website unless you pause them.
+function SoftRes.Syncing(sheet)
+    return SoftRes.CanExport(sheet) and sheet.mine and not sheet.paused or false
+end
+
+function SoftRes.SetSync(sheet, on)
+    if SoftRes.Syncing(sheet) == on then return end
+    sheet.paused = not on or nil
+    if on then sheet.mine = true end
+    SoftRes.Note(sheet, on and "Website sync on" or "Website sync paused")
+end
+
+--- Bring back the sheet as it was just before `entry`. The current version goes into
+-- history first, so this can be reversed too.
+function SoftRes.Restore(entry)
+    local run = SideQuest.PugLoot.Run()
+    if run and run.round then return false, "Finish the current roll first." end
+    if not entry.sheet then return false, "This older entry no longer has a saved copy." end
+    local db = SideQuestDB.softres
+    local sheet, before = copy(entry.sheet), nil
+    local revision = sheet.revision or 1
+    for i = #db.sheets, 1, -1 do
+        local current = db.sheets[i]
+        if current.code == sheet.code then
+            before = copy(current)
+            -- The website keeps a kill unless it is explicitly undone.
+            local down = routeFor(sheet).down
+            for boss, dead in pairs(current.route and current.route.down or {}) do
+                if dead and not down[boss] then down[boss] = false end
+            end
+            -- Keep the newest website base so an export is compared with the right version.
+            sheet.generated_at = current.generated_at
+            revision = math.max(revision, current.revision or 1)
+            table.remove(db.sheets, i)
+        end
+    end
+    for _, old in ipairs(SoftRes.History()) do
+        if old.sheet and old.sheet.code == sheet.code then revision = math.max(revision, old.sheet.revision or 1) end
+    end
+    sheet.revision = revision + 1
+    if before then sheet.edited, sheet.routeEdited = true, true end
+    table.insert(db.sheets, 1, sheet)
+    db.active = sheet.code
+    record(sheet, "Restored the copy from " .. date("%b %d, %I:%M %p", entry.at), before)
+    trimSheets()
+    SideQuest.Fire("SQ_SOFTRES_IMPORTED", sheet)
+    return true, SoftRes.Syncing(sheet) and "Restored. The website gets this copy on your next /reload." or "Restored."
+end
+
 --- Apply a decoded SQS1 payload: rejects any version but 1 (the contract's
 -- only shape so far), keeps the newest MAX_SHEETS sheets (by code), and
 -- makes the just-imported sheet the active one.
-function SoftRes.Import(payload)
+-- `keepActive` adds or updates the sheet without switching to it.
+function SoftRes.Import(payload, replace, keepActive)
     if type(payload) ~= "table" then
         return false
     end
@@ -79,31 +356,59 @@ function SoftRes.Import(payload)
         SideQuest.Print("This soft reserve sheet needs a newer SideQuest -- update the addon.")
         return false
     end
-    local sheet = buildSheet(payload)
     local db = SideQuestDB.softres
+    for _, existing in ipairs(db.sheets) do
+        local replacesRoute = existing.routeEdited and payload.downed_bosses ~= nil
+        if existing.code == payload.code and (existing.edited or replacesRoute) and existing ~= replace then
+            SideQuest.Print("This sheet has local changes. Use Raids > Reserves to confirm replacement.")
+            return false, existing
+        end
+    end
+    local sheet, before = buildSheet(payload), nil
     for i = #db.sheets, 1, -1 do
         if db.sheets[i].code == sheet.code then
+            before = copy(db.sheets[i])
+            if db.sheets[i].raid == sheet.raid then sheet.route = db.sheets[i].route end
             table.remove(db.sheets, i)
         end
     end
-    table.insert(db.sheets, 1, sheet)
-    for i = #db.sheets, MAX_SHEETS + 1, -1 do
-        table.remove(db.sheets, i)
+    -- New site exports include kills (even an empty list). A confirmed replacement
+    -- takes the site's state; older exports still preserve a locally planned run.
+    if payload.downed_bosses then
+        sheet.route = nil
+        if #payload.downed_bosses > 0 then
+            sheet.route = { hidden = {}, down = {}, folded = {} }
+            for _, name in ipairs(payload.downed_bosses) do
+                sheet.route.down[name], sheet.route.folded[name] = true, true
+            end
+        end
     end
-    db.active = sheet.code
-    SideQuest.Fire("SQ_SOFTRES_IMPORTED", sheet)
+    applyBossPlan(sheet, payload.boss_plan)
+    if before then sheet.ended_at, sheet.paused, sheet.mine = before.ended_at, before.paused, before.mine end
+    claim(sheet)
+    sheet.siteState = SoftRes.PicksKey(payload)
+    table.insert(db.sheets, 1, sheet)
+    record(sheet, before and "Updated from the website"
+        or (sheet.code:sub(1, 6) == "local-" and "Started a local sheet" or "Imported"), before)
+    trimSheets()
+    if keepActive then
+        SideQuest.Fire("SQ_SOFTRES_CHANGED")
+    else
+        db.active = sheet.code
+        SideQuest.Fire("SQ_SOFTRES_IMPORTED", sheet)
+    end
     return true
 end
 
 --- Decode + apply a pasted "SQS1:" string. Prints why on failure, like
 -- Sync.ImportString does for "SQI1:".
-function SoftRes.ImportString(str)
+function SoftRes.ImportString(str, replace)
     local ok, payload = pcall(SideQuest.Codec.DecodeSR, str)
     if not ok then
         SideQuest.Print("That isn't a SideQuest soft reserve string.")
         return false
     end
-    return SoftRes.Import(payload)
+    return SoftRes.Import(payload, replace)
 end
 
 function SoftRes.Sheets()
@@ -125,8 +430,13 @@ end
 
 --- Switch which kept sheet is active (e.g. the leader re-opens an older one).
 function SoftRes.SetActive(code)
+    local run = SideQuest.PugLoot.Run()
+    if run and run.round then return false, "Finish the current roll first." end
     for _, s in ipairs(SideQuestDB.softres.sheets) do
         if s.code == code then
+            if SideQuestDB.softres.active ~= code then
+                record(s, "Opened this sheet")
+            end
             SideQuestDB.softres.active = code
             SideQuest.Fire("SQ_SOFTRES_ACTIVE_CHANGED", code)
             return true
@@ -162,6 +472,20 @@ function SoftRes.Reservers(sheet, itemId)
     return out
 end
 
+-- A display filter must never lift an absent player's roll restriction.
+function SoftRes.VisibleReservers(sheet, id)
+    local picks = SoftRes.Reservers(sheet, id)
+    if #picks == 0 or not SideQuestDB.softres.groupOnly then return picks end
+    local members = SideQuest.PugRoster.Members()
+    local aliases = SideQuestDB.softres.aliases[sheet.code] or {}
+    for i = #picks, 1, -1 do
+        local name = picks[i].character
+        local member = SideQuest.PugRoster.Resolve(members, aliases[name:lower()] or name)
+        if member then picks[i].character = member.character else table.remove(picks, i) end
+    end
+    return picks
+end
+
 --- Every reserved item on `sheet`, in the sheet's item order, with its
 -- reservers -- the full reserves list the Reserves view draws.
 function SoftRes.ItemsWithReservers(sheet)
@@ -171,8 +495,8 @@ function SoftRes.ItemsWithReservers(sheet)
     end
     for _, id in ipairs(sheet.itemOrder) do
         local reservers = SoftRes.Reservers(sheet, id)
-        if #reservers > 0 then
-            table.insert(out, { item = sheet.items[id], reservers = reservers })
+        if #reservers > 0 or sheet.hard_reserves[id] then
+            table.insert(out, { item = sheet.items[id], reservers = reservers, hard = sheet.hard_reserves[id] })
         end
     end
     return out
@@ -213,16 +537,8 @@ SoftRes.Levenshtein = levenshtein -- exposed for tests
 
 --- Live raid members, in the same shape Recorder.UpdateRoster reads them.
 local function liveRaidMembers()
-    local members = {}
-    local count = GetNumGroupMembers and GetNumGroupMembers() or 0
-    for i = 1, count do
-        local unit = "raid" .. i
-        local charName = SideQuest.NormalizeUnit(unit)
-        if charName then
-            local class = UnitClass and select(2, UnitClass(unit)) or nil
-            table.insert(members, { character = charName, class = class, first = firstName(charName) })
-        end
-    end
+    local members = SideQuest.PugRoster.Members()
+    for _, member in ipairs(members) do member.first = firstName(member.character) end
     return members
 end
 
@@ -310,10 +626,10 @@ function SoftRes.RosterCheck(sheet)
     return matched, noReserve, notInRaid
 end
 
---- The raid leader confirms a suggested match: remembered as an alias for
+--- The raid leader or master looter confirms a match: remembered as an alias for
 -- this sheet, so the same typed name matches that raid member from then on.
 function SoftRes.ConfirmAlias(sheetCode, typedName, raidMemberCharacter)
-    if not SideQuest.IsGroupLeader() then
+    if not SideQuest.PugRoster.CanRunLoot() then
         return false
     end
     if not sheetCode or not typedName or not raidMemberCharacter then
@@ -322,8 +638,1006 @@ function SoftRes.ConfirmAlias(sheetCode, typedName, raidMemberCharacter)
     local aliases = SideQuestDB.softres.aliases
     aliases[sheetCode] = aliases[sheetCode] or {}
     aliases[sheetCode][typedName:lower()] = raidMemberCharacter
+    for _, sheet in ipairs(SideQuestDB.softres.sheets) do
+        if sheet.code == sheetCode then
+            SoftRes.Note(sheet, "Matched sheet name " .. typedName .. " to " .. raidMemberCharacter:gsub("-", " ", 1))
+        end
+    end
     SideQuest.Fire("SQ_SOFTRES_ALIAS_CONFIRMED", sheetCode, typedName, raidMemberCharacter)
     return true
+end
+
+--------------------------------------------------------------------------
+-- In-game sheets and local corrections. PUG rolls snapshot their rules on open.
+--------------------------------------------------------------------------
+
+local listening, parseItemId
+SoftRes.requests = {}
+
+local function changed()
+    SideQuest.Fire("SQ_SOFTRES_CHANGED")
+end
+
+-- The website exports only picked items. Index the complete raid so a local
+-- pick or a drop nobody reserved can still identify its encounter.
+local drops, raidByBoss, rank = {}, {}, {}
+for raid, bosses in pairs(SideQuest.Data.RAID_DROPS) do
+    for i, boss in ipairs(bosses) do
+        if boss.name ~= "Trash" and boss.name ~= "Unassigned" then
+            raidByBoss[boss.name], rank[boss.name] = raid, i
+        end
+        for _, id in ipairs(boss.items) do
+            if drops[id] == nil then drops[id] = boss.name else drops[id] = false end
+        end
+    end
+end
+
+local function bossName(item)
+    local name = item.boss
+    if type(name) == "string" and name:find("%S") then return name end
+    return drops[item.id] or "Unassigned"
+end
+
+-- Local sheets can start in town. Use the first known raid pick until the
+-- player enters the instance, without attaching the sheet to an unrelated raid.
+local function raidFor(sheet)
+    if SideQuest.Data.RAID_DROPS[sheet.raid] then return sheet.raid end
+    if sheet.code:sub(1, 6) == "local-" then
+        for _, id in ipairs(sheet.itemOrder) do
+            local raid = raidByBoss[bossName(sheet.items[id])]
+            if raid then return raid end
+        end
+    end
+    return sheet.raid
+end
+
+function SoftRes.BossGroups(sheet, planning)
+    local route, groups, byName = routeFor(sheet), {}, {}
+    local function group(name)
+        if not byName[name] then
+            local boss = name ~= "Trash" and name ~= "Unassigned"
+            local g = { name = name, boss = boss, hits = {}, hidden = route.hidden[name],
+                down = route.down[name], folded = route.folded[name] }
+            byName[name], groups[#groups + 1] = g, g
+        end
+        return byName[name]
+    end
+    for _, boss in ipairs(SideQuest.Data.RAID_DROPS[raidFor(sheet)] or {}) do
+        if raidByBoss[boss.name] then group(boss.name) end
+    end
+    for _, hit in ipairs(SoftRes.ItemsWithReservers(sheet)) do
+        local g = group(bossName(hit.item))
+        g.hits[#g.hits + 1] = hit
+    end
+    local order = route.order or rank
+    table.sort(groups, function(a, b)
+        if a.boss ~= b.boss then return a.boss end
+        local x, y = order[a.name] or 999, order[b.name] or 999
+        if x ~= y then return x < y end
+        return a.name < b.name
+    end)
+    if planning then return groups end
+    local visible, upcoming = {}, nil
+    for _, g in ipairs(groups) do
+        if not g.hidden then
+            -- Empty bosses still take their turn even when the picks list omits them.
+            if not upcoming and g.boss and not g.down then upcoming = g end
+            if #g.hits > 0 or route.planned or g.down then visible[#visible + 1] = g end
+        end
+    end
+    return visible, upcoming
+end
+
+-- Only a website export has the base timestamp needed to detect newer changes.
+function SoftRes.CanExport(sheet)
+    return sheet and type(sheet.generated_at) == "string" and sheet.generated_at ~= ""
+        and type(sheet.code) == "string" and sheet.code:match("^%w%w%w%w%w%w%w%w$") ~= nil
+end
+
+local MAX_EXPORT_LOOT = 200
+
+local function asList(values)
+    return #values > 0 and values or SideQuestJSON.EMPTY_ARRAY
+end
+
+local function lootRows(sheet)
+    local loot = {}
+    for _, row in ipairs(SoftRes.LootLog()) do
+        if row.code == sheet.code and #loot < MAX_EXPORT_LOOT then
+            loot[#loot + 1] = { id = row.id, name = row.name, kind = row.kind, to = row.character, from = row.from,
+                how = row.detail, at = row.at }
+        end
+    end
+    return loot
+end
+
+local function encodeUpdate(payload)
+    return "SQR1:" .. SideQuestBase64.encode(SideQuestJSON.encode(payload))
+end
+
+--- Identifies a sheet's picks, hard reserves, limits, kills and boss plan, from either side's payload.
+function SoftRes.PicksKey(payload)
+    local parts = {}
+    for i, entry in ipairs(payload.entries or {}) do
+        local items = {}
+        for j, id in ipairs(entry.items or {}) do items[j] = id end
+        table.sort(items)
+        parts[i] = tostring(entry.name):lower() .. "=" .. table.concat(items, ",")
+    end
+    table.sort(parts)
+    local function sorted(values)
+        local out = {}
+        for i, value in ipairs(values or {}) do out[i] = tostring(value) end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+    local plan, rules = payload.boss_plan, payload.rules or {}
+    local kinds = sorted(rules.hr_kinds)
+    local extra = (rules.late or "full") ~= "full" and rules.late or ""
+    return table.concat({ table.concat(parts, ";"), sorted(payload.hard_reserves), sorted(payload.downed_bosses),
+        plan and table.concat(plan.order or {}, ",") .. "/" .. sorted(plan.skipped) or "" }, "|")
+        .. ((extra ~= "" or kinds ~= "") and ("|" .. extra .. "/" .. kinds) or "")
+end
+
+local function updatePayload(sheet)
+    local entries, hard, down, revived, order, skipped = {}, {}, {}, {}, {}, {}
+    for i, entry in ipairs(sheet.entries) do
+        entries[i] = { name = entry.character, class = entry.class, items = asList(entry.items) }
+    end
+    for id in pairs(sheet.hard_reserves) do hard[#hard + 1] = id end
+    table.sort(hard)
+    for _, group in ipairs(SoftRes.BossGroups(sheet, true)) do
+        if group.boss then
+            local name = group.name
+            order[#order + 1] = name
+            if group.hidden then skipped[#skipped + 1] = name end
+            if group.down then down[#down + 1] = name
+            elseif group.down == false then revived[#revived + 1] = name end
+        end
+    end
+    local payload = {
+        v = 1, code = sheet.code, generated_at = sheet.generated_at, raid = sheet.raid,
+        seq = sheet.revision or 1, entries = asList(entries), hard_reserves = asList(hard),
+        downed_bosses = asList(down), revived_bosses = asList(revived),
+    }
+    if sheet.rules then
+        local kinds = {}
+        for _, kind in ipairs(SoftRes.KINDS) do if sheet.rules.hr[kind.key] then kinds[#kinds + 1] = kind.key end end
+        payload.rules = { late = sheet.rules.late or "full", hr_kinds = asList(kinds) }
+    end
+    if sheet.route.planned then payload.boss_plan = { order = asList(order), skipped = asList(skipped) } end
+    return payload
+end
+
+function SoftRes.WebsiteExport(sheet)
+    if not SoftRes.CanExport(sheet) then return end
+    local payload = updatePayload(sheet)
+    -- Left out when empty: another computer with no log must not clear the site's.
+    local loot = lootRows(sheet)
+    if #loot > 0 then payload.loot = loot end
+    payload.ended_at = sheet.ended_at
+    payload.create = sheet.create
+    -- The site only knows its raids' drops. Name anything else, so its reserves are valid there too.
+    local items = {}
+    for _, id in ipairs(sheet.itemOrder) do
+        if not (drops[id] and raidByBoss[drops[id]] == sheet.raid) then
+            local item = sheet.items[id]
+            items[#items + 1] = { id = id, name = (item.name or SideQuest.ItemName(id)):sub(1, 100),
+                quality = item.quality or select(3, SideQuest.GetItemInfo(id)) or 1 }
+        end
+        if #items == 40 then break end
+    end
+    if #items > 0 then payload.items = items end
+    return encodeUpdate(payload)
+end
+
+--- The loot of a sheet with no edits to send. The site keeps it for the sheet's creator and touches nothing else.
+local function lootExport()
+    local sheets, active = { SoftRes.ActiveSheet() }, SoftRes.ActiveSheet()
+    for _, sheet in ipairs(SoftRes.Sheets()) do if sheet ~= active then sheets[#sheets + 1] = sheet end end
+    for _, sheet in ipairs(sheets) do
+        local loot = SoftRes.CanExport(sheet) and not sheet.paused and lootRows(sheet) or {}
+        if #loot > 0 then
+            return encodeUpdate({ v = 1, code = sheet.code, generated_at = sheet.generated_at, raid = sheet.raid, seq = 1,
+                entries = SideQuestJSON.EMPTY_ARRAY, hard_reserves = SideQuestJSON.EMPTY_ARRAY, loot_only = true,
+                loot = loot })
+        end
+    end
+end
+
+--- Ends or reopens the raid. The website follows on the next reload.
+function SoftRes.EndRaid(sheet, on)
+    local run = SideQuest.PugLoot.Run()
+    if on and run and run.sheet == sheet.code then
+        local ok, reason = SideQuest.PugLoot.End()
+        if not ok then return false, reason end
+    end
+    sheet.ended_at = on and now() or nil
+    local linked = SoftRes.CanExport(sheet)
+    if on and linked then SoftRes.SetSync(sheet, true) end
+    SoftRes.Note(sheet, on and "Raid ended" or "Raid reopened")
+    if not linked then return true, on and "Raid ended. This sheet has no website copy." or "Raid reopened." end
+    return true, on and "Raid ended. Type /reload and Companion sends the loot to the website."
+        or "Raid reopened. Type /reload to update the website."
+end
+
+--- What the next /reload or logout sends to the website: this sheet's edits, or just loot when it has none.
+function SoftRes.PendingUpload()
+    local sheet = SoftRes.ActiveSheet()
+    if sheet and SoftRes.Syncing(sheet) and not sheet.site
+        and (sheet.create or sheet.edited or sheet.routeEdited or sheet.ended_at) then
+        sheet.sent = true
+        return SoftRes.WebsiteExport(sheet)
+    end
+    return lootExport()
+end
+
+--- Takes the leader's own sheets from the site. Whichever side changed last wins on its own; if picks changed on
+--- both, the leader chooses with `UseSite` or `KeepMine`.
+function SoftRes.ReceiveSheets(payloads)
+    local run = SideQuest.PugLoot.Run()
+    if run and run.round then return end
+    for i = #payloads, 1, -1 do
+        local payload, existing = payloads[i], nil
+        for _, sheet in ipairs(SoftRes.Sheets()) do if sheet.code == payload.code then existing = sheet end end
+        local active = SoftRes.ActiveSheet()
+        local keepActive = active and active ~= existing and not active.ended_at or false
+        if not existing then
+            if SoftRes.Import(payload, nil, keepActive) then
+                existing = SoftRes.Sheets()[1]
+                SideQuest.Print("Your website sheet \"" .. (payload.title or payload.code) .. "\" is ready in Raids > Reserves.")
+            end
+        else
+            local took = payload.addon
+            local ours = took and took.generated_at == existing.generated_at
+            if ours and took.seq == (existing.revision or 1) then
+                existing.create, existing.edited, existing.routeEdited = nil, nil, nil
+            end
+            local site = SoftRes.PicksKey(payload)
+            existing.locked, existing.discord = payload.locked and true or false, payload.discord
+            if site == SoftRes.PicksKey(updatePayload(existing)) or site == existing.siteState or (ours and not took.changed) then
+                existing.siteState = site
+            elseif existing.edited then
+                existing.site = payload
+                SideQuest.Print("Picks changed on the website and here. Open Raids > Reserves > Sheet to choose which to keep.")
+            else
+                -- Kills and boss order made in game stay; only the picks were the site's to change.
+                local route = existing.routeEdited and existing.route
+                local revision = existing.revision
+                if SoftRes.Import(payload, existing, keepActive) then
+                    existing = SoftRes.Sheets()[1]
+                    if route then
+                        for boss, down in pairs(existing.route.down) do
+                            if down and route.down[boss] == nil then route.down[boss] = true end
+                        end
+                        existing.route, existing.routeEdited, existing.revision = route, true, (revision or 1) + 1
+                    end
+                end
+            end
+        end
+        if existing then existing.mine = true end
+    end
+    changed()
+end
+
+--- Settles a sheet whose picks changed in both places.
+function SoftRes.UseSite(sheet)
+    if not sheet.site then return false, "Nothing to choose." end
+    local site = sheet.site
+    if not SoftRes.Import(site, sheet) then return false, "Could not read the website copy." end
+    changed()
+    return true, "Using the website's picks. Your copy is in History."
+end
+
+function SoftRes.KeepMine(sheet)
+    if not sheet.site then return false, "Nothing to choose." end
+    -- Its export time tells the site this leader has seen every change up to then.
+    sheet.generated_at, sheet.siteState, sheet.site = sheet.site.generated_at, SoftRes.PicksKey(sheet.site), nil
+    sheet.revision = (sheet.revision or 1) + 1
+    record(sheet, "Kept these picks over the website's")
+    changed()
+    return true, "Keeping your picks. Type /reload to send them to the website."
+end
+
+function SoftRes.RouteChanged(sheet, auto)
+    sheet.revision = (sheet.revision or 1) + 1
+    if SoftRes.CanExport(sheet) then sheet.routeEdited = true end
+    claim(sheet)
+    record(sheet, nil, nil, auto)
+    changed()
+end
+
+-- Hard reserves by type. The raid tables don't list these drops, so match the item itself.
+local function itemKind(id)
+    local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(id)
+    return class, sub
+end
+SoftRes.KINDS = {
+    { key = "patterns", label = "patterns & recipes", test = function(id) return itemKind(id) == 9 end },
+    { key = "crystals", label = "crystals & mats", test = function(id) return itemKind(id) == 7 end },
+    { key = "mounts", label = "mounts & pets", test = function(id)
+        local class, sub = itemKind(id)
+        return class == 15 and (sub == 2 or sub == 5)
+    end },
+    { key = "boe", label = "BoE epics", test = function(id)
+        local quality, bind = select(3, SideQuest.GetItemInfo(id)), select(14, SideQuest.GetItemInfo(id))
+        return quality == 4 and bind == 2
+    end },
+}
+SoftRes.LATE = { full = "full SRs", half = "half the SRs", one = "1 SR", none = "no SR" }
+local LATE_ORDER = { "full", "half", "one", "none" }
+
+--- The type rule that hard-reserves this item, or nil.
+function SoftRes.HardKind(sheet, id)
+    local hr = sheet.rules and sheet.rules.hr
+    if not hr or not next(hr) then return end
+    for _, kind in ipairs(SoftRes.KINDS) do
+        if hr[kind.key] and kind.test(id) then return kind.label end
+    end
+end
+
+--- Hard reserved on its own, or by type. A pick already on the sheet beats a type rule, so it still goes to a roll.
+function SoftRes.IsHard(sheet, id)
+    if sheet.hard_reserves[id] then return true end
+    return SoftRes.HardKind(sheet, id) ~= nil and #SoftRes.Reservers(sheet, id) == 0
+end
+
+local function editRules(sheet, change)
+    sheet.rules = sheet.rules or { late = "full", hr = {} }
+    change(sheet.rules)
+    -- The site keeps the rules with the boss plan, so send that too.
+    routeFor(sheet).planned = true
+    SoftRes.RouteChanged(sheet)
+end
+
+function SoftRes.ToggleKind(sheet, key)
+    editRules(sheet, function(rules) rules.hr[key] = not rules.hr[key] or nil end)
+end
+
+function SoftRes.NextLateRule(sheet)
+    editRules(sheet, function(rules)
+        for i, rule in ipairs(LATE_ORDER) do
+            if rule == (rules.late or "full") then rules.late = LATE_ORDER[i % #LATE_ORDER + 1]; return end
+        end
+    end)
+end
+
+--- Reserves for someone who joins after the first kill.
+function SoftRes.LateLimit(sheet)
+    local rule, full = sheet.rules and sheet.rules.late or "full", sheet.reserves or 2
+    return rule == "half" and math.ceil(full / 2) or rule == "one" and 1 or rule == "none" and 0 or full
+end
+
+--- How many picks a player may have now. After the first kill they keep what they had, or get the late allowance.
+function SoftRes.PickLimit(sheet, entry)
+    local started = false
+    for _, down in pairs(sheet.route and sheet.route.down or {}) do started = started or down end
+    if not started then return sheet.reserves or 2 end
+    return math.max(SoftRes.LateLimit(sheet), entry and #entry.items or 0)
+end
+
+--- The rules beyond the item list, for group chat. Empty when there are none.
+function SoftRes.RulesText(sheet)
+    local parts, kinds = {}, {}
+    for _, kind in ipairs(SoftRes.KINDS) do
+        if sheet.rules and sheet.rules.hr[kind.key] then kinds[#kinds + 1] = kind.label end
+    end
+    if #kinds > 0 then parts[1] = "Hard reserved: all " .. table.concat(kinds, ", ") .. "." end
+    if (sheet.rules and sheet.rules.late or "full") ~= "full" then
+        local late = SoftRes.LateLimit(sheet)
+        parts[#parts + 1] = late == 0 and "Late joiners: no SR, MS > OS on unreserved items."
+            or "Late joiners: " .. late .. " SR."
+    end
+    return table.concat(parts, " ")
+end
+
+function SoftRes.MoveBoss(sheet, index, delta)
+    local groups = SoftRes.BossGroups(sheet, true)
+    local nextIndex = index + delta
+    if not groups[nextIndex] or not groups[nextIndex].boss then return end
+    groups[index], groups[nextIndex] = groups[nextIndex], groups[index]
+    local route = routeFor(sheet)
+    route.order, route.planned = {}, true
+    for i, g in ipairs(groups) do route.order[g.name] = i end
+    SoftRes.RouteChanged(sheet)
+end
+
+function SoftRes.SetBossDown(sheet, name, down, auto)
+    local route = routeFor(sheet)
+    route.down[name], route.folded[name] = down, down
+    SoftRes.RouteChanged(sheet, auto)
+end
+
+local function activeRaid(sheet)
+    local zone, kind = GetInstanceInfo()
+    return SideQuest.Unsecret(kind) == "raid" and SideQuest.Unsecret(zone) == raidFor(sheet)
+end
+
+SideQuest.On("ENCOUNTER_END", function(id, name, _, _, success)
+    success = SideQuest.Unsecret(success)
+    name = SideQuest.Data.RAID_ENCOUNTERS[SideQuest.Unsecret(id)] or SideQuest.Unsecret(name)
+    if not name or not (success == true or success == 1) then return end
+    local sheet = SoftRes.ActiveSheet()
+    local run = SideQuest.PugLoot.Run()
+    if not sheet or (run and run.sheet ~= sheet.code) or not activeRaid(sheet) then return end
+    for _, g in ipairs(SoftRes.BossGroups(sheet, true)) do
+        if g.boss and g.name == name and not g.down then
+            SoftRes.SetBossDown(sheet, name, true, true)
+            return
+        end
+    end
+end)
+
+--------------------------------------------------------------------------
+-- Loot log: one row per item. An item can be looted to the master looter's
+-- bags, awarded, then traded, in any order.
+--------------------------------------------------------------------------
+
+local MAX_LOOT = 400
+local LOOT_WINDOW = 2 * 3600 -- the trade window for a soulbound raid drop
+
+local function lootLog()
+    local db = SideQuestDB.softres
+    db.loot = db.loot or {}
+    return db.loot
+end
+
+local function addLoot(entry)
+    local log, at = lootLog(), 1
+    while log[at] and log[at].at > entry.at do at = at + 1 end
+    table.insert(log, at, entry)
+    for i = #log, MAX_LOOT + 1, -1 do log[i] = nil end
+end
+
+local function lootSheet()
+    local sheet = SoftRes.ActiveSheet()
+    return sheet and activeRaid(sheet) and sheet.code or nil
+end
+
+--- An award from a SideQuest roll or Gargul. `code` nil means the active sheet, in its raid.
+function SoftRes.LogAward(code, award)
+    code = code or lootSheet()
+    if not code then return end
+    award.code, award.kind = code, award.de and "de" or "award"
+    -- It is no longer just "looted" by whoever carried it.
+    local log, me, carried, dropped = lootLog(), SideQuest.NormalizeUnit("player"), nil, nil
+    for i, row in ipairs(log) do
+        if row.id == award.id and row.code == code and math.abs(award.at - row.at) < LOOT_WINDOW then
+            if row.kind == "dropped" then dropped = dropped or i
+            elseif row.kind == "looted" then
+                if row.character == award.character then carried = i; break end
+                if row.character == me then carried = carried or i end
+            end
+        end
+    end
+    local old = (carried or dropped) and table.remove(log, carried or dropped)
+    if old then
+        award.src = old.src
+        award.received = award.received or carried ~= nil
+    end
+    addLoot(award)
+end
+
+local function logReceived(sheet, character, id, name)
+    local me, awarded, dropped = SideQuest.NormalizeUnit("player"), nil, nil
+    for _, row in ipairs(lootLog()) do
+        if row.id == id and row.code == sheet.code and now() - row.at < LOOT_WINDOW then
+            if row.kind == "dropped" then dropped = row
+            elseif row.kind ~= "looted" and not row.received then
+                if row.character == character then awarded = row; break end
+                if character == me then awarded = awarded or row end
+            end
+        end
+    end
+    if awarded then awarded.received = true; return end
+    if dropped then dropped.kind, dropped.character = "looted", character; return end
+    addLoot({ code = sheet.code, kind = "looted", id = id, name = name, character = character, at = now() })
+end
+
+local function lootPattern(format)
+    return "^" .. format:gsub("%%%d?%$?s.*$", "%%s"):gsub("([%.%-%+%?%(%)%[%]%$%^%*])", "%%%1"):gsub("%%s", "(.+)")
+end
+local selfLoot = lootPattern(_G.LOOT_ITEM_SELF or "You receive loot: %s.")
+local otherLoot = "^" .. (_G.LOOT_ITEM or "%s receives loot: %s."):gsub("([%.%-%+%?%(%)%[%]%^%*])", "%%%1")
+    :gsub("%%%d?%$?s", "(.+)")
+
+-- Raid drops and epic gear only. Badges and materials go to everyone.
+local function worthLogging(sheet, id, link)
+    if drops[id] ~= nil or #SoftRes.Reservers(sheet, id) > 0 then return true end
+    local quality = tonumber(link:match("|cnIQ(%d)")) or select(3, SideQuest.GetItemInfo(id)) or 0
+    local class = select(6, C_Item.GetItemInfoInstant(id))
+    return quality >= 4 and (class == 2 or class == 4)
+end
+
+SideQuest.On("CHAT_MSG_LOOT", function(text)
+    text = SideQuest.Unsecret(text)
+    local id = text and tonumber(text:match("|Hitem:(%d+)"))
+    if not id then return end
+    local sheet = SoftRes.ActiveSheet()
+    if not sheet or not activeRaid(sheet) or not worthLogging(sheet, id, text) then return end
+    local character
+    if text:match(selfLoot) then character = SideQuest.NormalizeUnit("player")
+    else character = SideQuest.CanonicalName((text:match(otherLoot))) end
+    if not character then return end
+    logReceived(sheet, character, id, text:match("|h%[(.-)%]|h"))
+    changed()
+end)
+
+-- Everything on a corpse gets a row when it is opened, so a drop nobody awards still shows.
+-- `src` keeps a reopened corpse from adding it twice.
+local function logDrops(sheet)
+    local onCorpse, added = {}, false
+    for slot = 1, GetNumLootItems and GetNumLootItems() or 0 do
+        local link = SideQuest.Unsecret(GetLootSlotLink(slot))
+        local id, src = parseItemId(link), GetLootSourceInfo and SideQuest.Unsecret(GetLootSourceInfo(slot))
+        if id and src and worthLogging(sheet, id, link) then
+            local key = src .. "|" .. id
+            onCorpse[key] = onCorpse[key] or { id = id, src = src, name = link:match("|h%[(.-)%]|h"), count = 0 }
+            onCorpse[key].count = onCorpse[key].count + 1
+        end
+    end
+    for _, drop in pairs(onCorpse) do
+        for _, row in ipairs(lootLog()) do
+            if row.id == drop.id and row.src == drop.src then drop.count = drop.count - 1 end
+        end
+        for _ = 1, drop.count do
+            addLoot({ code = sheet.code, kind = "dropped", id = drop.id, src = drop.src, name = drop.name, at = now() })
+            added = true
+        end
+    end
+    if added then changed() end
+end
+
+--- Marks a drop as disenchanted by hand, or takes that back.
+function SoftRes.MarkDisenchanted(row, on)
+    if on then row.was, row.kind = row.kind, "de" elseif row.was then row.kind, row.was = row.was, nil end
+    changed()
+end
+
+-- Berkshire watches the actual cast. Its log says which raid drops were really destroyed, on any character.
+local function readDisenchants()
+    local db, log = _G.BerkshireDB, lootLog()
+    local events = type(db) == "table" and type(db.ledger) == "table" and db.ledger.events
+    local oldest = log[#log] and log[#log].at
+    if type(events) ~= "table" or not oldest then return end
+    for i = #events, 1, -1 do
+        local event = events[i]
+        local at = type(event) == "table" and tonumber(event.t)
+        if at and at < oldest then return end
+        if at and event.type == "disenchant" then
+            local key, match = "de:" .. tostring(event.id or at), nil
+            for _, row in ipairs(log) do
+                if row.destroyed == key then match = nil; break end
+                if row.id == event.itemID and not row.destroyed and row.at <= at and row.kind ~= "award" then
+                    match = match or row
+                end
+            end
+            if match then
+                match.kind, match.destroyed = "de", key
+                match.detail = "Disenchanted by " .. tostring(event.char or "you")
+            end
+        end
+    end
+end
+
+-- A hand trade moves an item nobody rolled for.
+local trade
+local function movedInTrade(id, from, to)
+    for _, row in ipairs(lootLog()) do
+        if row.id == id and row.character == from and now() - row.at < LOOT_WINDOW
+            and (row.kind == "looted" or row.kind == "traded") then
+            row.character, row.from, row.kind = to, from, "traded"
+            return true
+        end
+    end
+end
+SideQuest.On("TRADE_ACCEPT_UPDATE", function(mine, theirs)
+    trade = nil
+    if mine ~= 1 and theirs ~= 1 then return end
+    trade = { with = SideQuest.NormalizeUnit("NPC"), given = {}, taken = {} }
+    for slot = 1, 6 do
+        trade.given[slot] = parseItemId(SideQuest.Unsecret(GetTradePlayerItemLink(slot))) or false
+        trade.taken[slot] = parseItemId(SideQuest.Unsecret(GetTradeTargetItemLink(slot))) or false
+    end
+end)
+SideQuest.On("UI_INFO_MESSAGE", function(kind)
+    if not trade or not trade.with or kind ~= _G.LE_GAME_ERR_TRADE_COMPLETE then return end
+    local done, me, moved = trade, SideQuest.NormalizeUnit("player"), false
+    trade = nil
+    for slot = 1, 6 do
+        moved = done.given[slot] and movedInTrade(done.given[slot], me, done.with) or moved
+        moved = done.taken[slot] and movedInTrade(done.taken[slot], done.with, me) or moved
+    end
+    if moved then changed() end
+end)
+SideQuest.RegisterGameEvent("TRADE_ACCEPT_UPDATE")
+SideQuest.RegisterGameEvent("UI_INFO_MESSAGE")
+
+local function gargulResult(award)
+    if award.LC then return "Loot council" end
+    if (tonumber(award.GDKPCost) or 0) > 0 then return award.GDKPCost .. "g" end
+    local best
+    for _, roll in ipairs(award.Rolls or {}) do
+        if roll.player == award.awardedTo and roll.classification == award.winningRollType
+            and (not best or roll.amount > best) then best = roll.amount end
+    end
+    local kind = award.SR and "SR" or award.OS and "OS" or award.winningRollType
+    return kind and best and (kind .. " roll " .. best) or kind or "Awarded"
+end
+
+-- Gargul tags each award with the softres.it raid, which an imported sheet keeps in its title.
+local function gargulAward(award, live)
+    if type(award) ~= "table" or not award.checksum or not award.itemID or not award.awardedTo then return end
+    local de = award.awardedTo == "||de||"
+    local character = not de and SideQuest.CanonicalName(award.awardedTo) or nil
+    for _, row in ipairs(lootLog()) do
+        if row.key == award.checksum then
+            if row.character ~= character then
+                row.character, row.kind, row.detail = character, de and "de" or "award", not de and "Winner changed" or nil
+            end
+            return
+        end
+    end
+    local code
+    if type(award.softresID) == "string" and #award.softresID >= 6 then
+        for _, sheet in ipairs(SoftRes.Sheets()) do
+            if (sheet.title or ""):find(award.softresID, 1, true) then code = sheet.code; break end
+        end
+    end
+    if not code and not live then return end
+    SoftRes.LogAward(code, { key = award.checksum, id = award.itemID, de = de or nil, character = character,
+        name = (award.itemLink or ""):match("|h%[(.-)%]|h"), at = tonumber(award.timestamp) or now(),
+        received = not live and award.received or nil,
+        detail = not de and gargulResult(award) or nil })
+end
+
+local hooked
+local function hookGargul()
+    local gargul = _G.Gargul
+    if hooked or type(gargul) ~= "table" or not gargul.Events or not gargul.Events.register then return end
+    hooked = true
+    for _, event in ipairs({ "GL.ITEM_AWARDED", "GL.ITEM_AWARD_EDITED" }) do
+        gargul.Events:register("SideQuest" .. event, event, function(_, award)
+            gargulAward(award, true)
+            changed()
+        end)
+    end
+    gargul.Events:register("SideQuestGL.ITEM_UNAWARDED", "GL.ITEM_UNAWARDED", function(_, award)
+        for i, row in ipairs(lootLog()) do
+            if row.key and row.key == award.checksum then table.remove(lootLog(), i); break end
+        end
+        changed()
+    end)
+end
+SideQuest.On("PLAYER_ENTERING_WORLD", hookGargul)
+
+--- Every logged drop, newest first. Picks up Gargul awards made before SideQuest was watching.
+function SoftRes.LootLog()
+    hookGargul()
+    local db = type(_G.Gargul) == "table" and _G.Gargul.DB
+    for _, award in pairs(db and db.AwardHistory or {}) do gargulAward(award) end
+    readDisenchants()
+    return lootLog()
+end
+
+function SoftRes.DropSource(id)
+    return drops[id] or nil
+end
+
+local CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+--- Raids whose sheets the website can host.
+function SoftRes.SiteRaids()
+    local names = {}
+    for name in pairs(SideQuest.Data.RAID_DROPS) do names[#names + 1] = name end
+    table.sort(names)
+    return names
+end
+
+--- Starts a sheet. One for a raid the site knows gets its website code and link now, and goes up on the next
+--- /reload. Any other group's sheet stays in the addon.
+function SoftRes.NewSheet(limit, raid)
+    if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can start a sheet." end
+    if not limit or limit < 1 or limit > 4 or limit ~= math.floor(limit) then return false, "Use 1 to 4 SRs." end
+    local run = SideQuest.PugLoot.Run()
+    if run and run.round then return false, "Finish the current roll first." end
+    if raid then
+        local code = ""
+        for _ = 1, 8 do
+            local n = math.random(#CODE_CHARS)
+            code = code .. CODE_CHARS:sub(n, n)
+        end
+        local title = raid .. " " .. date("%b %d", now())
+        SoftRes.Import({ v = 1, code = code, title = title, raid = raid, size = GetNumGroupMembers(), reserves = limit,
+            allow_double = true, url = SideQuest.Herald.SITE_URL .. "/softres/sheet/?id=" .. code,
+            -- A minute back, so a slightly fast realm clock is never in the site's future.
+            generated_at = date("!%Y-%m-%dT%H:%M:%SZ", now() - 60) })
+        local sheet = SoftRes.ActiveSheet()
+        sheet.create = { title = title, reserves = limit, allow_double = true }
+        changed()
+        return true, "Sheet started. Type /reload to put it on the website, then post its link."
+    end
+    local code = "local-" .. now()
+    for _, sheet in ipairs(SoftRes.Sheets()) do
+        if sheet.code == code then return false, "You just started a sheet." end
+    end
+    local zone = GetInstanceInfo and GetInstanceInfo()
+    SoftRes.Import({ v = 1, code = code, title = "In-game reserves", raid = zone or "Group",
+        size = GetNumGroupMembers(), reserves = limit, allow_double = true })
+    return true, "Local sheet started. Turn on whispers to collect requests."
+end
+
+function SoftRes.Listening()
+    return listening ~= nil and listening == SoftRes.ActiveSheet()
+end
+
+function SoftRes.SetListening(on)
+    if on then
+        if not SoftRes.ActiveSheet() then return false, "Start or import a sheet first." end
+        if not IsInGroup() or not SideQuest.PugRoster.CanRunLoot() then return false, "Lead a group or be its master looter." end
+    end
+    listening = on and SoftRes.ActiveSheet() or nil
+    changed()
+    if not on then return true, "Whispers off." end
+    -- Gargul answers the same command from its own copy of the reserves.
+    local settings = type(_G.Gargul) == "table" and _G.Gargul.Settings
+    if type(settings) == "table" and type(settings.get) == "function" then
+        local ok, answers = pcall(settings.get, settings, "SoftRes.enableWhisperCommand", true)
+        if ok and answers then
+            return true, "Whispers on. Gargul is loaded and also answers !sr. Turn that off in Gargul's settings."
+        end
+    end
+    return true, "Whispers on. Approve or deny each request here."
+end
+
+local lookupTimes = {}
+local function resetInbox()
+    lookupTimes = {}
+    listening, SoftRes.requests = nil, {}
+    changed()
+end
+SideQuest.On("SQ_SOFTRES_IMPORTED", resetInbox)
+SideQuest.On("SQ_SOFTRES_ACTIVE_CHANGED", resetInbox)
+SideQuest.On("GROUP_LEFT", resetInbox)
+local function checkInbox()
+    if (listening or next(SoftRes.requests)) and (not IsInGroup() or not SideQuest.PugRoster.CanRunLoot()) then resetInbox() end
+end
+SideQuest.On("GROUP_ROSTER_UPDATE", checkInbox)
+SideQuest.On("PARTY_LOOT_METHOD_CHANGED", checkInbox)
+
+function SoftRes.Dismiss(request)
+    for i, current in ipairs(SoftRes.requests) do
+        if request == current then
+            table.remove(SoftRes.requests, i)
+            changed()
+            return
+        end
+    end
+end
+
+local function requestName(sheet, id)
+    local item = sheet and sheet.items[id]
+    return (item and item.name or SideQuest.ItemName(id)):gsub("[|%c]", "")
+end
+
+--- Adds a whispered request to the sheet and tells the player. A request that can't be added stays in the list.
+function SoftRes.Approve(request)
+    local sheet, id = SoftRes.ActiveSheet(), tonumber(request.query)
+    if not sheet or not id then return false, "Choose the item for this request first." end
+    local ok, message = SoftRes.ChangePick(sheet, { id = id, name = requestName(sheet, id) }, request.player, false, true)
+    if not ok then return false, message end
+    SoftRes.Dismiss(request)
+    SideQuest.SendWhisper(request.player, "Your soft reserve is in: " .. requestName(sheet, id) .. ".")
+    return true, message
+end
+
+--- Drops a whispered request and tells the player, with the leader's reason when there is one.
+function SoftRes.Deny(request, reason)
+    local id = tonumber(request.query)
+    local name = id and requestName(SoftRes.ActiveSheet(), id) or request.query
+    reason = (reason or ""):gsub("[|%c]", ""):match("^%s*(.-)%s*$")
+    SoftRes.Dismiss(request)
+    SideQuest.SendWhisper(request.player, ("Your soft reserve for " .. name .. " was not added"
+        .. (reason ~= "" and ": " .. reason or ".")):sub(1, 255))
+    return true, "Denied " .. name .. " for " .. request.player .. " and let them know."
+end
+
+-- Do not run a catalog search or execute chat markup from a whisper. Keep
+-- only item IDs or a plain search term until the leader reviews it.
+SideQuest.On("CHAT_MSG_WHISPER", function(text, sender, _, _, _, flags)
+    if not listening or not IsInGroup() or not SideQuest.PugRoster.CanRunLoot() then return end
+    text, sender, flags = SideQuest.Unsecret(text), SideQuest.Unsecret(sender), SideQuest.Unsecret(flags)
+    if not text or not sender or flags == "GM" or flags == "DEV" then return end
+    local query = text:match("^%s*!?[sS][rR]%s+(.+)")
+    local lookup = text:lower():match("^%s*!(%a+)%s*$")
+    local check = (lookup == "sr" or lookup == "softres") and SideQuestDB.softres.lookup ~= false
+    if not check and not query and not text:match("^%s*|c%x+|Hitem:") and not text:match("^%s*|Hitem:") then return end
+    local members = SideQuest.PugRoster.Members()
+    local member = SideQuest.PugRoster.Resolve(members, sender)
+    if not member then return end
+    if check then
+        local last = lookupTimes[member.character]
+        if last and now() - last < 5 then return end
+        lookupTimes[member.character] = now()
+        local sheet = SoftRes.ActiveSheet()
+        local aliases = SideQuestDB.softres.aliases[sheet.code] or {}
+        local names = {}
+        for _, e in ipairs(sheet.entries) do
+            if SideQuest.PugRoster.Resolve(members, aliases[e.character:lower()] or e.character) == member then
+                for _, id in ipairs(e.items) do
+                    local name = sheet.items[id] and sheet.items[id].name or SideQuest.ItemName(id)
+                    names[#names + 1] = #name <= 55 and name:gsub("[|%c]", "") or ("item " .. id)
+                end
+            end
+        end
+        SideQuest.SendWhisper(member.character, #names > 0 and ("Your SRs: " .. table.concat(names, ", "))
+            or "You have no confirmed reserves.")
+        return
+    end
+    local requests, sheet, got = SoftRes.requests, SoftRes.ActiveSheet(), {}
+    local function enqueue(term)
+        if #requests >= 160 then return end
+        local count = 0
+        for _, req in ipairs(requests) do
+            if req.player == member.character then count = count + 1 end
+        end
+        if count >= 4 then return end
+        requests[#requests + 1] = { player = member.character, query = term }
+        got[#got + 1] = tonumber(term) and requestName(sheet, tonumber(term)) or term
+    end
+    local before = #requests
+    if text:find("|Hitem:", 1, true) then
+        for id in text:gmatch("|Hitem:(%d+)") do enqueue(id) end
+    elseif query and not query:find("[|%c]") and #query <= 100 then
+        enqueue(query)
+    end
+    if #requests ~= before then
+        SideQuest.Print("SR request from " .. member.character .. ". Approve or deny it in /sq sr > Manage picks.")
+        SideQuest.SendWhisper(member.character, ("Thanks, I got your request for " .. table.concat(got, ", ")):sub(1, 180)
+            .. ". I'll review it and whisper you back.")
+        changed()
+    elseif now() - (lookupTimes[member.character] or 0) >= 5 then
+        -- Four waiting is the most one player can queue. Say so, but don't answer every line of a flood.
+        lookupTimes[member.character] = now()
+        SideQuest.SendWhisper(member.character, query and not text:find("|Hitem:", 1, true) and (query:find("[|%c]") or #query > 100)
+            and "I couldn't read that. Whisper !sr and shift-click the item."
+            or "You already have requests waiting. I'll get to them.")
+    end
+end)
+SideQuest.RegisterGameEvent("CHAT_MSG_WHISPER")
+
+function SoftRes.FindItems(text)
+    local sheet = SoftRes.ActiveSheet()
+    local needle = text:match("^%s*(.-)%s*$"):lower()
+    if needle == "" then return {} end
+    local id = SideQuest.Market.ParseItemArg(text, true)
+    if not id and (needle:match("^%d+$") or needle:find("|", 1, true)) then return {} end
+    if id then
+        if sheet and sheet.items[id] then return { sheet.items[id] } end
+        if C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(id) then return {} end
+        return { { id = id, name = SideQuest.Market.ItemLabel(id) } }
+    end
+    local results, seen = {}, {}
+    if sheet then
+        for _, itemID in ipairs(sheet.itemOrder) do
+            local item = sheet.items[itemID]
+            if item.name and item.name:lower():find(needle, 1, true) then
+                results[#results + 1], seen[itemID] = item, true
+            end
+        end
+    end
+    for _, item in ipairs(SideQuest.Market.SearchItems(needle, 12)) do
+        if not seen[item.id] then results[#results + 1] = item end
+    end
+    return results
+end
+
+local function canEditPick(sheet, item)
+    if not sheet or sheet ~= SoftRes.ActiveSheet() then return false, "Select the current sheet first." end
+    if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can edit picks." end
+    local run = SideQuest.PugLoot.Run()
+    if run and run.sheet and run.sheet ~= sheet.code then return false, "Select the run's sheet first." end
+    if run and run.round then return false, "Finish the current roll first." end
+    if item and not sheet.items[item.id] and C_Item.DoesItemExistByID and not C_Item.DoesItemExistByID(item.id) then
+        return false, "Unknown item. Try a link."
+    end
+    return true
+end
+
+local function commitPick(sheet, item, label)
+    if item and not sheet.items[item.id] then
+        sheet.items[item.id] = { id = item.id, name = item.name }
+        sheet.itemOrder[#sheet.itemOrder + 1] = item.id
+    end
+    sheet.edited = true
+    claim(sheet)
+    sheet.revision = (sheet.revision or 1) + 1
+    record(sheet, label)
+    changed()
+end
+
+local function canReserve(sheet, entry, id, slot)
+    if sheet.hard_reserves[id] then return false, "Hard reserved. Remove the HR first." end
+    local kind = SoftRes.HardKind(sheet, id)
+    if kind then return false, "All " .. kind .. " are hard reserved. Change this under Plan run." end
+    if entry and not sheet.allow_double then
+        for i, pick in ipairs(entry.items) do
+            if i ~= slot and pick == id then return false, "Double reserves are off." end
+        end
+    end
+    return true
+end
+
+-- Keep the exact entry and slot, even for doubled picks, aliases and absent raiders.
+function SoftRes.EditSlot(sheet, entry, slot, previous, item)
+    local ok, message = canEditPick(sheet, item)
+    if not ok then return false, message end
+    for i, current in ipairs(sheet.entries) do
+        if current == entry and current.items[slot] == previous then
+            if item then
+                if item.id == previous then return false, "Choose a different item." end
+                ok, message = canReserve(sheet, entry, item.id, slot)
+                if not ok then return false, message end
+                current.items[slot] = item.id
+            else
+                table.remove(current.items, slot)
+                if #current.items == 0 then table.remove(sheet.entries, i) end
+            end
+            commitPick(sheet, item)
+            return true, (item and "Replaced" or "Removed") .. " pick " .. slot .. " for " .. current.character
+                .. (item and (": " .. (item.name or SideQuest.ItemName(item.id))) or "")
+        end
+    end
+    return false, "This pick changed. Select it again."
+end
+
+-- A nil player denotes an HR. Removing one SR never removes another copy.
+function SoftRes.ChangePick(sheet, item, player, remove, whispered)
+    local ok, message = canEditPick(sheet, not remove and item or nil)
+    if not ok then return false, message end
+    local id = item.id
+    if not player then
+        if remove and not sheet.hard_reserves[id] then return false, "No HR for this item." end
+        if not remove and sheet.hard_reserves[id] then return false, "Already hard reserved." end
+        if not remove and #SoftRes.Reservers(sheet, id) > 0 then return false, "Remove the soft reserves first." end
+        sheet.hard_reserves[id] = not remove or nil
+    elseif remove then
+        for _, entry in ipairs(sheet.entries) do
+            if entry.character == player then
+                for j, pick in ipairs(entry.items) do
+                    if pick == id then return SoftRes.EditSlot(sheet, entry, j, id) end
+                end
+            end
+        end
+        return false, "No matching reserve."
+    else
+        local members = SideQuest.PugRoster.Members()
+        local member = SideQuest.PugRoster.Resolve(members, player)
+        if not member then return false, "Enter a unique name from your group." end
+        local aliases = SideQuestDB.softres.aliases[sheet.code] or {}
+        local existing
+        for _, entry in ipairs(sheet.entries) do
+            if SideQuest.PugRoster.Resolve(members, aliases[entry.character:lower()] or entry.character) == member then
+                if existing then return false, "Multiple entries match this player. Resolve the duplicate first." end
+                existing = entry
+            end
+        end
+        ok, message = canReserve(sheet, existing, id)
+        if not ok then return false, message end
+        local limit = SoftRes.PickLimit(sheet, existing)
+        if (existing and #existing.items or 0) >= limit then
+            if limit >= sheet.reserves then return false, "At the SR limit. Click Swap beside the pick to replace." end
+            return false, "The raid has started. Late players get " .. (limit == 0 and "no SR" or limit .. " SR")
+                .. ". Change this under Plan run."
+        end
+        if not existing then
+            existing = { character = member.character, class = member.class, items = {} }
+            sheet.entries[#sheet.entries + 1] = existing
+        end
+        existing.items[#existing.items + 1] = id
+    end
+    commitPick(sheet, item, whispered and "Approved whisper" or nil)
+    return true, (remove and "Removed " or "Added ") .. (player and "SR for " .. player or "HR") .. ": " .. (item.name or SideQuest.ItemName(id))
 end
 
 --------------------------------------------------------------------------
@@ -334,7 +1648,18 @@ end
 -- and how many items can be reserved, so a missing/mistyped player can
 -- fix their own entry without the leader typing anything.
 function SoftRes.WhisperText(sheet)
-    local n = sheet.reserves or 2
+    local n = SoftRes.PickLimit(sheet)
+    if n == 0 then return "The raid has started, so late joiners have no soft reserves. Roll MS > OS on unreserved items." end
+    local whispers = SoftRes.Listening() and sheet == SoftRes.ActiveSheet()
+    -- A sheet started in game has no page until the /reload that sends it.
+    local url = not (sheet.create and not sheet.sent) and sheet.url or nil
+    if url and whispers then
+        return string.format("Soft reserves, up to %d each: pick yours at %s or whisper me !sr [item link], one link per pick.",
+            n, url)
+    end
+    if not url then
+        return string.format("Soft reserves: whisper me !sr [item link] for review, one link per pick. Up to %d per player.", n)
+    end
     local text = string.format("Soft reserves for %s -- reserve up to %d item%s: %s",
         sheet.raid or sheet.title or "the raid", n, n == 1 and "" or "s", sheet.url or "")
     if sheet.discord then
@@ -373,7 +1698,7 @@ end
 SoftRes.ResetAnnounced = resetAnnounced -- for tests
 SideQuest.On("SQ_SOFTRES_IMPORTED", resetAnnounced)
 
-local function parseItemId(link)
+function parseItemId(link)
     if not link then
         return nil
     end
@@ -390,11 +1715,150 @@ local function raidChannel()
     return nil
 end
 
+-- Only client-provided links may carry chat markup. Never split a link, name
+-- or UTF-8 character across the game's 255-byte message boundary.
+local function chatText(text)
+    return (text:gsub("[|%c]", ""))
+end
+
+-- Joins parts into as few lines as fit, never splitting a part.
+local function packLines(prefix, parts, separator)
+    local lines, line = {}, nil
+    for _, part in ipairs(parts) do
+        if line and #line + #separator + #part <= 255 then line = line .. separator .. part
+        else
+            if line then lines[#lines + 1] = line end
+            line = (#lines == 0 and prefix or "") .. part
+        end
+    end
+    lines[#lines + 1] = line
+    return lines
+end
+
+-- A burst of messages is dropped or disconnects the player, so later lines wait their turn.
+local function postLines(lines)
+    local channel = raidChannel()
+    if not channel then return false, "Join a party or raid first." end
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    for i, line in ipairs(lines) do
+        if i == 1 then
+            local ok, sent = pcall(send, line, channel)
+            if not ok or sent == false then return false, "Could not post. Check group chat." end
+        else
+            C_Timer.After((i - 1) * 0.6, function() if raidChannel() == channel then pcall(send, line, channel) end end)
+        end
+    end
+    return true
+end
+
+--- Posts loot rows to group chat, oldest first.
+function SoftRes.PostLoot(rows)
+    if #rows == 0 then return false, "Nothing to post." end
+    local parts = {}
+    for i = #rows, 1, -1 do
+        local row = rows[i]
+        local name, link = SideQuest.GetItemInfo(row.id)
+        if not link or not link:find("|Hitem:", 1, true) or #link > 150 then
+            link = "[" .. chatText(row.name or name or SideQuest.ItemName(row.id)) .. "]"
+        end
+        local who = row.character and chatText(row.character):gsub("-", " ", 1) or "unknown"
+        parts[#parts + 1] = link .. (row.kind == "de" and (row.destroyed and " disenchanted" or " for disenchant")
+            or row.kind == "dropped" and " not handed out" or " " .. who)
+            .. (row.kind == "award" and row.detail and " (" .. chatText(row.detail) .. ")" or "")
+    end
+    local ok, message = postLines(packLines("Loot: ", parts, ", "))
+    return ok, ok and ("Posted " .. #rows .. (#rows == 1 and " drop" or " drops") .. " to group chat.") or message
+end
+
+--- Posts the bosses still planned, in order, and the ones being skipped.
+function SoftRes.PostPlan(sheet)
+    local parts, skipped = {}, {}
+    for _, group in ipairs(SoftRes.BossGroups(sheet, true)) do
+        if group.boss then
+            local name = chatText(group.name)
+            if group.hidden then skipped[#skipped + 1] = name
+            elseif not group.down then parts[#parts + 1] = (#parts + 1) .. ". " .. name end
+        end
+    end
+    if #parts == 0 then return false, "No planned bosses left to post." end
+    local lines = packLines("Boss order: ", parts, "  ")
+    if #skipped > 0 then
+        for _, line in ipairs(packLines("Not planned: ", skipped, ", ")) do lines[#lines + 1] = line end
+    end
+    local ok, message = postLines(lines)
+    return ok, ok and "Posted the boss order." or message
+end
+
+local function pullLines(sheet, group)
+    local prefix = chatText(group.name) .. " - "
+    local lines, line = {}, prefix
+    for _, hit in ipairs(group.hits) do
+        local id = hit.item.id
+        local name, link = SideQuest.GetItemInfo(id)
+        if not link or not link:find("|Hitem:", 1, true) or #prefix + #link > 165 then
+            link = "[" .. chatText(name or hit.item.name or SideQuest.ItemName(id)) .. "]"
+            if #prefix + #link > 165 then link = "[item " .. id .. "]" end
+        end
+        local item = (hit.hard and "HR " or "SR ") .. link
+        local picks = not hit.hard and SoftRes.VisibleReservers(sheet, id)
+        local first = true
+        local function append(label)
+            local part = first and (item .. label) or (", " .. label)
+            if first and line ~= prefix then part = "; " .. part end
+            if #line + #part > 255 then
+                if line ~= prefix then lines[#lines + 1] = line end
+                line = prefix
+                part = item .. (first and "" or ": ") .. label
+            end
+            line = line .. part
+            first = false
+        end
+        if not picks then
+            append("")
+        elseif #picks == 0 then
+            append(": reserved outside group")
+        else
+            for _, pick in ipairs(picks) do
+                append((first and ": " or "") .. chatText(pick.character) .. (pick.count > 1 and (" x" .. pick.count) or ""))
+            end
+        end
+    end
+    lines[#lines + 1] = line == prefix and (prefix .. "No reserves.") or line
+    return lines
+end
+
+function SoftRes.PostBoss(name)
+    local sheet, channel = SoftRes.ActiveSheet(), raidChannel()
+    if not sheet then return false, "Choose a reserve sheet first." end
+    if not channel then return false, "Join a party or raid first." end
+    if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can post reserves." end
+    local run = SideQuest.PugLoot.Run()
+    if run and run.sheet and run.sheet ~= sheet.code then return false, "Select the run's sheet on Reserves." end
+    local group
+    for _, g in ipairs(SoftRes.BossGroups(sheet, true)) do
+        if g.boss and not g.hidden and not g.down and (not name or g.name:lower() == name:lower()) then
+            group = g
+            break
+        end
+    end
+    if not group then return false, "No matching boss left. Check Plan run." end
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    local lines = pullLines(sheet, group)
+    for _, line in ipairs(lines) do
+        if #line > 255 then return false, "A reserve is too long to post. Check the sheet." end
+    end
+    for _, line in ipairs(lines) do
+        local ok, sent = pcall(send, line, channel)
+        if not ok or sent == false then return false, "Could not post reserves. Check group chat." end
+    end
+    return true
+end
+
 local function announceItem(sheet, itemId, itemLink, quality)
-    local reservers = SoftRes.Reservers(sheet, itemId)
+    local reservers = SoftRes.VisibleReservers(sheet, itemId)
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     local channel = raidChannel()
-    if sheet.hard_reserves and sheet.hard_reserves[itemId] then
+    if SoftRes.IsHard(sheet, itemId) then
         if send and channel then
             send("HR " .. itemLink .. ": hard reserved by the raid leader", channel)
         end
@@ -407,27 +1871,38 @@ local function announceItem(sheet, itemId, itemLink, quality)
             send("SR " .. itemLink .. ": " .. table.concat(parts, ", "), channel)
         end
     elseif quality == 4 then
-        SideQuest.Print(itemLink .. ": no SR -- open roll")
+        if SideQuestDB.softres.groupOnly and #SoftRes.Reservers(sheet, itemId) > 0 then
+            SideQuest.Print(itemLink .. ": reserved outside the group. Check the sheet.")
+        else
+            SideQuest.Print(itemLink .. ": no SR -- MS > OS")
+        end
     end
 end
 
 SideQuest.On("LOOT_OPENED", function()
-    if not SideQuestDB.softres.announceLoot then
-        return
-    end
-    if not SideQuest.IsGroupLeader() or not raidChannel() then
-        return
-    end
     local sheet = SoftRes.ActiveSheet()
-    if not sheet then
+    local run = SideQuest.PugLoot and SideQuest.PugLoot.Run()
+    if not sheet or (run and run.sheet ~= sheet.code) then
         return
     end
+    -- Track progress independently of who sends announcements.
+    local isMaster, usingMaster = SideQuest.PugRoster.MasterLoot()
+    local announce = SideQuestDB.softres.announceLoot and raidChannel()
+        and (isMaster or (not usingMaster and SideQuest.IsGroupLeader()))
+    local tracking = activeRaid(sheet)
+    if not tracking and not announce then return end
+    if tracking then logDrops(sheet) end
     local count = GetNumLootItems and GetNumLootItems() or 0
     for slot = 1, count do
-        local link = GetLootSlotLink and GetLootSlotLink(slot)
+        local link = GetLootSlotLink and SideQuest.Unsecret(GetLootSlotLink(slot))
         local itemId = parseItemId(link)
-        if itemId then
-            local source = GetLootSourceInfo and GetLootSourceInfo(slot)
+        local boss = tracking and drops[itemId]
+        -- false is an explicit undo: reopening a corpse must not mark it again.
+        if boss and raidByBoss[boss] == raidFor(sheet) and routeFor(sheet).down[boss] == nil then
+            SoftRes.SetBossDown(sheet, boss, true, true)
+        end
+        if announce and itemId then
+            local source = GetLootSourceInfo and SideQuest.Unsecret(GetLootSourceInfo(slot))
             local key = source and (tostring(source) .. "|" .. itemId)
             if not key or not announcedKeys[key] then
                 if key then
@@ -452,16 +1927,34 @@ SideQuest.RegisterGameEvent("LOOT_OPENED")
 -- Slash command: /sq sr opens the view, /sq sr <string> imports it.
 --------------------------------------------------------------------------
 
+-- WoW cannot fetch a raid. Only pass its public ID to the website, never
+-- query parameters, fragments or a manager link.
+function SoftRes.RaidLinkID(text)
+    if text:sub(1, 5) == "SQS1:" then return nil end
+    local path = text:match("^[^?#]*")
+    local host, id = path:gsub("^https://", ""):match("^([^/]+)/raid/(%w+)/?$")
+    if not id or #id ~= 8 then return nil end
+    host = host:lower()
+    if host == "softres.it" or host == "www.softres.it" then return id end
+end
+
 SideQuest.RegisterSlash("sr", function(rest)
     rest = (rest or ""):match("^%s*(.-)%s*$")
-    if rest == "" then
-        SideQuest.Fire("SQ_OPEN_SOFTRES")
+    local boss = rest:match("^boss%s+(.+)$")
+    if rest == "next" or boss then
+        local ok, reason = SoftRes.PostBoss(boss)
+        if not ok then SideQuest.Print(reason) end
+        return
+    end
+    local raidID = SoftRes.RaidLinkID(rest)
+    if rest == "" or raidID then
+        SideQuest.Fire("SQ_OPEN_SOFTRES", raidID)
         return
     end
     if SoftRes.ImportString(rest) then
         SideQuest.Print("Soft reserves imported.")
         SideQuest.Fire("SQ_OPEN_SOFTRES")
     end
-end, "sr <SQS1: string> - open Reserves, or import a pasted soft reserve sheet")
+end, "sr - open Reserves, or paste a Softres.it raid link or SQS1: sheet")
 
 return SoftRes

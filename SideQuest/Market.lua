@@ -98,9 +98,93 @@ local function publish()
     SideQuest.Directory.SetMine("market", { sell = m.sell, buy = m.buy, requests = m.requests })
 end
 
---- An item ID from a number, an item link, or an item name the client has
--- cached ("Arcanite Bar"). Nil when it can't tell.
-local function parseItemArg(token)
+--------------------------------------------------------------------------
+-- Forever often can't resolve a typed name, even when the same API can
+-- name the item by ID. Learn real names; never index "item <id>" labels.
+--------------------------------------------------------------------------
+
+local function nameCache()
+    SideQuestDB.item_name_cache = SideQuestDB.item_name_cache or {}
+    return SideQuestDB.item_name_cache
+end
+
+function Market.ItemLabel(id)
+    local names = nameCache()
+    local label = SideQuest.ItemName(id)
+    if label ~= "item " .. id then
+        names[id] = label
+    end
+    return names[id] or label
+end
+
+-- Only consult cached item data when enumerating guild records. Loading
+-- every ID in a site import would generate a burst of server requests.
+local function learnGuildNames(names)
+    local function learn(id)
+        if not names[id] and (not C_Item.IsItemDataCachedByID or C_Item.IsItemDataCachedByID(id)) then
+            local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+            if name then names[id] = name end
+        end
+    end
+    local function rows(list, key)
+        if not list then return end
+        for _, row in ipairs(list) do learn(row[key]) end
+    end
+    local function listings(market)
+        rows(market.sell, "item_id")
+        rows(market.buy, "item_id")
+        rows(market.requests, "item_id")
+    end
+    listings(SideQuestDB.market)
+    for _, entry in SideQuest.Directory.All() do
+        if entry.market and entry.market.d then listings(entry.market.d) end
+        local stock = entry.stock and entry.stock.d
+        if stock then
+            rows(stock.bags, 1)
+            rows(stock.bank, 1)
+        end
+    end
+    for id in pairs(SideQuestDB.prices) do learn(id) end
+end
+
+-- Optional public Polestar API. Lookup honors its own enable switch and
+-- can load the Codex on demand, so only query on submit, out of combat.
+local ITEM_KINDS = { item = true, recipe = true, mount = true, pet = true, tabard = true }
+function Market.SearchItems(query, limit)
+    local needle = (query or ""):match("^%s*(.-)%s*$"):lower()
+    if needle == "" then return {} end
+    limit = limit or 8
+    local names, results = nameCache(), {}
+    if C_Item then learnGuildNames(names) end
+    local search = _G.Polestar and _G.Polestar.Search
+    if search and search.Query and not InCombatLockdown() then
+        local ok, hits = pcall(search.Query, needle, { kinds = ITEM_KINDS, limit = limit, subtitles = false })
+        if ok and hits then
+            for _, hit in ipairs(hits) do
+                if ITEM_KINDS[hit.kind] and hit.title ~= tostring(hit.id) then
+                    names[hit.id] = hit.title
+                end
+            end
+        end
+    end
+    for id, name in pairs(names) do
+        local lower = name:lower()
+        if lower:find(needle, 1, true) then
+            results[#results + 1] = { id = id, name = name, exact = lower == needle }
+        end
+    end
+    table.sort(results, function(a, b)
+        if a.exact ~= b.exact then return a.exact end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+    for i = #results, limit + 1, -1 do results[i] = nil end
+    return results
+end
+
+-- A partial or ambiguous name may suggest choices in Browse, but must
+-- never post a listing. Price hints use fast mode on every keystroke.
+local function parseItemArg(token, fast)
     if not token then
         return nil
     end
@@ -108,21 +192,21 @@ local function parseItemArg(token)
     if token == "" then
         return nil
     end
-    local id = tonumber(token)
+    local id = tonumber(token:match("item:(%d+)") or token)
     if id then
-        return math.floor(id)
-    end
-    local linkId = token:match("item:(%d+)")
-    if linkId then
-        return tonumber(linkId)
+        if id > 0 and id < 2147483648 and id == math.floor(id) then return id end
+        return nil
     end
     if C_Item and C_Item.GetItemInfoInstant then
         local ok, itemId = pcall(C_Item.GetItemInfoInstant, token)
-        if ok and type(itemId) == "number" then
-            return itemId
-        end
+        if ok and type(itemId) == "number" and itemId > 0 then return itemId end
     end
-    return nil
+    if fast then return nil end
+    local matches = Market.SearchItems(token, 12)
+    if matches[1] and matches[1].exact and not (matches[2] and matches[2].exact) then
+        return matches[1].id
+    end
+    return nil, matches
 end
 Market.ParseItemArg = parseItemArg
 
@@ -228,7 +312,7 @@ SideQuest.RegisterSlash("sell", function(rest)
     local qty = tonumber(qtyToken)
     local crafted = craftedToken == "crafted"
     Market.SetSell(itemId, price, qty, crafted)
-    SideQuest.Print("Selling " .. SideQuest.ItemName(itemId) .. " for " .. Market.FormatPrice(price)
+    SideQuest.Print("Selling " .. Market.ItemLabel(itemId) .. " for " .. Market.FormatPrice(price)
         .. (qty and (" x" .. qty) or ""))
 end, "sell <item> <price> [qty] [crafted] - add or replace a sell listing")
 
@@ -242,7 +326,7 @@ SideQuest.RegisterSlash("buy", function(rest)
     end
     local price = Market.ParsePrice(priceToken)
     Market.SetBuy(itemId, price)
-    SideQuest.Print("Buying " .. SideQuest.ItemName(itemId) .. " for " .. Market.FormatPrice(price))
+    SideQuest.Print("Buying " .. Market.ItemLabel(itemId) .. " for " .. Market.FormatPrice(price))
 end, "buy <item> <price> - add or replace a standing buy offer")
 
 SideQuest.RegisterSlash("request", function(rest)
@@ -260,7 +344,7 @@ SideQuest.RegisterSlash("request", function(rest)
         note = remainder
     end
     Market.AddRequest(itemId, qty, price, note ~= "" and note or nil)
-    SideQuest.Print("Asked the guild for " .. qty .. "x " .. SideQuest.ItemName(itemId)
+    SideQuest.Print("Asked the guild for " .. qty .. "x " .. Market.ItemLabel(itemId)
         .. ". /sq unrequest " .. itemId .. " takes it down.")
 end, "request <item> <qty> [price] [note] - ask the guild for materials")
 
@@ -279,7 +363,7 @@ SideQuest.RegisterSlash("unrequest", function(rest)
         SideQuest.Print('Usage: /sq unrequest <item link, ID or "name">')
         return
     end
-    SideQuest.Print("Took down your request for " .. SideQuest.ItemName(removedItem) .. ".")
+    SideQuest.Print("Took down your request for " .. Market.ItemLabel(removedItem) .. ".")
 end, "unrequest <item> - take down a material request")
 
 return Market

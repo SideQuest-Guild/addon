@@ -117,6 +117,8 @@ return function(h)
             WowStub.SetUnit("player", { name = "Member", realm = "Whitemane", class = "HUNTER", guid = "Player-1-RECRUIT7" })
         end)
 
+        h.assertTrue(not SideQuest.UI.panels.Console:IsShown(), "direct navigation cannot expose officer tools")
+        SideQuest.UI.RefreshConsoleRecruits()
         h.assertTrue(not chamber.addBtn.__enabled, "add button disabled for a non-officer")
         h.assertTrue(chamber.addBtn.__disabledReason ~= nil, "disabled reason given")
     end)

@@ -1,0 +1,169 @@
+-- Follows the group's current loot roll on every raider's client, from chat alone. The loot lead's call, the server's
+-- roll results and the lead's result line all reach every raider, while addon messages can be blocked in a raid.
+-- PugLoot.lua writes the lines read here.
+local SQ, P, R = SideQuest, SideQuest.PugLoot, SideQuest.PugRoster
+local W = {}
+SQ.RollWatch = W
+
+local KEEP_RESULT = 10 -- seconds the outcome stays up
+local current
+
+local function now() return GetServerTime() end
+local function changed() SQ.Fire("SQ_ROLL_WATCH", current) end
+
+--- The roll being followed: { id, link, name, copies, restricted, off, tie, allowed, deadline, closed, rolls, passed,
+--- results }, or nil.
+function W.Current()
+    return current
+end
+
+-- Only the leader, an assistant or the master looter calls rolls. Anyone else's look-alike line is ignored.
+local function callsRolls(sender)
+    local member = R.Resolve(R.Members(), sender)
+    if not member then return false end
+    if SQ.Unsecret(UnitIsGroupLeader(member.unit)) == true then return true end
+    if UnitIsGroupAssistant and SQ.Unsecret(UnitIsGroupAssistant(member.unit)) == true then return true end
+    return R.IsMasterLooter(member.unit)
+end
+
+-- "[Item] x2 (top 2 win) · Reservers only: /roll once per reserve - Blue-Moon x2, Red-Fox (30s)"
+local function parseCall(message)
+    local head, instruction, seconds = message:match("^(.-) · (.+) %((%d+)s%)$")
+    if not head or not instruction:find("/roll", 1, true) then return end
+    local copies = tonumber(head:match(" x(%d+) %(top %d+ win%)$")) or 1
+    local link = head:match("(|c.-|Hitem:.-|h%[.-%]|h|r)")
+    local name = link and link:match("|h%[(.-)%]|h") or head:gsub(" x%d+ %(top %d+ win%)$", "")
+    local tie = instruction:find("^Tie") ~= nil
+    local names = tie and instruction:match(", (.+)$") or instruction:match("^Reservers only.- %- (.+)$")
+    local allowed
+    if names and not names:find("/roll", 1, true) then
+        allowed = {}
+        for entry in names:gmatch("[^,]+") do
+            local who, count = entry:match("^%s*(%S+) x(%d+)%s*$")
+            allowed[who or entry:match("^%s*(.-)%s*$")] = tonumber(count) or 1
+        end
+    end
+    return { link = link, id = link and tonumber(link:match("|Hitem:(%d+)")), name = name, copies = copies,
+        restricted = tie or instruction:find("^Reservers only") ~= nil or instruction:find("^Listed players") ~= nil,
+        off = instruction:find("/roll 99", 1, true) ~= nil, tie = tie, allowed = allowed, instruction = instruction,
+        deadline = now() + tonumber(seconds), rolls = {}, passed = {}, results = {} }
+end
+
+local function expire(watched, delay)
+    C_Timer.After(delay, function()
+        if current == watched and (watched.closed or now() >= watched.deadline) and now() >= (watched.keepUntil or 0) then
+            current = nil
+            changed()
+        end
+    end)
+end
+
+local function finish(line)
+    current.closed, current.keepUntil = true, now() + KEEP_RESULT
+    if line then current.results[#current.results + 1] = line end
+    expire(current, KEEP_RESULT)
+    changed()
+end
+
+local function onChat(message, sender)
+    message, sender = SQ.Unsecret(message), SQ.Unsecret(sender)
+    if not message or not sender then return end
+    local call = parseCall(message)
+    if call then
+        if not callsRolls(sender) then return end
+        -- "Warn again" repeats the same call with less time left. Keep the rolls already in.
+        if current and not current.closed and current.name == call.name and current.instruction == call.instruction then
+            current.deadline = call.deadline
+        else
+            current = call
+            local watched = call
+            C_Timer.After(call.deadline - now(), function()
+                if current == watched and not watched.closed and now() >= watched.deadline then finish() end
+            end)
+        end
+        return changed()
+    end
+    if not current or not callsRolls(sender) then return end
+    if message == "Rolls closed." then return finish() end
+    if message == "Roll cancelled." then return finish("Cancelled") end
+    local about = current.link and message:sub(1, #current.link) == current.link and message:sub(#current.link + 1)
+        or not current.link and message
+    if not about then return end
+    local winner, how = about:match("won by (%S+) · (.+)$")
+    if winner then return finish({ character = winner, how = how }) end
+    winner = about:match("goes to (%S+) · ")
+    if winner then return finish({ character = winner, how = "Leader's choice" }) end
+    if about:find("Set aside for disenchanting", 1, true) then finish("For disenchanting") end
+end
+for _, event in ipairs({ "CHAT_MSG_RAID_WARNING", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "CHAT_MSG_PARTY",
+    "CHAT_MSG_PARTY_LEADER" }) do
+    SQ.RegisterGameEvent(event)
+    SQ.On(event, onChat)
+end
+
+--- How many times this character may roll: 0 when the call names others, nil when it doesn't say.
+function W.Allowed(character)
+    if not current then return 0 end
+    if current.allowed then return current.allowed[character] or 0 end
+    if current.restricted then return nil end
+    return 1
+end
+
+SQ.On("CHAT_MSG_SYSTEM", function(message)
+    if not current or current.closed or not SQ.Unsecret(message) then return end
+    local name, value, high = P.ParseRoll(message)
+    if not name or (high ~= 100 and not (high == 99 and current.off)) then return end
+    local member = R.Resolve(R.Members(), name)
+    if not member then return end
+    local key = member.character
+    local entry = current.rolls[key] or { character = key, class = member.class, count = 0, value = 0 }
+    if entry.count >= (W.Allowed(key) or 4) then return end
+    if entry.count == 0 then entry.off = high == 99 end
+    entry.count, entry.value = entry.count + 1, math.max(entry.value, value)
+    current.rolls[key], current.passed[key] = entry, nil
+    changed()
+end)
+
+SQ.On("SQ_COMM_MESSAGE", function(kind, payload, sender)
+    if kind ~= "PUG_PASS" or not current or current.closed or tonumber(payload) ~= current.id then return end
+    local member = R.Resolve(R.Members(), sender)
+    if member and not current.rolls[member.character] then
+        current.passed[member.character] = true
+        changed()
+    end
+end)
+
+--- Rolls so far: main spec before off spec, highest first.
+function W.Rolls()
+    local rows = {}
+    for _, entry in pairs(current and current.rolls or {}) do rows[#rows + 1] = entry end
+    table.sort(rows, function(a, b)
+        if a.off ~= b.off then return not a.off end
+        if a.value ~= b.value then return a.value > b.value end
+        return a.character < b.character
+    end)
+    return rows
+end
+
+--- A real /roll, so the number comes from the server. `off` rolls 1-99.
+function W.Roll(off)
+    if not current or current.closed or not RandomRoll then return false end
+    RandomRoll(1, off and 99 or 100)
+    return true
+end
+
+--- Tells the loot lead not to wait. It may not arrive in a raid, and nothing depends on it.
+function W.Pass()
+    if not current or current.closed then return false end
+    local me = SQ.NormalizeUnit("player")
+    current.passed[me] = true
+    if current.id then SQ.Comm.SendRaw("PUG_PASS|" .. current.id, IsInRaid() and "RAID" or "PARTY") end
+    changed()
+    return true
+end
+
+SQ.On("GROUP_LEFT", function()
+    if current then current = nil; changed() end
+end)
+
+return W

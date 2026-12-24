@@ -1,10 +1,5 @@
 -- SideQuest/UI/RecruitPopup.lua
--- The whispers that came in after your recruiting post (RecruitInvite.lua), one row each with Invite and Skip
--- buttons. Nobody is invited without a click. C_GuildInfo.Invite is protected, so Invite is a
--- SecureActionButtonTemplate button whose macrotext is "/ginvite <name>": Blizzard's slash handler sends the invite
--- from your click. A secure child makes the popup protected in combat (no Show, Hide or SetAttribute from addon
--- code), so it is only ever touched out of combat: it hides as combat starts and comes back when it ends. Skip is
--- for good (they never come back); closing the popup (Close or Escape) only clears everyone still listed.
+-- Each recruiting whisper gets a read-only command in our own frame, never in Blizzard's chat edit box.
 
 SideQuest = SideQuest or {}
 SideQuest.UI = SideQuest.UI or {}
@@ -18,37 +13,36 @@ local C = UI.Colors
 local makeFontString = UI.MakeFontString
 local FONT_BODY = UI.FontBody
 
-local WIDTH = 380
+local WIDTH = 464
+local ROW_WIDTH = WIDTH - 32
 local SHOWN_ROWS = 5
-local ROW_H = 46
-local TOP_PAD, BOTTOM_PAD = 52, 50
+local ROW_H = 56
+local TOP_PAD, BOTTOM_PAD = 68, 52
+local BUTTON_GAP, DONE_W, SKIP_W = 8, 64, 56
+local SLASH = _G.SLASH_GUILD_INVITE1 or "/ginvite"
 
 local function buildRow(parent, index)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(WIDTH - 32, ROW_H)
+    row:SetSize(ROW_WIDTH, ROW_H)
     row:SetPoint("TOPLEFT", 8, -(TOP_PAD + (index - 1) * ROW_H))
 
-    row.inviteBtn = UI.CreateButton(row, "primary", "Invite", 64, 22, "SecureActionButtonTemplate")
-    row.inviteBtn:SetPoint("RIGHT", row, "RIGHT", -58, 0)
-    row.inviteBtn:RegisterForClicks("AnyUp")
-    row.inviteBtn:SetAttribute("useOnKeyDown", false) -- one run per click, on release, whatever ActionButtonUseKeyDown says
-    row.inviteBtn:SetAttribute("type", "macro")
-    row.skipBtn = UI.CreateButton(row, "quiet", "Skip", 52, 22)
-    row.skipBtn:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+    row.command = UI.CreateLinkBox(row, "")
+    row.command:SetSize(ROW_WIDTH - DONE_W - SKIP_W - 2 * BUTTON_GAP, 26)
+    row.command:SetPoint("TOPLEFT")
+    row.command:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    row.command:HookScript("OnMouseUp", function(self) self:HighlightText() end)
+    row.doneBtn = UI.CreateButton(row, "primary", "Done", DONE_W, 26)
+    row.doneBtn:SetPoint("LEFT", row.command, "RIGHT", BUTTON_GAP, 0)
+    row.skipBtn = UI.CreateButton(row, "quiet", "Skip", SKIP_W, 26)
+    row.skipBtn:SetPoint("LEFT", row.doneBtn, "RIGHT", BUTTON_GAP, 0)
 
-    row.nameText = makeFontString(row, FONT_BODY, 13, C.ink, "LEFT")
-    row.nameText:SetPoint("TOPLEFT", 0, -6)
-    row.nameText:SetPoint("RIGHT", row.inviteBtn, "LEFT", -8, 0)
-    row.msgText = makeFontString(row, FONT_BODY, 11, C.mist, "LEFT")
-    row.msgText:SetPoint("TOPLEFT", row.nameText, "BOTTOMLEFT", 0, -1)
-    row.msgText:SetPoint("RIGHT", row.inviteBtn, "LEFT", -8, 0)
-    if row.msgText.SetWordWrap then
-        row.msgText:SetWordWrap(false)
-    end
+    row.msgText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
+    row.msgText:SetPoint("TOPLEFT", 8, -28)
+    row.msgText:SetSize(ROW_WIDTH - 16, 18)
+    row.msgText:SetWordWrap(false)
 
-    -- After the secure OnClick ran the /ginvite macro.
-    row.inviteBtn:SetScript("PostClick", function()
-        SideQuest.RecruitInvite.Invited(row.key)
+    row.doneBtn:SetScript("OnClick", function()
+        SideQuest.RecruitInvite.Done(row.key)
     end)
     row.skipBtn:SetScript("OnClick", function()
         SideQuest.RecruitInvite.Skip(row.key)
@@ -71,23 +65,25 @@ function UI.BuildRecruitPopup()
     popup:SetMovable(true)
     popup:RegisterForDrag("LeftButton")
     popup:SetScript("OnDragStart", popup.StartMoving)
-    popup:SetScript("OnDragStop", popup.StopMovingOrSizing)
+    popup:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        if popup.planeMover then popup.planeMover:Capture() end
+    end)
     popup:Hide()
     -- Escape closes it; OnHide clears whoever is left, so it never reopens with stale rows.
     if UISpecialFrames then
         table.insert(UISpecialFrames, "SideQuestRecruitPopup")
     end
     popup:SetScript("OnHide", function()
-        if not popup.combatHidden then
-            SideQuest.RecruitInvite.Clear()
-        end
+        SideQuest.RecruitInvite.Clear()
     end)
     UI.CreateRibbon(popup, "Recruiting")
 
     local inner = popup.inner
     local intro = makeFontString(inner, FONT_BODY, 12, C.mist, "LEFT")
-    intro:SetPoint("TOPLEFT", 8, -28)
-    intro:SetText("Whispers after your recruiting post")
+    intro:SetPoint("TOPLEFT", 8, -20)
+    intro:SetSize(ROW_WIDTH, 40)
+    intro:SetText("Click a command, copy it, then press Esc.\nOpen chat with Enter, paste the command and press Enter.")
 
     popup.rows = {}
     for i = 1, SHOWN_ROWS do
@@ -95,7 +91,9 @@ function UI.BuildRecruitPopup()
     end
 
     local moreText = makeFontString(inner, FONT_BODY, 11, C.mist2, "LEFT")
-    moreText:SetPoint("BOTTOMLEFT", 8, 14)
+    moreText:SetPoint("BOTTOMLEFT", 8, 12)
+    moreText:SetSize(ROW_WIDTH - 80, 20)
+    moreText:SetWordWrap(false)
     local closeBtn = UI.CreateButton(inner, "quiet", "Close", 70, 22)
     closeBtn:SetPoint("BOTTOMRIGHT", -8, 10)
     closeBtn:SetScript("OnClick", function()
@@ -103,6 +101,14 @@ function UI.BuildRecruitPopup()
     end)
 
     popup.intro, popup.moreText, popup.closeBtn = intro, moreText, closeBtn
+
+    -- Only ever shown while recruit whispers are queued -- visibleOnly so Unlock Mode skips it the
+    -- rest of the session.
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        popup.planeMover = _G.SideQuestPlane.RegisterMover("SideQuestRecruitPopup", "SideQuest recruit invites",
+            popup, { flowOrder = 100, visibleOnly = true, isHidden = function() return not UI.PlaneActive() end })
+    end
+
     UI.recruitPopup = popup
     return popup
 end
@@ -120,23 +126,19 @@ function UI.RefreshRecruitPopup()
     local shown = math.min(#queue, SHOWN_ROWS)
     for i, row in ipairs(popup.rows) do
         local entry = queue[i]
-        if i <= shown then
-            row.key = entry.key
-            row.inviteBtn:SetAttribute("macrotext", SideQuest.RecruitInvite.MacroText(entry.key))
-            row.nameText:SetText(entry.name)
-            row.msgText:SetText(entry.text ~= "" and ('"' .. entry.text .. '"') or "")
-            row:Show()
-        else
-            row.key = nil
-            row.inviteBtn:SetAttribute("macrotext", nil)
-            row:Hide()
+        -- Keep a selection across repeat whispers, but never transfer it to the next recruit.
+        if row.key ~= (entry and entry.key) then
+            row.command:ClearFocus()
+            row.key = entry and entry.key
+            row.command:SetLinkText(entry and (SLASH .. " " .. entry.name) or "")
         end
+        if entry then
+            row.msgText:SetText((entry.text:gsub("[\r\n]", " "):gsub("|", "||")))
+        end
+        row:SetShown(entry ~= nil)
     end
-    if #queue > SHOWN_ROWS then
-        popup.moreText:SetText(string.format("+%d more waiting", #queue - SHOWN_ROWS))
-    else
-        popup.moreText:SetText("")
-    end
+    local waiting = #queue > shown and string.format("+%d waiting. ", #queue - shown) or ""
+    popup.moreText:SetText(waiting .. "Done: this session. Skip: permanent.")
     popup:SetHeight(TOP_PAD + shown * ROW_H + BOTTOM_PAD)
     popup:Show()
 end
@@ -144,25 +146,6 @@ end
 -- Never opens in combat: a whisper mid-fight waits until it ends.
 SideQuest.On("SQ_RECRUIT_INVITES_UPDATED", function()
     SideQuest.WhenOutOfCombat(UI.RefreshRecruitPopup)
-end)
-
--- PLAYER_REGEN_DISABLED comes just before the combat lockdown: the last moment the popup (protected once it has a
--- secure Invite button) can be hidden. It keeps its queue and comes back when combat ends.
-SideQuest.On("PLAYER_REGEN_DISABLED", function()
-    local popup = UI.recruitPopup
-    if popup and popup:IsShown() then
-        popup.combatHidden = true
-        popup:Hide()
-        popup.combatHidden = nil
-        popup.reopen = true
-    end
-end)
-SideQuest.On("PLAYER_REGEN_ENABLED", function()
-    local popup = UI.recruitPopup
-    if popup and popup.reopen then
-        popup.reopen = nil
-        UI.RefreshRecruitPopup()
-    end
 end)
 
 return UI

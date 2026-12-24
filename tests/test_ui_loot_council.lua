@@ -68,6 +68,7 @@ return function(h)
 
         chamber.councilKindButtons.chase:GetScript("OnClick")()
         h.assertTrue(not chamber.councilSlotButtons.INVTYPE_CHEST:IsShown(), "slot buttons hide outside the tier kind")
+        h.assertTrue(not chamber.councilAwardBtn.__enabled, "a token without a price cannot be recorded as free chase gear")
     end)
 
     h.test("Council award: clicking Award records the loot row and clears the form", function()
@@ -98,6 +99,119 @@ return function(h)
         local chamber = openLoot()
         chamber.councilAwardBtn:GetScript("OnClick")()
         h.assertEq(#SideQuestDB.pending.loot, 0, "nothing recorded with an empty form")
+    end)
+
+    h.test("Console Loot: queue, advisory vote, council decision and next drop stay separate", function()
+        local chamber = openLoot()
+        local loot = SideQuest.Loot
+        SideQuest.Recorder.current = { id = "raid-1" }
+        loot.OpenBid("item:2001")
+        loot.OpenBid("item:2002")
+        chamber.queueBtn:GetScript("OnClick")()
+        h.assertTrue(chamber.queuePage.rows[1].name:GetText():find("Demo Chest Token"), "waiting item is visible")
+        chamber.queueBtn:GetScript("OnClick")()
+        loot.RecordResponse("Bidder-Whitemane", "ms")
+        local row = chamber.bidRows[1]
+        row.voteBtn:GetScript("OnClick")()
+        h.assertEq(row.votesText:GetText(), "1", "advisory tally")
+        h.assertEq(#SideQuestDB.pending.loot, 0, "a vote spends no GP")
+        chamber.council:GetScript("OnClick")()
+        h.assertEq(chamber.councilWinnerBox:GetText(), "Bidder", "prefilled from the comparison")
+        h.assertEq(chamber.councilItemBox:GetText(), "2001", "prefilled with this drop")
+        chamber.councilKindButtons.chase:GetScript("OnClick")()
+        chamber.councilReasonBox:SetText("First set bonus")
+        chamber.councilAwardBtn:GetScript("OnClick")()
+        local award = SideQuestDB.pending.loot[1]
+        h.assertEq(award.character, "Bidder-Whitemane")
+        h.assertEq(award.session_id, "raid-1")
+        h.assertEq(award.response, "council")
+        h.assertEq(award.council_reason, "First set bonus")
+        h.assertEq(loot.activeBid.itemLink, "item:2002")
+        h.assertEq(next(loot.activeBid.votes), nil)
+        h.assertEq(chamber.councilReasonBox:GetText(), "")
+        row.awardBtn:GetScript("OnClick")()
+        h.assertEq(#SideQuestDB.pending.loot, 1, "old row can't award the new drop")
+    end)
+
+    h.test("Console Loot: raid note and both trinkets reach the selected comparison, not the next drop", function()
+        local chamber = openLoot()
+        WowStub.units.player.gear = { [13] = 101, [14] = 102 }
+        SideQuestDB.standings.rows = {
+            { characters = { "officer1-whitemane" }, ep = 300, gp = 100, pr = 3 },
+        }
+        SideQuestDB.pending.awards = { { kind = "gp", character = "Officer1-Whitemane", amount = 50 } }
+        WowStub.items[101] = { name = "Blue stone", ilvl = 50 }
+        WowStub.items[102] = { name = "Green stone", ilvl = 67 }
+        WowStub.items[2001].ilvl = 60
+        SideQuest.Loot.OpenBid("item:2001")
+        chamber.respond:GetScript("OnClick")()
+        local popup = SideQuest.UI.bidPopup
+        h.assertEq(popup.prText:GetText(), "Your PR: 2.000", "live award and imported key describe one character")
+        h.assertTrue(popup.gearText:GetText():find("Blue stone (+10 ilvl)", 1, true))
+        h.assertTrue(popup.gearText:GetText():find("Green stone (-7 ilvl)", 1, true))
+        popup.note:SetText("For resistance fights")
+        popup.choiceButtons[2]:GetScript("OnClick")()
+        h.assertEq(chamber.comparison.note:GetText(), "Note: For resistance fights")
+        h.assertEq(chamber.comparison.gear:GetText(), popup.gearText:GetText())
+        h.assertEq(chamber.bidRows[1].gpText:GetText(), tostring(SideQuest.Rules.ComputeGP("INVTYPE_TRINKET", "os")))
+        SideQuest.Loot.OpenBid("item:2002")
+        chamber.close:GetScript("OnClick")()
+        h.assertTrue(not popup:IsShown(), "old popup dismissed")
+        chamber.respond:GetScript("OnClick")()
+        h.assertEq(popup.note:GetText(), "", "no carryover")
+        h.assertEq(#popup.equipped, 0)
+        h.assertTrue(not chamber.comparison:IsShown())
+    end)
+
+    h.test("Console Loot: a pass clears the prefilled winner and missing slot data cannot grant free gear", function()
+        local chamber = openLoot()
+        local loot = SideQuest.Loot
+        loot.OpenBid("item:2002")
+        loot.RecordResponse("First-Whitemane", "ms")
+        chamber.council:GetScript("OnClick")()
+        loot.RecordResponse("First-Whitemane", "pass")
+        h.assertEq(chamber.councilWinnerBox:GetText(), "")
+        chamber.council:GetScript("OnClick")()
+        loot.RecordResponse("Second-Whitemane", "ms")
+        chamber.bidRows[1].awardBtn:GetScript("OnClick")()
+        h.assertEq(#SideQuestDB.pending.loot, 0)
+        h.assertTrue(loot.activeBid ~= nil)
+    end)
+
+    h.test("Console Loot: the opener can review and award after the deadline, but a replacement cannot award that bid", function()
+        local chamber = openLoot()
+        local loot = SideQuest.Loot
+        local bid = loot.OpenBid("item:2001")
+        loot.RecordResponse("Bidder-Whitemane", "ms")
+        bid.startedAt = WowStub.time - 40
+        SideQuest.UI.RefreshBidRanking()
+        h.assertTrue(not chamber.respond.__enabled)
+        chamber.bidRows[1].voteBtn:GetScript("OnClick")()
+        h.assertEq(bid.votes[bid.owner], "Bidder-Whitemane")
+        local opener = bid.owner
+        bid.owner = "Gone-Whitemane"
+        bid.startedAt = WowStub.time - 600
+        SideQuest.UI.RefreshBidRanking()
+        h.assertTrue(chamber.open.__enabled)
+        chamber.bidRows[1].awardBtn:GetScript("OnClick")()
+        h.assertEq(#SideQuestDB.pending.loot, 0)
+        bid.owner = opener
+        SideQuest.UI.RefreshBidRanking()
+        chamber.bidRows[1].awardBtn:GetScript("OnClick")()
+        h.assertEq(SideQuestDB.pending.loot[1].character, "Bidder-Whitemane")
+    end)
+
+    h.test("Console Loot: delayed popup cannot respond to a later bid after combat", function()
+        openLoot()
+        local loot, ui = SideQuest.Loot, SideQuest.UI
+        loot.OpenBid("item:2001")
+        ui.bidPopup = nil
+        WowStub.inCombat = true
+        ui.ShowBidPopup("item:2001", 30)
+        loot.CloseBid()
+        WowStub.inCombat = false
+        WowStub.FireEvent("PLAYER_REGEN_ENABLED")
+        h.assertEq(ui.bidPopup, nil, "closed popup wasn't resurrected")
     end)
 
     h.test("Console Loot: an ordinary ranked-bid award is unaffected by the council form", function()

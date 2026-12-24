@@ -30,10 +30,15 @@ read_globals = {
     "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace", "UnitExists", "UnitIsPlayer", "IsInRaid", "IsInGroup",
     "GetNumGroupMembers", "IsInInstance", "GetInstanceInfo", "LoggingCombat", "GetCVar", "SetCVar",
     "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
+    "GetTradePlayerItemLink", "GetTradeTargetItemLink",
+    "RANDOM_ROLL_RESULT", "GetCurrentRegion",
+    "UnitIsConnected", "CanInspect", "NotifyInspect", "InspectFrame", "GetMasterLootCandidate", "C_Traits", "C_ClassTalents",
+    "GetLootMethod", "GetLootSlotType", "LootSlot", "GetLootRollItemInfo", "GetLootRollItemLink", "RollOnLoot", "RandomRoll",
+    "LOOT_SLOT_ITEM", "LOOT_SLOT_MONEY", "LOOT_SLOT_CURRENCY",
     "ConvertToRaid", "InviteUnit", "GetGuildInfo",
     "C_GuildInfo", "C_ChatInfo", "C_Item", "C_Timer", "Enum", "C_Calendar", "C_DateAndTime",
     -- Forever's chat/party calls (it has no InviteUnit/ChatFrame_SendTell/ConvertToRaid/IsRaidLeader globals)
-    "C_PartyInfo", "ChatFrameUtil", "UnitIsGroupLeader",
+    "C_PartyInfo", "ChatFrameUtil", "UnitIsGroupLeader", "UnitIsGroupAssistant", "GetInventoryItemID",
     -- Forever client identity (no realms, First-Surname)
     "RegionalUniqueNamesEnabled", "WOW_PROJECT_ID", "WOW_PROJECT_CAMELOT", "C_NameUtil", "Constants",
     "issecretvalue", "DEFAULT_CHAT_FRAME",
@@ -55,6 +60,7 @@ read_globals = {
     "SetRaidSubgroup", "SwapRaidSubgroup", "GetItemInfo", "IsRaidLeader", "IsPartyLeader", "GameTooltip",
     "C_Texture", "NineSliceUtil", "CreateColor", "ColorMixin",
     "C_Reputation", "TooltipDataProcessor", "hooksecurefunc", "ChatEdit_InsertLink",
+    "GetCurrentKeyBoardFocus", "IsModifiedClick",
     -- directory: professions/character/cooldowns/stock
     "C_SkillInfo", "C_SpecializationInfo", "C_Spell", "C_SpellBook", "C_QuestLog",
     "C_Container", "GetAverageItemLevel",
@@ -68,6 +74,10 @@ read_globals = {
     "C_AddOns", "GetAddOnMetadata", "ReloadUI",
     -- debug log (ADDON_ACTION_BLOCKED/FORBIDDEN, Debug console view)
     "debugstack",
+    -- UI/PlaneTheme.lua: swallows a theme repaint's errors the way the client's own event dispatch would
+    "geterrorhandler",
+    -- UI/PlaneTheme.lua: the optional ../ellesmere-plane/SideQuestPlane addon's public API, never required
+    "SideQuestPlane",
 }
 
 -- The WoW client has no `os` or `io` library (only the `date`/`time` globals): using them errors in game.
@@ -86,13 +96,17 @@ files["tests/wowstub.lua"] = {
     globals = {
         "WowStub", "GetServerTime", "GetTime", "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace",
         "UnitExists", "UnitIsPlayer",
+        "UnitIsConnected", "CanInspect", "NotifyInspect", "GetMasterLootCandidate", "C_Traits", "C_ClassTalents",
         "os", "date", "time",
         "IsInRaid", "IsInGroup", "GetNumGroupMembers", "GetNormalizedRealmName",
         "issecretvalue", "C_GuildInfo", "GetGuildInfo", "IsInInstance",
         "GetInstanceInfo", "GetNumLootItems", "GetLootSlotLink", "GetLootSourceInfo", "GiveMasterLoot",
+        "GetLootSlotType", "LootSlot", "GetLootRollItemInfo", "GetLootRollItemLink", "RollOnLoot", "RandomRoll",
+        "LOOT_SLOT_ITEM", "LOOT_SLOT_MONEY", "LOOT_SLOT_CURRENCY",
         "LoggingCombat", "GetCVar", "SetCVar",
         "C_Item", "ConvertToRaid", "InviteUnit", "Enum", "C_ChatInfo",
         "C_Timer", "CreateFrame", "UIParent", "DEFAULT_CHAT_FRAME",
+        "GetCurrentKeyBoardFocus", "IsModifiedClick", "hooksecurefunc",
         "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "C_TradeSkillUI",
         "IsInGuild", "GuildControlGetNumRanks", "GuildControlGetRankName", "CanGuildInvite",
         "GetProfessions", "GetProfessionInfo", "GetNumGuildTradeSkill", "GetGuildTradeSkillInfo",
@@ -112,7 +126,7 @@ files["tests/wowstub.lua"] = {
         "strmatch", "securecallfunction", "Settings", "SettingsPanel",
         "StaticPopupDialogs", "StaticPopup_Show", "StaticPopup_Hide", "StaticPopup_Visible",
         "ChatFrame_SendTell", "WOW_PROJECT_CAMELOT", "WOW_PROJECT_ID", "RegionalUniqueNamesEnabled",
-        "Constants", "C_NameUtil", "C_PartyInfo", "ChatFrameUtil", "UnitIsGroupLeader",
+        "Constants", "C_NameUtil", "C_PartyInfo", "ChatFrameUtil", "UnitIsGroupLeader", "UnitIsGroupAssistant", "GetInventoryItemID",
         "TooltipDataProcessor", "C_AddOns", "ReloadUI", "debugstack", "SlashCmdList", "UISpecialFrames",
     },
 }
@@ -158,6 +172,10 @@ files["tests/test_guild_item_level_import.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
 
+files["tests/test_plane_theme.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
 files["tests/test_guild_battlenet_fallback.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
@@ -183,6 +201,10 @@ files["tests/test_payouts.lua"] = {
 }
 files["tests/test_roster.lua"] = {
     globals = { "WowStub", "SideQuestDB", "GetGuildRosterLastOnline" },
+}
+
+files["tests/test_recognition.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
 }
 
 files["tests/test_ui_join.lua"] = {
@@ -242,6 +264,34 @@ files["tests/test_updates.lua"] = {
 }
 
 files["tests/test_events_sharing.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_pug_roster.lua"] = {
+    globals = { "WowStub" },
+}
+
+files["tests/test_pug_auto.lua"] = {
+    globals = { "WowStub", "LootSlot" },
+}
+
+files["tests/test_raid_rules.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_roll_window.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_pug_loot.lua"] = {
+    globals = { "WowStub", "SideQuestDB", "GetCurrentRegion" },
+}
+
+files["tests/test_loot_sessions.lua"] = {
+    globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_loot_history.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
 

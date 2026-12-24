@@ -45,17 +45,17 @@ return function(h)
 
         SideQuestDB.prices[14048] = { p = 12000, q = 35, at = WowStub.time - 3600, w = 1 }
         local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 14048 })
         assertTrue(sawLine(tooltip, "Wanted by 1 guildie"), "singular wording for exactly one wisher")
 
         SideQuestDB.prices[14049] = { p = 500, q = 2, at = WowStub.time, w = 3 }
-        local tooltip2 = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip2 = CreateFrame("GameTooltip", "ShoppingTooltip1", UIParent)
         callback(tooltip2, { id = 14049 })
         assertTrue(sawLine(tooltip2, "Wanted by 3 guildies"), "plural wording for more than one wisher")
 
         SideQuestDB.prices[14050] = { p = 100, q = 1, at = WowStub.time, w = 0 }
-        local tooltip3 = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip3 = CreateFrame("GameTooltip", "ShoppingTooltip2", UIParent)
         callback(tooltip3, { id = 14050 })
         for _, l in ipairs(tooltip3.lines) do
             assertTrue(not l:find("^Wanted by"), "no wanted line when nobody wants it")
@@ -70,7 +70,7 @@ return function(h)
         -- An old import stores prices without `w` at all (Sync.ApplyImport before this field existed).
         SideQuestDB.prices[14048] = { p = 12000, q = 35, at = WowStub.time - 3600 }
         local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 14048 })
         assertTrue(sawLine(tooltip, "Auction house: 1g 20s (35 listed, 1h ago)"), "the price line still shows")
         for _, l in ipairs(tooltip.lines) do

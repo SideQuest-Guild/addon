@@ -219,7 +219,7 @@ return function(h)
         SideQuestDB.settings.reduceMotion = false
     end)
 
-    h.test("herald: a request in combat delivers a sealed issue only after combat ends", function()
+    h.test("herald: a request in combat opens the sealed issue at once", function()
         h.resetAddon()
         SideQuest.Herald.AcceptIssue(sampleIssue())
         local popup = SideQuest.UI.BuildHeraldPopup()
@@ -227,8 +227,6 @@ return function(h)
         WowStub.inCombat = true
         SideQuest.DispatchSlash("herald")
         WowStub.inCombat = false
-        h.assertTrue(not popup:IsShown())
-        WowStub.FireEvent("PLAYER_REGEN_ENABLED")
         h.assertTrue(popup:IsShown() and popup.wrapper:IsShown() and not popup.clip:IsShown())
         popup:Hide()
     end)

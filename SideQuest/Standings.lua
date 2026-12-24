@@ -38,10 +38,12 @@ local function provisionalDeltas()
     local deltas = {} -- character -> { ep = n, gp = n }
     for _, award in ipairs((SideQuestDB.pending and SideQuestDB.pending.awards) or {}) do
         if not award.voided then
-            local d = deltas[award.character]
+            -- Site keys are lowercase, live raid names preserve case.
+            local key = award.character:lower()
+            local d = deltas[key]
             if not d then
                 d = { ep = 0, gp = 0 }
-                deltas[award.character] = d
+                deltas[key] = d
             end
             d[award.kind] = (d[award.kind] or 0) + (award.amount or 0)
         end
@@ -64,10 +66,11 @@ function Standings.GetDisplayRows()
         end
         local delta
         for _, charName in ipairs(row.characters or {}) do
-            if deltas[charName] then
+            local change = deltas[charName:lower()]
+            if change then
                 delta = delta or { ep = 0, gp = 0 }
-                delta.ep = delta.ep + deltas[charName].ep
-                delta.gp = delta.gp + deltas[charName].gp
+                delta.ep = delta.ep + change.ep
+                delta.gp = delta.gp + change.gp
             end
         end
         if delta then

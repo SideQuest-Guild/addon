@@ -1,7 +1,7 @@
 -- SideQuest/RecruitInvite.lua
 -- After you post a recruiting message in a public channel (Say, Yell, or a numbered channel like General or
--- Trade), whispers from people outside the guild queue up in a popup with an Invite button for each. Nothing is
--- invited until you click: the button is a secure macro button running Blizzard's /ginvite (MacroText).
+-- Trade), whispers from people outside the guild queue up with a command to copy. Even pre-filling Blizzard's
+-- chat box taints a later /ginvite, so only the player opens chat and pastes the command.
 --
 -- A post counts when it's yours and names the guild or says "recruit". The window stays open for WINDOW seconds
 -- after the latest such post. Anyone who can invite to the guild (CanGuildInvite) gets it, not only officers,
@@ -12,7 +12,7 @@ SideQuest = SideQuest or {}
 SideQuest.RecruitInvite = {}
 local RecruitInvite = SideQuest.RecruitInvite
 
-RecruitInvite.WINDOW = 15 * 60
+RecruitInvite.WINDOW = 5 * 60
 RecruitInvite.MAX_QUEUE = 20
 RecruitInvite.TEXT_BYTES = 120
 
@@ -28,7 +28,7 @@ end
 function RecruitInvite.ResetState()
     RecruitInvite.openUntil = nil
     RecruitInvite.queue = {} -- { key, name, text, at }, oldest first
-    RecruitInvite.invited = {} -- key -> true: invited this session, never offered again
+    RecruitInvite.done = {} -- explicitly dismissed for this session, not proof of an invite
 end
 RecruitInvite.ResetState()
 
@@ -106,7 +106,7 @@ function RecruitInvite.OnPost(text, sender, guid)
     RecruitInvite.openUntil = now() + RecruitInvite.WINDOW
     if not wasOpen then
         SideQuest.Print(string.format("Recruiting post seen. For %d minutes, whispers from people outside the guild "
-            .. "get an Invite button.", RecruitInvite.WINDOW / 60))
+            .. "show a guild invite command to copy.", RecruitInvite.WINDOW / 60))
     end
 end
 
@@ -116,7 +116,7 @@ function RecruitInvite.OnWhisper(text, sender, flags)
         return
     end
     local key = SideQuest.CanonicalName(sender)
-    if not key or key == SideQuest.NormalizeUnit("player") or RecruitInvite.invited[key] or skipped()[key]
+    if not key or key == SideQuest.NormalizeUnit("player") or RecruitInvite.done[key] or skipped()[key]
         or inGuild(key) then
         return
     end
@@ -138,41 +138,27 @@ function RecruitInvite.OnWhisper(text, sender, flags)
     SideQuest.Fire("SQ_RECRUIT_INVITES_UPDATED")
 end
 
---- The macro the popup's Invite button runs for a queued whisperer: "/ginvite <name>", or nil when they're gone.
--- C_GuildInfo.Invite is protected on Forever (ADDON_ACTION_FORBIDDEN from addon code), so the invite goes through
--- Blizzard's own /ginvite on a SecureActionButtonTemplate button, which only runs on your click.
-function RecruitInvite.MacroText(key)
+-- Copying isn't sending. Leave the row available for retries until the player chooses Done or Skip.
+local function dismiss(key, permanent)
     local i = indexOf(key)
     if not i then
-        return nil
+        return
     end
-    local slash = type(_G.SLASH_GUILD_INVITE1) == "string" and _G.SLASH_GUILD_INVITE1 or "/ginvite"
-    return slash .. " " .. RecruitInvite.queue[i].name
-end
-
---- After the Invite button's click ran /ginvite: drop them from the queue and never offer them again this session.
--- The game itself says whether the invite went out.
-function RecruitInvite.Invited(key)
-    local i = indexOf(key)
-    if not i then
-        return false
+    if permanent then
+        skipped()[key] = now()
+    else
+        RecruitInvite.done[key] = true
     end
     table.remove(RecruitInvite.queue, i)
-    RecruitInvite.invited[key] = true
     SideQuest.Fire("SQ_RECRUIT_INVITES_UPDATED")
-    return true
 end
 
---- Drop a whisperer from the queue without inviting, for good: their later whispers never come back.
+function RecruitInvite.Done(key)
+    dismiss(key, false)
+end
+
 function RecruitInvite.Skip(key)
-    if key then
-        skipped()[key] = now()
-    end
-    local i = indexOf(key)
-    if i then
-        table.remove(RecruitInvite.queue, i)
-        SideQuest.Fire("SQ_RECRUIT_INVITES_UPDATED")
-    end
+    dismiss(key, true)
 end
 
 --- Empty the queue (the popup was closed). Unlike Skip, someone who whispers again shows up again.

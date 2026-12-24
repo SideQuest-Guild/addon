@@ -6,6 +6,7 @@
 ## Author: SideQuest
 ## Version: @project-version@
 ## SavedVariables: SideQuestDB
+## OptionalDeps: SideQuestPlane
 ## X-License: MIT
 ## X-Website: https://sidequest-guild.com
 ## X-Curse-Project-ID: 1773662
@@ -26,12 +27,18 @@ Directory.lua
 Recorder.lua
 CombatLogging.lua
 Loot.lua
+PugRoster.lua
+PugPriority.lua
+PugLoot.lua
+PugAuto.lua
+RollWatch.lua
 Standings.lua
 Events.lua
 Recruiting.lua
 Calendar.lua
 Roster.lua
 GuildLog.lua
+Recognition.lua
 Professions.lua
 Character.lua
 Market.lua
@@ -51,7 +58,12 @@ Herald.lua
 Sync.lua
 Updates.lua
 UI\Skin.lua
+UI\PlaneTheme.lua
 UI\Main.lua
+UI\LootHistory.lua
+UI\LootBoard.lua
+UI\PugLoot.lua
+UI\RollPopup.lua
 UI\Tooltip.lua
 UI\BidPopup.lua
 UI\PullRecap.lua

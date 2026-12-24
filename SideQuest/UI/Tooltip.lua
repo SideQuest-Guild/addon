@@ -68,12 +68,17 @@ local function tipColor()
     return 0.77, 0.84, 0.96
 end
 
+local shownTips = {
+    GameTooltip = true, ItemRefTooltip = true, EmbeddedItemTooltip = true, LootHistoryExtraTooltip = true,
+    ShoppingTooltip1 = true, ShoppingTooltip2 = true, ItemRefShoppingTooltip1 = true, ItemRefShoppingTooltip2 = true,
+}
+
 local function onItemTooltip(tooltip, data)
-    -- These are scans over the whole directory on every hover; skip rather
-    -- than risk a hitch mid-fight (DESIGN.md: nothing costly runs in combat).
-    if InCombatLockdown and InCombatLockdown() then
+    -- This post-call also runs for hidden scanners. Only decorate player-facing item windows.
+    if (InCombatLockdown and InCombatLockdown()) or (tooltip.IsForbidden and tooltip:IsForbidden()) then
         return
     end
+    if not shownTips[tooltip:GetName()] then return end
     local itemId = data and SideQuest.Unsecret(data.id)
     if not itemId then
         return
@@ -82,15 +87,14 @@ local function onItemTooltip(tooltip, data)
     local SoftRes = SideQuest.SoftRes
     if SoftRes then
         local sheet = SoftRes.ActiveSheet()
-        if sheet then
-            local reservers = SoftRes.Reservers(sheet, itemId)
-            if #reservers > 0 then
+        if sheet and SideQuestDB.softres.tooltips ~= false then
+            local reservers = SoftRes.VisibleReservers(sheet, itemId)
+            if SoftRes.IsHard(sheet, itemId) then
+                tooltip:AddLine("Hard reserved", tipColor())
+            elseif #reservers > 0 then
                 tooltip:AddLine("Soft reserved: " .. joinCapped(reservers, function(r)
                     return shortName(r.character) .. (r.count > 1 and (" x" .. r.count) or "")
                 end), tipColor())
-                if tooltip.Show then
-                    tooltip:Show()
-                end
             end
         end
     end
@@ -116,41 +120,10 @@ local function onItemTooltip(tooltip, data)
         end
     end
 
-    -- Crafters: WhoCrafts matches by recipe name substring, so this only
-    -- works once the item's name is known, and only keeps hits whose
-    -- recipe produces exactly this item (not every partial-name match).
-    if Directory.WhoCrafts then
-        local itemName = SideQuest.GetItemInfo(itemId)
-        if itemName then
-            local crafters, seen = {}, {}
-            for _, hit in ipairs(Directory.WhoCrafts(itemName) or {}) do
-                if hit.recipe_name == itemName and not seen[hit.character] then
-                    seen[hit.character] = true
-                    table.insert(crafters, hit)
-                end
-            end
-            -- Offline/imported crafters (contract SQI1 on-demand "crafters" +
-            -- "recipe_names", additive): a guildie who is offline or doesn't
-            -- run the addon still shows up here. The import carries recipe
-            -- ids, not item ids, so this matches by recipe name exactly the
-            -- same way the live WhoCrafts hits above were filtered.
-            local onDemand = SideQuestDB.onDemand
-            for _, row in ipairs((onDemand and onDemand.crafters) or {}) do
-                if not seen[row.character] then
-                    for _, recipeId in ipairs(row.recipes or {}) do
-                        local name = onDemand.recipe_names[tostring(recipeId)]
-                        if name == itemName then
-                            seen[row.character] = true
-                            table.insert(crafters, { character = row.character })
-                            break
-                        end
-                    end
-                end
-            end
-            if #crafters > 0 then
-                table.insert(lines, "Crafted by " .. joinCapped(crafters, function(c) return shortName(c.character) end))
-            end
-        end
+    local itemName = SideQuest.GetItemInfo(itemId)
+    local crafters = itemName and Directory.ItemCrafters(itemName)
+    if crafters then
+        table.insert(lines, "Crafted by " .. joinCapped(crafters, shortName))
     end
 
     if #lines < 3 and Directory.WhoSells then
@@ -182,9 +155,7 @@ local function onItemTooltip(tooltip, data)
     for i = 1, shown do
         tooltip:AddLine(lines[i], tipColor())
     end
-    if shown > 0 and tooltip.Show then
-        tooltip:Show()
-    end
+    -- TooltipDataHandler shows and measures the finished tooltip after all post-calls.
 end
 
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, onItemTooltip)

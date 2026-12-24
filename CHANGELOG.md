@@ -1,5 +1,61 @@
 # Changelog
 
+## v0.24.0 (2026-12-24)
+
+### New
+
+- Add PUG Loot for pickup raids, soft-reserve sheets that sync with the website, Loot Council and a searchable Market.
+- Guild includes Members, News, Events and Recruiting. Recruiting opens on the selected drive's standings, with activity and lifetime totals below.
+- Raids now has a Pulls tab for the latest boss recap. Members can select and post lines without opening Raid Night.
+- PUG Loot adds MS > OS, AH Split for auction house receipts, and a Post rules button for raid or party chat.
+- Run pickup groups with `/sq pug`. Check rolls, reserves, priorities, bids and eligibility before awarding a drop. PUG awards never spend guild points.
+- The PUG drop list names your active sheet and says when a run is not using it. **Use sheet** starts a SoftRes run, or moves an Open roll, MS > OS or MS +1 run onto the sheet and keeps its awards.
+- PUG Loot has a **Start SoftRes** button with your sheet's name. If you can't start a run, the page says why at the top.
+- Reserves > History shows who got each raid drop, including Gargul awards, hand trades, disenchants and items nobody rolled for.
+- Alt-click a bag item to open PUG Loot with it ready to roll.
+- During a PUG roll, click any player to give them the item, or choose **Disenchant**, whatever the rolls say. The group is told.
+- When your group's leader calls a PUG roll, a window lets you roll **Need** or **Off spec**, or **Pass**. It shows everyone's rolls and who won. Turn it off under **Reserves → Options**.
+- Give out several copies of a drop in one PUG roll. The best rolls each win one.
+- **Plan run** sets how many reserves late joiners get after the first kill: full, half, 1 or none. The website sheet has the same setting.
+- Hard reserve every pattern, crystal, mount or BoE epic with one click, on the sheet or under **Plan run**.
+- **Greens & blues to** on the drop list picks one player. **Give all** hands them every unclaimed green and blue.
+- **Call HR** tells the group a drop is hard reserved.
+- **Post rules** on a SoftRes run also tells players they can whisper `!sr [item link]`, and turns whispers on.
+- Players who whisper a reserve get a reply that you have it and will review it.
+- **Approve** or **Deny** whispered reserves in one click. The player gets a whisper, with your reason if you add one.
+- Post loot history to group chat, in full or only the drops you tick. **Disenchants** shows only those drops.
+- Start a soft-reserve sheet in game and it goes on the website with your next `/reload`, link included.
+- Officers' website sheets, and the picks players make on them, arrive in game on `/reload`. If picks changed in both places, you choose which to keep.
+- **Start loot** on Reserves runs PUG Loot from the open sheet, and PUG Loot links back. Both always use the same sheet.
+- Sheets you run sync with the website on their own. That includes raid loot, without **End raid**. **Sheet → Pause sync** stops a sheet.
+- **Plan run → Post order** posts the planned bosses and the ones you're skipping.
+- **End raid** under Reserves > History closes the run and sends the loot to your website sheet, which shows it by boss.
+- Raids > Loot Council queues drops, compares equipped gear, notes and past wins, and lets officers cast advisory votes. Update the whole raid before bidding.
+- Crafters opens on Professions, followed by Cooldowns and Search.
+- Market shows shared inventory even when nobody has posted an offer. Search by full or partial name, check holders, crafters and auction prices, or open a request draft for the selected item.
+- Officers can search and copy loot history with `/sq loothistory`.
+- Officers' addons post a short reminder in officer chat when a member hits 60 or is ready for a promotion. `/sq recognition off` stops yours.
+- With SideQuestPlane installed, turn on the Plane theme in `/sq options` for a compact header, tabs inside the window and Plane Sans throughout the roster.
+
+### Fixed
+
+- Reserves marks Anara Chillwind, Sylvestris Dusksong, Elder Minderel and Deepscar Matriarch down when the game names the fight differently.
+- Shift-clicking a bag item fills the visible PUG Loot item field without a click in the box first.
+- Post rules and Post instructions link to the reserve sheet instead of showing its code.
+- PUG Loot keeps showing a player's spec after two minutes instead of switching to Unknown.
+- PUG Loot waits for the item link before opening a roll. Invalid IDs no longer go to group chat.
+- Guild keeps names and classes in separate columns. The class and rank filters cycle back to All.
+- Market keeps labels above their fields so prices, quantities and notes no longer overlap.
+- The You tab separates guild membership from character links, explains how to link your Forever character by first and last name, and recognizes linked names regardless of capitalization.
+- Recruiting shows a selectable `/ginvite` command instead of filling chat, which could block guild invites. Whispers have their own line and stay available for retries until you choose Done or Skip.
+- After a recruiting post, whispers get an invite command for 5 minutes instead of 15.
+
+## v0.23.0 (2026-12-22)
+
+### New
+
+- Read the SideQuest Herald from a sealed scroll at login, the minimap envelope or `/sq herald`.
+
 ## v0.22.0 (2026-12-15)
 
 ### New

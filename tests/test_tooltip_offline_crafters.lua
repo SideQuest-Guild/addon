@@ -43,7 +43,7 @@ return function(h)
         }
 
         local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 30001 })
 
         local line
@@ -75,7 +75,7 @@ return function(h)
         }
 
         local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 30002 })
 
         local count = 0
@@ -85,6 +85,47 @@ return function(h)
             end
         end
         h.assertEq(count, 1, "exactly one Crafted by line, not one per source")
+    end)
+
+    test("three panes reuse recipe names, follow profession and import changes, and never re-show the tooltip", function()
+        resetAddon()
+        setupPlayer()
+        WowStub.inCombat = false
+        WowStub.items = { [30004] = { name = "Copper Ring" } }
+        local calls = 0
+        WowStub.spellNames = setmetatable({}, { __index = function(_, id)
+            calls = calls + 1
+            if id == 111 then return "Copper Ring" end
+        end })
+        local entry = { prof = { d = { professions = { { recipes = { 111, 222 } } } } } }
+        SideQuestDB.directory["Smith-Whitemane"] = entry
+        SideQuestDB.onDemand.recipe_names = { ["111"] = "Copper Ring" }
+        SideQuestDB.onDemand.crafters = { { character = "Alt-Whitemane", recipes = { 111, 111 } } }
+        local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
+        local function hover(name)
+            local tip = CreateFrame("GameTooltip", name, UIParent)
+            tip.Show = function() error("premature tooltip layout") end
+            callback(tip, { id = 30004 })
+            return tip.lines[1]
+        end
+        local first = hover("GameTooltip")
+        local before = calls
+        local second, third = hover("ShoppingTooltip1"), hover("ShoppingTooltip2")
+        setmetatable(WowStub.spellNames, nil)
+        h.assertEq(first, "Crafted by Smith, Alt")
+        h.assertEq(second, first)
+        h.assertEq(third, first)
+        h.assertEq(calls, before, "equipped panes don't query every recipe again")
+        h.assertEq(hover("AddonScanner"), nil)
+        h.assertEq(hover(nil), nil)
+        SideQuestDB.onDemand.crafters = {}
+        WowStub.items[30004].name = "Silver Ring"
+        WowStub.spellNames[222] = "Silver Ring"
+        SideQuest.Fire("SPELL_DATA_LOAD_RESULT", 222, true)
+        h.assertEq(hover("ItemRefTooltip"), "Crafted by Smith")
+        entry.prof = nil
+        WowStub.items[30004].name = "Copper Ring"
+        h.assertEq(hover("GameTooltip"), nil, "withdrawn professions and cleared imports disappear")
     end)
 
     test("tooltip crafted-by: an on-demand recipe for a different item never matches", function()
@@ -98,7 +139,7 @@ return function(h)
         }
 
         local callback = TooltipDataProcessor.callbacks[Enum.TooltipDataType.Item][1]
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 30003 })
         for _, l in ipairs(tooltipLines(tooltip)) do
             assertTrue(not l:find("^Crafted by"), "a same-prefix recipe name is not an exact match")

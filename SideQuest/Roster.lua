@@ -136,18 +136,20 @@ end
 -- our local sweep (fresher) layered over member identity (main/alts,
 -- raid_status, badges) from the import.
 function Roster.MergedRows()
+    -- Imported keys are lowercase; a live sweep preserves the character's display case.
     local byChar = {}
     for _, m in ipairs((SideQuestDB.roster and SideQuestDB.roster.members) or {}) do
-        byChar[m.character] = m
+        byChar[m.character:lower()] = m
     end
 
     local rows = {}
     local seen = {}
     for _, member in ipairs((SideQuestDB.guild and SideQuestDB.guild.members) or {}) do
         for _, char in ipairs(member.characters or {}) do
-            local local_ = byChar[char.name]
+            local key = char.name:lower()
+            local local_ = byChar[key]
             table.insert(rows, {
-                character = char.name,
+                character = local_ and local_.character or char.name,
                 class = char.class or (local_ and local_.class),
                 level = char.level or (local_ and local_.level),
                 is_main = char.is_main,
@@ -158,14 +160,14 @@ function Roster.MergedRows()
                 online = local_ and local_.online or false,
                 zone = local_ and local_.zone or nil,
             })
-            seen[char.name] = true
+            seen[key] = true
         end
     end
     -- characters our sweep knows about but the import hasn't linked yet (unlinked)
-    for charName, m in pairs(byChar) do
-        if not seen[charName] then
+    for key, m in pairs(byChar) do
+        if not seen[key] then
             table.insert(rows, {
-                character = charName,
+                character = m.character,
                 class = m.class,
                 level = m.level,
                 is_main = true,

@@ -4,7 +4,7 @@
 -- depends on SideQuest, so WoW finishes loading it -- and sets the global -- before PLAYER_LOGIN fires in this
 -- addon; a fresh pull shows up after a plain /reload, no special handling needed. Lets the raid leader tick which
 -- lines to post ("X stood in fire"), then sends them to RAID (in a raid), PARTY (in a party), or prints them
--- locally. Opened by `/sq recap` and from the Console's Raid Night tab.
+-- locally. Raids > Pulls and the standalone `/sq recap` window share the same controls.
 
 SideQuest = SideQuest or {}
 SideQuest.UI = SideQuest.UI or {}
@@ -113,17 +113,8 @@ function PullRecap.Post(prefix, lines)
 end
 
 --------------------------------------------------------------------------
--- Raid Night's one-line summary + the login notice
+-- Login notice
 --------------------------------------------------------------------------
-
---- The Console Raid Night tab's one-line summary, with no recap yet or the latest one.
-function PullRecap.Summary()
-    local recap = SideQuestCompanionPullRecap
-    if type(recap) ~= "table" then
-        return "No recap yet -- SideQuest Companion writes one after a boss pull (needs a /reload)."
-    end
-    return tostring(recap.encounter or "Unknown") .. " " .. PullRecap.FightLabel(recap) .. " -- /sq recap"
-end
 
 --- Prints the "ready" chat line once per new recap id, remembered in the saved variables.
 function PullRecap.CheckForNewRecap()
@@ -146,7 +137,7 @@ end)
 SideQuest.RegisterGameEvent("PLAYER_LOGIN")
 
 --------------------------------------------------------------------------
--- Window (DESIGN.md chamber vocabulary, same as RecruitPopup/BidPopup -- a top-level frame, not a main-window tab)
+-- Shared recap controls
 --------------------------------------------------------------------------
 
 if not CreateFrame then
@@ -162,85 +153,67 @@ local buildScroll = UI.BuildScroll
 local setScrollContentHeight = UI.SetScrollContentHeight
 
 local WIDTH, HEIGHT = 460, 460
-local ROW_W, ROW_H = 380, 20
+local ROW_H = 22
 local SCROLL_TOP = -136
 
 local function buildRow(parent)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(ROW_W, ROW_H)
+    row:SetHeight(ROW_H)
     row.cb = createCheckbox(row, 14)
     row.cb:SetPoint("TOPLEFT", 0, -3)
     row.text = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
     row.text:SetPoint("TOPLEFT", row.cb, "TOPRIGHT", 8, 3)
-    row.text:SetWidth(ROW_W - 14 - 8)
+    row.text:SetPoint("TOPRIGHT", -4, 0)
     if row.text.SetWordWrap then
         row.text:SetWordWrap(false)
     end
     return row
 end
 
-function UI.BuildPullRecap()
-    if UI.pullRecap then
-        return UI.pullRecap
-    end
-    local popup = UI.CreateChamber(UIParent, "SideQuestPullRecapFrame")
-    popup:SetSize(WIDTH, HEIGHT)
-    popup:SetFrameStrata("DIALOG")
-    popup:SetToplevel(true)
-    popup:SetClampedToScreen(true)
-    popup:SetPoint("CENTER")
-    popup:EnableMouse(true)
-    popup:SetMovable(true)
-    popup:RegisterForDrag("LeftButton")
-    popup:SetScript("OnDragStart", popup.StartMoving)
-    popup:SetScript("OnDragStop", popup.StopMovingOrSizing)
-    popup:Hide()
-    if UISpecialFrames then
-        table.insert(UISpecialFrames, "SideQuestPullRecapFrame")
-    end
-    UI.CreateRibbon(popup, "Pull recap")
-
-    local inner = popup.inner
+local function buildControls(popup, inner, standalone)
     local bossText = makeFontString(inner, FONT_DISPLAY, 16, C.gold, "LEFT")
-    bossText:SetPoint("TOPLEFT", 8, -28)
-    bossText:SetWidth(WIDTH - 32)
+    bossText:SetPoint("TOPLEFT", 14, standalone and -28 or -14)
+    bossText:SetPoint("TOPRIGHT", -14, standalone and -28 or -14)
 
     local metaText = makeFontString(inner, FONT_BODY, 12, C.mist, "LEFT")
     metaText:SetPoint("TOPLEFT", bossText, "BOTTOMLEFT", 0, -4)
+    metaText:SetPoint("TOPRIGHT", bossText, "BOTTOMRIGHT", 0, -4)
 
     local headlineText = makeFontString(inner, FONT_BODY_ITALIC, 12, C.mist2, "LEFT")
     headlineText:SetPoint("TOPLEFT", metaText, "BOTTOMLEFT", 0, -8)
-    headlineText:SetWidth(WIDTH - 32)
+    headlineText:SetPoint("TOPRIGHT", metaText, "BOTTOMRIGHT", 0, -8)
     if headlineText.SetWordWrap then
         headlineText:SetWordWrap(true)
     end
 
     local emptyText = makeFontString(inner, FONT_BODY, 12, C.mist, "LEFT")
-    emptyText:SetPoint("TOPLEFT", 8, -68)
-    emptyText:SetWidth(WIDTH - 32)
+    emptyText:SetPoint("TOPLEFT", bossText, "BOTTOMLEFT", 0, -10)
+    emptyText:SetPoint("TOPRIGHT", bossText, "BOTTOMRIGHT", 0, -10)
     if emptyText.SetWordWrap then
         emptyText:SetWordWrap(true)
     end
     emptyText:Hide()
 
     local selectAllBtn = createButton(inner, "quiet", "Select all", 86, 20)
-    selectAllBtn:SetPoint("TOPLEFT", 8, -108)
+    selectAllBtn:SetPoint("TOPLEFT", 14, -108)
     local selectNoneBtn = createButton(inner, "quiet", "None", 60, 20)
     selectNoneBtn:SetPoint("LEFT", selectAllBtn, "RIGHT", 6, 0)
 
-    local closeBtn = createButton(inner, "quiet", "Close", 60, 22)
-    closeBtn:SetPoint("TOPRIGHT", -8, -106)
-    closeBtn:SetScript("OnClick", function()
-        popup:Hide()
-    end)
     local postBtn = createButton(inner, "primary", "Post to raid", 110, 22)
-    postBtn:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
+    if standalone then
+        local closeBtn = createButton(inner, "quiet", "Close", 60, 22)
+        closeBtn:SetPoint("TOPRIGHT", -8, -106)
+        closeBtn:SetScript("OnClick", function() popup:Hide() end)
+        popup.closeBtn = closeBtn
+        postBtn:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
+    else
+        postBtn:SetPoint("TOPRIGHT", -24, -106)
+    end
 
     local scroll, content = buildScroll(inner, SCROLL_TOP)
 
     popup.bossText, popup.metaText, popup.headlineText, popup.emptyText = bossText, metaText, headlineText, emptyText
-    popup.selectAllBtn, popup.selectNoneBtn, popup.postBtn, popup.closeBtn =
-        selectAllBtn, selectNoneBtn, postBtn, closeBtn
+    popup.selectAllBtn, popup.selectNoneBtn, popup.postBtn = selectAllBtn, selectNoneBtn, postBtn
     popup.scroll, popup.content, popup.rows = scroll, content, {}
 
     selectAllBtn:SetScript("OnClick", function()
@@ -270,24 +243,63 @@ function UI.BuildPullRecap()
         PullRecap.Post(PullRecap.Prefix(popup.currentRecap), lines)
     end)
 
+end
+
+function UI.BuildPullsPanel(body, sectionChamber, fitListWidth)
+    local panel = CreateFrame("Frame", nil, body)
+    panel:SetAllPoints(body)
+    panel:Hide()
+    UI.panels.Pulls = panel
+    local chamber = sectionChamber(panel, "SideQuestPullsChamber")
+    buildControls(panel, chamber.inner, false)
+    fitListWidth(panel.scroll, panel.content)
+end
+
+function UI.BuildPullRecap()
+    if UI.pullRecap then return UI.pullRecap end
+    local popup = UI.CreateChamber(UIParent, "SideQuestPullRecapFrame")
+    popup:SetSize(WIDTH, HEIGHT)
+    popup:SetFrameStrata("DIALOG")
+    popup:SetToplevel(true)
+    popup:SetClampedToScreen(true)
+    popup:SetPoint("CENTER")
+    popup:EnableMouse(true)
+    popup:SetMovable(true)
+    popup:RegisterForDrag("LeftButton")
+    popup:SetScript("OnDragStart", popup.StartMoving)
+    popup:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        if popup.planeMover then popup.planeMover:Capture() end
+    end)
+    popup:Hide()
+    if UISpecialFrames then
+        table.insert(UISpecialFrames, "SideQuestPullRecapFrame")
+    end
+    UI.CreateRibbon(popup, "Pull recap")
+    buildControls(popup, popup.inner, true)
+    popup.content:SetWidth(WIDTH - 60)
+
+    -- Shown briefly after each pull and closed via Escape -- visibleOnly so Unlock Mode skips it the
+    -- rest of the session.
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        popup.planeMover = _G.SideQuestPlane.RegisterMover("SideQuestPullRecap", "SideQuest pull recap",
+            popup, { flowOrder = 102, visibleOnly = true, isHidden = function() return not UI.PlaneActive() end })
+    end
+
     UI.pullRecap = popup
     return popup
 end
 
 --- Redraws the window from SideQuestCompanionPullRecap: every tick box starts unticked.
-function UI.RefreshPullRecap()
-    local popup = UI.pullRecap
-    if not popup then
-        return
-    end
+function UI.RefreshPullRecap(popup)
     local recap = SideQuestCompanionPullRecap
     if type(recap) ~= "table" then
         popup.currentRecap = nil
-        popup.bossText:SetText("Pull recap")
+        popup.bossText:SetText("No pull recap yet")
         popup.metaText:SetText("")
         popup.headlineText:Hide()
         popup.emptyText:SetText(
-            "Recaps come from SideQuest Companion after a boss pull -- open this window again after a /reload.")
+            "After a boss pull, wait for SideQuest Companion to finish the review, then type /reload.")
         popup.emptyText:Show()
         popup.selectAllBtn:Hide()
         popup.selectNoneBtn:Hide()
@@ -311,6 +323,8 @@ function UI.RefreshPullRecap()
     popup.emptyText:Hide()
     popup.selectAllBtn:Show()
     popup.selectNoneBtn:Show()
+    local channel = chatChannel()
+    popup.postBtn:SetText(channel == "RAID" and "Post to raid" or channel == "PARTY" and "Post to party" or "Print locally")
     popup.postBtn:Show()
 
     local lineTexts = {}
@@ -332,6 +346,7 @@ function UI.RefreshPullRecap()
         end
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, -ROW_H * (i - 1))
+        row:SetPoint("TOPRIGHT", 0, -ROW_H * (i - 1))
         row.cb:SetChecked(false)
         row.text:SetText(text)
         row.lineText = text
@@ -340,21 +355,15 @@ function UI.RefreshPullRecap()
     setScrollContentHeight(popup.scroll, ROW_H * #lineTexts)
 end
 
---- Opens the window, built on first use; never opens or flashes in combat.
+--- Opens the window, built on first use.
 function UI.ShowPullRecap()
-    SideQuest.WhenOutOfCombat(function()
-        UI.BuildPullRecap()
-        UI.RefreshPullRecap()
-        UI.pullRecap:Show()
-    end)
+    UI.BuildPullRecap()
+    UI.RefreshPullRecap(UI.pullRecap)
+    UI.pullRecap:Show()
 end
 
 SideQuest.RegisterSlash("recap", function()
     UI.ShowPullRecap()
 end, "recap - open the pull recap window")
-
-SideQuest.On("SQ_OPEN_RECAP", function()
-    UI.ShowPullRecap()
-end)
 
 return UI

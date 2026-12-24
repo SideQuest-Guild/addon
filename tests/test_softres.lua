@@ -63,6 +63,74 @@ return function(h)
         h.assertEq(SoftRes.Sheets()[1].code, "sheet3", "the re-imported sheet moves to the front")
     end)
 
+    local function planPayload(code, bossPlan)
+        return { v = 1, code = code, url = "https://x/" .. code, title = code, raid = "Hyjal Summit",
+            size = 20, reserves = 2, allow_double = false, locked = false, generated_at = "2026-01-01T00:00:00Z",
+            items = {}, hard_reserves = {}, entries = {}, boss_plan = bossPlan }
+    end
+
+    h.test("boss_plan: import maps a web plan's order and skipped bosses onto the route", function()
+        h.resetAddon()
+        local SoftRes = SideQuest.SoftRes
+        SoftRes.Import(planPayload("PLAN0001", {
+            order = { "Ancient of Decay", "Bandalar", "Time-Lost Battalion", "Sylvestris Dusksong" },
+            skipped = { "Bandalar" },
+        }))
+        local route = SoftRes.ActiveSheet().route
+        h.assertEq(route.order["Ancient of Decay"], 1, "first ranked boss")
+        h.assertEq(route.order["Bandalar"], 2, "second ranked boss")
+        h.assertEq(route.order["Sylvestris Dusksong"], 4, "fourth ranked boss")
+        h.assertTrue(route.hidden.Bandalar, "skipped boss is hidden")
+        h.assertEq(route.hidden["Ancient of Decay"], nil, "a boss missing from skipped stays visible")
+        h.assertTrue(route.planned, "importing a plan marks the route planned")
+    end)
+
+    h.test("boss_plan: re-importing the identical web plan keeps a local reorder/skip made since", function()
+        h.resetAddon()
+        local SoftRes = SideQuest.SoftRes
+        local plan = { order = { "Bandalar", "Ancient of Decay" }, skipped = {} }
+        SoftRes.Import(planPayload("PLAN0002", plan))
+        local sheet = SoftRes.ActiveSheet()
+        -- The leader reorders and skips a boss locally after the plan landed.
+        sheet.route.order = { ["Ancient of Decay"] = 1, Bandalar = 2 }
+        sheet.route.hidden["Ancient of Decay"] = true
+
+        SoftRes.Import(planPayload("PLAN0002", { order = { "Bandalar", "Ancient of Decay" }, skipped = {} }))
+        local route = SoftRes.ActiveSheet().route
+        h.assertEq(route.order["Ancient of Decay"], 1, "local reorder survives an unchanged plan re-import")
+        h.assertEq(route.order.Bandalar, 2, "local reorder survives an unchanged plan re-import")
+        h.assertTrue(route.hidden["Ancient of Decay"], "local skip survives an unchanged plan re-import")
+    end)
+
+    h.test("boss_plan: a changed web plan overwrites order/skipped but keeps local down/folded state", function()
+        h.resetAddon()
+        local SoftRes = SideQuest.SoftRes
+        SoftRes.Import(planPayload("PLAN0003", { order = { "Bandalar", "Ancient of Decay" }, skipped = {} }))
+        SoftRes.SetBossDown(SoftRes.ActiveSheet(), "Bandalar", true)
+
+        SoftRes.Import(planPayload("PLAN0003", {
+            order = { "Ancient of Decay", "Bandalar" },
+            skipped = { "Ancient of Decay" },
+        }))
+        local route = SoftRes.ActiveSheet().route
+        h.assertEq(route.order["Ancient of Decay"], 1, "changed plan's order replaces the old one")
+        h.assertEq(route.order.Bandalar, 2, "changed plan's order replaces the old one")
+        h.assertTrue(route.hidden["Ancient of Decay"], "changed plan's skipped set replaces the old one")
+        h.assertTrue(route.down.Bandalar, "local down/folded state from before the re-import is kept")
+        h.assertTrue(route.folded.Bandalar, "local down/folded state from before the re-import is kept")
+    end)
+
+    h.test("boss_plan: a legacy SQS1 payload with no boss_plan never touches the route", function()
+        h.resetAddon()
+        local SoftRes = SideQuest.SoftRes
+        SoftRes.Import(planPayload("PLAN0004", { order = { "Bandalar", "Ancient of Decay" }, skipped = { "Bandalar" } }))
+
+        SoftRes.Import(planPayload("PLAN0004", nil))
+        local route = SoftRes.ActiveSheet().route
+        h.assertEq(route.order.Bandalar, 1, "legacy re-import leaves the prior plan's order alone")
+        h.assertTrue(route.hidden.Bandalar, "legacy re-import leaves the prior plan's skipped set alone")
+    end)
+
     local function seedSheet()
         local SoftRes = SideQuest.SoftRes
         local payload = {
@@ -394,6 +462,16 @@ return function(h)
         WowStub.isGroupLeader = false
         SideQuest.Fire("LOOT_OPENED")
         h.assertEq(sentCount(), 0, "a non-leader never announces")
+
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        h.assertTrue(SideQuest.SoftRes.ConfirmAlias(sheet.code, "Sword", "Leader-Of"))
+        SideQuest.Fire("LOOT_OPENED")
+        h.assertEq(sentCount(), 1, "the assigned master looter announces without the crown")
+        WowStub.isGroupLeader, WowStub.masterRaidIndex = true, 2
+        WowStub.lootItems[1].sourceGuid = "Creature-0002"
+        SideQuest.Fire("LOOT_OPENED")
+        h.assertEq(sentCount(), 1, "the raid leader does not duplicate the master looter's announcement")
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.chatLog = nil, nil, {}
 
         WowStub.isGroupLeader = true
         SideQuestDB.softres.active = nil

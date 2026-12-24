@@ -124,14 +124,6 @@ function Comm.RequestStandby(characterName)
     return Comm.SendRaw("STANDBY_REQ|" .. characterName, "GUILD")
 end
 
-function Comm.SendBidOpen(itemLink, timeoutSeconds)
-    Comm.SendRaw("BID_OPEN|" .. itemLink .. "|" .. tostring(timeoutSeconds), "RAID")
-end
-
-function Comm.SendBidResponse(response)
-    Comm.SendRaw("BID_RESP|" .. response, "RAID")
-end
-
 --------------------------------------------------------------------------
 -- v2: chunked JSON messages on GUILD/OFFICER/RAID channels (contract v2
 -- "Addon messages" section). Every v2 message type below carries a JSON
@@ -316,6 +308,11 @@ if CreateFrame then
         if prefix ~= Comm.PREFIX then
             return
         end
+        -- Normalized once, centrally: every SQ_COMM_MESSAGE listener gets the
+        -- same canonical "Name-Realm" key CHAT_MSG_ADDON's own sender arg
+        -- already is in practice, defensively re-derived here rather than
+        -- trusted as-is.
+        sender = SideQuest.NormalizeName(sender)
         local msgType, full = Comm.ReceiveChunk(sender, message)
         if msgType then
             SideQuest.Fire("SQ_COMM_MESSAGE", msgType, full, sender, channel)

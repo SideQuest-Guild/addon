@@ -285,6 +285,69 @@ return function(h)
         h.assertEq(rest, "35s", "the rest after an ID")
     end)
 
+    h.test("market: ParseItemArg/ItemLabel/SearchItems resolve a name the client hasn't cached this session", function()
+        h.resetAddon()
+        local M = SideQuest.Market
+        local items = WowStub.items
+        WowStub.items = {}
+        h.assertEq(M.ParseItemArg("Arcanite Bar"), nil, "no client, directory or optional catalog match")
+        h.assertEq(M.ItemLabel(12360), "item 12360", "placeholder for a totally unknown item")
+        h.assertEq(#M.SearchItems("arcanite"), 0, "nothing to find yet")
+
+        -- A known ID can supply the real name even without reverse lookup.
+        WowStub.items = { [12360] = { name = "Arcanite Bar", classID = 7 } }
+        h.assertEq(M.ItemLabel(12360), "Arcanite Bar", "resolves for real while cached")
+        WowStub.items = {}
+        h.assertEq(M.ItemLabel(12360), "Arcanite Bar", "learned name index keeps it working once cold again")
+        h.assertEq(M.ParseItemArg("arcanite bar"), 12360, "case-insensitive name match via the learned index")
+        h.assertEq(M.ParseItemArg("arcanite bar", true), nil, "fast=true skips the learned-name scan")
+
+        local results = M.SearchItems("arcanite")
+        h.assertEq(#results, 1, "one known match")
+        h.assertEq(results[1].id, 12360, "match carries the item id")
+        h.assertEq(results[1].name, "Arcanite Bar", "match carries the real name")
+        h.assertEq(#M.SearchItems(""), 0, "empty query matches nothing")
+        WowStub.items = items
+    end)
+
+    h.test("market: SearchItems finds guild-shared market/stock item ids, dedupes, exact match first, capped at limit", function()
+        h.resetAddon()
+        WowStub.realm = "Whitemane"
+        local M = SideQuest.Market
+        local items = WowStub.items
+        WowStub.items = {
+            [100] = { name = "Iron Bar", classID = 7 },
+            [101] = { name = "Iron Ore", classID = 7 },
+            [102] = { name = "Ironwood", classID = 7 },
+            [103] = { name = "Something Else", classID = 7 },
+        }
+        local market = { sell = { { item_id = 100 }, { item_id = 101 } }, buy = {}, requests = {} }
+        local stock = { bags = { { 102, 5 } }, bank = {} }
+        SideQuestDB.directory["Other-Whitemane"] = {
+            market = { v = SideQuest.Directory.Hash(market), at = 1, d = market },
+            stock = { v = SideQuest.Directory.Hash(stock), at = 1, d = stock },
+            seen_at = WowStub.time,
+        }
+        SideQuestDB.market = { sell = { { item_id = 100 }, { item_id = 103 } }, buy = {}, requests = {} }
+
+        local results = M.SearchItems("iron", 2)
+        h.assertEq(#results, 2, "capped at the given limit")
+        h.assertEq(results[1].name, "Iron Bar", "alphabetical among partial matches")
+
+        local exactFirst = M.SearchItems("Iron Bar")
+        h.assertEq(exactFirst[1].name, "Iron Bar", "exact (case-insensitive) match sorts first")
+
+        local all = M.SearchItems("iron", 10)
+        h.assertEq(#all, 3, "every distinct matching item id, no duplicates")
+        WowStub.items[104] = { name = "Iron Bar" }
+        SideQuestDB.prices[104] = { p = 150 }
+        local id, choices = M.ParseItemArg("Iron Bar")
+        h.assertEq(id, nil, "ambiguous name cannot silently choose an item for sale")
+        h.assertEq(#choices, 2, "either ID can be selected explicitly")
+        h.assertEq(M.ParseItemArg("Iron"), nil, "a partial name cannot post a listing")
+        WowStub.items = items
+    end)
+
     h.test("market: sell/buy/request editing publishes to the directory and respects settings.share", function()
         h.resetAddon()
         WowStub.realm = "Whitemane"

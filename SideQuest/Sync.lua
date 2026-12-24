@@ -15,14 +15,18 @@ local function formatStagedTime(ts)
     return date("%Y-%m-%d %H:%M", ts)
 end
 
+local function saveExport(payload)
+    payload.softres_update = SideQuest.SoftRes.PendingUpload()
+    local str = SideQuest.Codec.EncodeExport(payload)
+    SideQuestDB.lastExport = str
+    return str, payload
+end
+
 function Sync.BuildExport()
     local recorder = SideQuest.NormalizeUnit("player") or "Unknown-Unknown"
     local guildName = GetGuildInfo and select(1, GetGuildInfo("player")) or ""
     local realmName = GetNormalizedRealmName and GetNormalizedRealmName() or ""
-    local payload = SideQuest.Codec.BuildExportPayload(recorder, guildName, realmName)
-    local str = SideQuest.Codec.EncodeExport(payload)
-    SideQuestDB.lastExport = str
-    return str, payload
+    return saveExport(SideQuest.Codec.BuildExportPayload(recorder, guildName, realmName))
 end
 
 --- Non-officers also rebuild lastExport on logout, so a member's own
@@ -31,10 +35,7 @@ function Sync.BuildMemberExport()
     local recorder = SideQuest.NormalizeUnit("player") or "Unknown-Unknown"
     local guildName = GetGuildInfo and select(1, GetGuildInfo("player")) or ""
     local realmName = GetNormalizedRealmName and GetNormalizedRealmName() or ""
-    local payload = SideQuest.Codec.BuildMemberExportPayload(recorder, guildName, realmName)
-    local str = SideQuest.Codec.EncodeExport(payload)
-    SideQuestDB.lastExport = str
-    return str, payload
+    return saveExport(SideQuest.Codec.BuildMemberExportPayload(recorder, guildName, realmName))
 end
 
 function Sync.ClearPending()
@@ -82,6 +83,7 @@ function Sync.ApplyImport(payload)
         -- "herald" (the SideQuest Herald weekly issue) is optional and may be absent or older than
         -- what this client already has (a stale cached import); AcceptIssue never rolls back a
         -- newer week, and publicPart always carries the resolved result onward to the guild.
+        SideQuest.SoftRes.ReceiveSheets(payload.softres_sheets or {})
         SideQuest.Herald.AcceptIssue(payload.herald)
         publicPart.herald = SideQuest.Herald.Latest()
         if payload.sheets or payload.crafters or payload.recipe_names then
@@ -259,7 +261,8 @@ SideQuest.RegisterGameEvent("GUILD_ROSTER_UPDATE")
 -- Every character sweeps/rebuilds lastExport on logout, so SideQuest Companion always finds a current export in
 -- the save file to upload, including the roster and the directory's latest hashes, even if nobody ran /sq
 -- export that session. Officers build the full officer export; everyone else builds a member export carrying
--- only their own directory entry and own sign-ups.
+-- their own directory entry and sign-ups. Either can include the active leader's
+-- opted-in sheet; the site checks the Companion account's management rights.
 SideQuest.On("PLAYER_LOGOUT", function()
     if SideQuest.IsOfficer() then
         SideQuest.Roster.Sweep(true)

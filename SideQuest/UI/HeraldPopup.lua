@@ -375,20 +375,19 @@ local function fitScroll(p)
     end
 end
 
+-- Herald.lua holds the login delivery until combat ends.
 function UI.ShowHerald()
-    SideQuest.WhenOutOfCombat(function()
-        local p = UI.BuildHeraldPopup()
-        if p:IsShown() and p.issue == SideQuest.Herald.Latest() then return end
-        if p:IsShown() then p:Hide() end
-        fitScroll(p)
-        setOpening(p, 0)
-        p.wrapper:SetAlpha(1)
-        p.wax:SetSize(96, 96)
-        p.wax:SetVertexColor(.9, .86, .86)
-        p.wrapper:Show()
-        UI.RefreshHerald()
-        p:Show()
-    end)
+    local p = UI.BuildHeraldPopup()
+    if p:IsShown() and p.issue == SideQuest.Herald.Latest() then return end
+    if p:IsShown() then p:Hide() end
+    fitScroll(p)
+    setOpening(p, 0)
+    p.wrapper:SetAlpha(1)
+    p.wax:SetSize(96, 96)
+    p.wax:SetVertexColor(.9, .86, .86)
+    p.wrapper:Show()
+    UI.RefreshHerald()
+    p:Show()
 end
 
 SideQuest.On("UI_SCALE_CHANGED", function()

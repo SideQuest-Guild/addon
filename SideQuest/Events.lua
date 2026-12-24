@@ -63,9 +63,11 @@ function Events.Past()
     local t = now()
     local out, seen = {}, {}
     for _, evt in ipairs(Events.Get()) do
-        if not isUpcoming(evt, t) and evt.id and not seen[evt.id] then
+        -- The past feed can include a drive that started weeks ago but
+        -- hasn't ended yet. Its current record owns the ID in either case.
+        if evt.id and not seen[evt.id] then
             seen[evt.id] = true
-            out[#out + 1] = compactPast(evt)
+            if not isUpcoming(evt, t) then out[#out + 1] = compactPast(evt) end
         end
     end
     for _, evt in ipairs(SideQuestDB.pastEvents or {}) do

@@ -15,6 +15,7 @@ if not Settings then
 end
 
 local CATEGORY_NAME = "SideQuest Guild"
+local minimapSetting, motionSetting, planeSetting
 -- Same range and default /sq scale uses (UI/Main.lua WINDOW_SCALE_MIN/MAX/DEFAULT_SCALE).
 local SCALE_MIN, SCALE_MAX, SCALE_DEFAULT = 0.75, 2, 1.25
 
@@ -61,7 +62,7 @@ function Options.Register()
 
     -- Minimap button, inverted from the saved hide flag, paired with a button that opens the window right
     -- from the panel -- the "can I open SideQuest from here" the options tab was missing.
-    local minimapSetting = Settings.RegisterProxySetting(category, "SIDEQUEST_MINIMAP_SHOWN", Settings.VarType.Boolean,
+    minimapSetting = Settings.RegisterProxySetting(category, "SIDEQUEST_MINIMAP_SHOWN", Settings.VarType.Boolean,
         "Show minimap button", true,
         function() return not SideQuestDB.ui.minimap.hide end,
         function(shown)
@@ -89,10 +90,25 @@ function Options.Register()
     Settings.SetOnValueChangedCallback("SIDEQUEST_WINDOW_SCALE", applyWindowScale)
 
     -- Reduce motion.
-    local motionSetting = Settings.RegisterAddOnSetting(category, "SIDEQUEST_REDUCE_MOTION", "reduceMotion",
+    motionSetting = Settings.RegisterAddOnSetting(category, "SIDEQUEST_REDUCE_MOTION", "reduceMotion",
         SideQuestDB.settings, Settings.VarType.Boolean, "Reduce motion", false)
     Settings.CreateCheckbox(category, motionSetting,
         "Skips the window-open, tab-crossfade, wax seal and toast animations.")
+
+    -- Plane theme (UI/PlaneTheme.lua): only offered when the SideQuestPlane addon is actually installed --
+    -- otherwise there's nothing for the checkbox to turn on, and the row would just confuse everyone else.
+    planeSetting = nil
+    if SideQuest.UI.PlaneAvailable and SideQuest.UI.PlaneAvailable() then
+        planeSetting = Settings.RegisterProxySetting(category, "SIDEQUEST_PLANE_THEME", Settings.VarType.Boolean,
+            "Use the Plane theme", false,
+            function() return SideQuestDB.settings.theme == "plane" end,
+            function(enabled)
+                SideQuestDB.settings.theme = enabled and "plane" or "default"
+                SideQuest.Fire("SQ_THEME_CHANGED")
+            end)
+        Settings.CreateCheckbox(category, planeSetting,
+            "Use Plane’s colors, fonts and controls. Turn this off to restore the guild theme.")
+    end
 
     -- Auto combat logging (CombatLogging.lua): starts the Advanced Combat Log in raids (and, optionally,
     -- 5-player dungeons) for after-pull reviews.
@@ -123,9 +139,37 @@ end
 
 SideQuest.On("SQ_READY", Options.Register)
 
+-- This is Blizzard's own panel, which addons can't open during combat.
 local function openOptions()
-    local category = Options.Register()
-    Settings.OpenToCategory(category:GetID())
+    if SideQuest.InCombat() then SideQuest.Print("Options will open when combat ends.") end
+    SideQuest.WhenOutOfCombat(function()
+        local category = Options.Register()
+        Settings.OpenToCategory(category:GetID())
+    end)
+end
+
+-- Use the registered settings so the quick menu and the full panel share
+-- the same saved values, change callbacks and live repaint.
+local function checked(setting)
+    return setting:GetValue()
+end
+
+local function toggle(setting)
+    setting:SetValue(not setting:GetValue())
+end
+
+local function populateMenu(_, menu)
+    if planeSetting then menu:CreateCheckbox(planeSetting:GetName(), checked, toggle, planeSetting) end
+    menu:CreateCheckbox(motionSetting:GetName(), checked, toggle, motionSetting)
+    menu:CreateCheckbox(minimapSetting:GetName(), checked, toggle, minimapSetting)
+    menu:CreateDivider()
+    menu:CreateButton("All settings", openOptions)
+end
+
+function Options.ShowMenu(button)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return openOptions() end
+    Options.Register()
+    MenuUtil.CreateContextMenu(button, populateMenu)
 end
 
 SideQuest.RegisterSlash("options", openOptions, "options - open the SideQuest settings panel")

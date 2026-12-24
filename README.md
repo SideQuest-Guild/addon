@@ -41,18 +41,19 @@ The full rules and prices are on the [Ledger page](https://sidequest-guild.com/l
 
 ## For members
 
-<img src="docs/screenshots/guild.jpg" alt="The Guild tab: the roster with search and filters" width="49%"> <img src="docs/screenshots/ledger.jpg" alt="The Ledger tab: everyone's EP, GP and PR" width="49%">
+<img src="docs/screenshots/guild.jpg" alt="Guild roster with search and filters" width="49%"> <img src="docs/screenshots/ledger.jpg" alt="Points and loot: everyone's EP, GP and PR" width="49%">
 
 | Tab | What it shows |
 |---|---|
 | You | Your PR and where it ranks, your last four weeks of points, your next event with Going, Maybe and Can't buttons, and who's online. |
-| Guild | The roster, with alts under their main. Search it, filter by class, rank or online, and whisper or invite from it. Whisper opens a small SideQuest box: replies come back in chat as usual. Online guildmates show in green, offline in grey. |
-| Crafters | Search a recipe or profession to see who can make it, online people first; every member with a profession and their skill, including guildies who are offline or don't run the addon, from the site's last sync; and who has Transmute, Mooncloth and other craft cooldowns ready (addon-tracked members only). |
-| Market | What guildmates sell and want to buy, open requests for materials, and who holds an item, with the guild's lowest auction-house price next to each listing when one's known. Mine lists and edits your own. |
-| Events | Upcoming events, how many have signed up for each role, and your own answer, then the last 30 days' past events with how many went. A recruitment drive stays listed until it ends and shows its rules, its leaderboard (qualified, potential and invited recruits per inviter) and each recruit's status instead of a sign-up. |
-| Ledger | Everyone's EP, GP and PR, then your own points history and loot. |
-| News | Guild announcements and recent activity. |
-| Recruiting | All-time recruiting stats, a drive picker and, for the selected drive, its funnel (invited, joined, counting, qualified, disqualified), a daily invite/join chart and a recruiter leaderboard with the winner marked; plus all-time top recruiters. Officers and the Guild Master can't win drives, so the site leaves them out everywhere here. |
+| Guild | **Members** lets you search, filter, whisper and invite guildmates. **News** shows announcements and activity. **Events** has signups, roles and past attendance. **Recruiting** opens on drive standings, followed by activity and lifetime totals. |
+| Raids | **Reserves** opens the leader's soft reserve sheet. **PUG Loot** runs pickup loot. **Points & Loot** shows standings and recent awards. **Pulls** shows the latest boss recap. Officers also see **Raid Night** and **Loot Council**. |
+| Crafters | **Professions** lists skills, recipes and online status, including offline crafters from the site. **Cooldowns** shows who's ready to craft. **Search** finds recipes and professions. |
+| Market | **Browse** guild offers and requests, or look up an item to find who has it. **Post & manage** lets you list items, offer to buy them or ask for materials. |
+
+Guild membership and character links are separate. If your character is missing from your points record, open
+[Account → Characters](https://sidequest-guild.com/account/#characters). Enter your character's **First name**
+and **Last name** as they appear in WoW Forever, then click **Add**. Refresh the guild data in Companion and `/reload`.
 
 Click someone on the Guild tab to see their level, spec, item level, professions, Onyxia attunement, tracked
 reputations and cooldowns; whichever of item level, spec, professions and reputations the addon hasn't scanned live
@@ -66,20 +67,20 @@ syncs.
 
 During a recruitment drive, invite new players to the guild as usual. Whoever brings in the most recruits who stay 7
 days and reach level 10 wins 10g, and ties each win 10g. Who invited whom comes straight from the guild's own event
-log, so you don't need the addon to win. Payouts go out a week after the drive ends. The Events tab shows the drive's
+log, so you don't need the addon to win. Payouts go out a week after the drive ends. **Guild → Events** shows the drive's
 leaderboard as of the last site data; "potential" recruits joined and are still inside their 7 days.
 
 When you post a recruiting message in Say, Yell or a numbered channel such as General or Trade (any message of yours
-that names the guild or says "recruit"), SideQuest watches your whispers for the next 15 minutes. Each whisper from
-someone outside the guild shows in a small popup with what they said, an **Invite** button and a **Skip** button.
-Nobody is invited until you click Invite. Someone you **Skip** never pops up again, on any of your characters.
+that names the guild or says "recruit"), SideQuest watches your whispers for the next 5 minutes. Each whisper from
+someone outside the guild shows in a small popup with what they said and a `/ginvite Name` command.
+Click the command to select it, copy it, then press Esc. Open chat yourself with Enter, paste and press Enter to send.
+**Done** dismisses that player for the session. **Skip** hides them permanently on all your characters.
 Closing the popup just clears it: anyone in it who whispers again shows up again. You only get the popup if your
 guild rank can invite.
 
 If you can come to a raid but the group is full, type `/sq standby`. An officer approves it and you earn EP as if you
 were there.
 
-## Soft reserves
 SideQuest turns on combat logging for you the moment you enter a raid, so a pull review (replay, deaths, avoidable
 damage, boss timeline and coaching notes) is ready seconds after a wipe or kill -- nothing to type. It only switches
 the client's own log writer, the same thing typing `/combatlog` does, and never touches a session you started
@@ -87,27 +88,171 @@ yourself. Turn it off, or also turn it on for 5-player dungeons, in Options > Ad
 status with `/sq log`.
 
 Once SideQuest Companion has finished reviewing a pull, it leaves a recap for your next `/reload`: type `/sq recap`
-(or open it from the Console's Raid Night tab) to see the boss, the wipe or kill, and a tickable list of what
+(or open **Raids → Pulls**) to see the boss, the wipe or kill, and a tickable list of what
 happened -- deaths, stood-in-fire and similar calls, and anyone falling short on DPS or healing. Tick the ones worth
 raising, then **Post to raid** sends them to raid chat (party chat outside a raid, or just prints them locally
 solo). Logging back in with a new recap waiting prints a reminder with the `/sq recap` command.
 
+## Soft reserves
 
 Before a PUG raid, its leader builds a soft reserve sheet on the website and shares the link so people can pick which
-drops they want. On any top-level tab click **Reserves**, paste the leader's `SQS1:` text there and click **Import**
+drops they want. Open **Raids → Reserves**, paste the leader's `SQS1:` text there and click **Import**
 (or type `/sq sr <the pasted text>`) -- no officer rank needed, since a PUG leader is just a member. The tab then
-shows the sheet's raid, how many items each person may reserve, and whether it's locked, plus three lists: **Not in
-raid / mistyped** (sheet entries that don't match anyone in your raid -- click **Use** on a close guess to tell
-SideQuest that's really them), **No reserve** (people in the raid who never reserved anything, each with a
-**Whisper** button, or whisper everyone at once), and the full reserves list, with double reserves marked `x2`.
+shows picks by boss, with double reserves marked `x2`. The right column scrolls separately. Under **Check names**,
+click **Use** to confirm a suggested match for a sheet entry. Under **No reserve**, whisper one player or
+click **Whisper all** to remind everyone who still needs a pick.
 
-While you lead the raid, with "Announce reservers when loot drops" checked (on by default), SideQuest posts who
+**Plan run** lets you reorder bosses or skip one with **Not this run** without deleting picks. Use **Hide all**, then
+**Include** the bosses you want. **Done** returns to the list. A boss folds when you mark it down,
+win the encounter or open loot with a known boss drop in that raid. Click its name to see picks again,
+or **Undo down** to correct it. Import **Copy for addon** to pick up a changed website plan.
+
+**Start loot** begins a SoftRes run on the open sheet and takes you to PUG Loot. **Reserves** there brings you back.
+A SoftRes run always uses the sheet open in Reserves.
+
+With Companion running, your own sheets stay in step. Raid loot goes to the website on every `/reload` or logout. An officer's website sheets, and the picks players make on them, arrive in game on `/reload`. Kills
+and boss order you changed in game are kept. If picks changed in both places, **Sheet** asks you to choose
+**Keep mine** or **Use website's**.
+
+Sync is on for every sheet you run. Type `/reload` or log out to send players, SRs, HRs, boss kills, order and
+skips. The sheet creator or a guild officer must be signed in to Companion. **Sheet → Pause sync** stops it for
+that sheet. Raiders who only hold a copy of the leader's sheet send nothing.
+Without Companion, copy the `SQR1:` text under **Sheet** and paste it into **From addon** on the same website sheet.
+If the site has newer edits, save your local text, compare both copies and reconcile the changes on the site
+before you re-import. A local-only sheet has no website destination.
+
+**History** has three views. **Loot** shows who got each raid drop and how: the winning roll, a hand trade, or
+looted with no roll recorded. It includes awards made in Gargul for the same softres.it raid. Opening a boss's
+corpse lists every raid drop on it, so nothing goes missing if nobody awards it. A drop you disenchant is marked
+for you if Berkshire is installed. Otherwise click **Mark DE**. **Disenchants** shows only those. **Post all** sends
+the list to group chat; tick drops to post only some. **Changes** lists
+every edit with its time and character, plus approved whispers, name matches, sync changes, kills SideQuest
+detected, and when a loot run starts or ends. **Sheets** lists your other saved sheets. Click **Open** to return
+to one. The change log stays on your computer. The loot goes to the website on your next `/reload`, where the sheet
+shows it by boss. **End raid** closes the run and locks the website sheet. Type `/reload` to send it. **Reopen raid** undoes it. The website keeps its own change log under
+**Leader tools → History**. Click **Go back** to restore the sheet as it was just before a change. The current version stays in History, so you can reverse that too. The website gets the restored
+copy on your next `/reload`. SideQuest keeps the last 300 changes, and up to 20 copies of each sheet.
+
+Before a pull, the leader or master looter can click **Post next** (`/sq sr next`) or **Post SRs**
+beside a boss (`/sq sr boss Ancient of Decay`). This posts the boss's soft and hard reserves to the
+group without starting a roll. The next boss follows your route and skips hidden or defeated bosses.
+If nobody reserved a drop, the call says so. Posting does not advance the route.
+
+**Late players** sets what someone gets if they join after the first kill: full reserves, half (rounded up), 1 or
+none. With none, they roll MS > OS on items nobody reserved. Players already on the sheet keep their picks. **HR
+patterns**, **HR crystals**, **HR mounts** and **HR BoE epics** hard reserve every drop of that type, even ones the
+raid's loot table doesn't list. An item someone already reserved still goes to a roll. **Post rules** tells the group.
+
+Hover a reserve to inspect it, click to open the item or Shift-click to link it in chat. **Options**
+controls tooltip details, group filtering, names in roll calls, the roll window and personal `!sr` replies.
+
+After edits, click **Copy for addon** again on the same SideQuest sheet. Paste into **Raids → Reserves → Sheet**
+and click **Import / Update**. This replaces the saved picks for that sheet. A roll already in progress keeps
+its original rules. The next roll uses the new picks.
+
+**No website needed:** open `/sq sr` → **Manage picks** as leader or master looter. Use the active sheet,
+or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
+its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon. Click **Post instructions** to turn
+on whispers and tell the group how to reserve. A group member can whisper `!sr Dreampiercer`, `!sr 278202`
+or an item link. Click **Approve** or **Deny**. The player hears that you got it, then your answer, and a denial can include your reason.
+If they typed a name, click **Find item** and choose the match first. Nobody can change a pick
+by whisper alone. If Gargul is loaded, it answers `!sr` too until you turn that off in its settings. **Whispers off** stops new requests. Leaving the group or switching sheets clears the inbox.
+
+You can also Shift-click an item, enter its ID or search by name. Click **Find**, then **Add HR** for
+the raid or **Add SR** for the player you named. Filter by player to see all their picks together. Click
+**Swap** beside one pick, find the new item and click **Replace**. The old pick stays until the swap succeeds.
+Use **Remove** to undo one pick. Importing the same sheet again asks before replacing local edits.
+
+Already using Softres.it? Paste a public raid link on **Reserves** and click **Import**, or type
+`/sq sr https://softres.it/raid/…`. Copy the selected guild URL into a browser. Sign in as a member, import
+the sheet, then click **Copy for addon** and paste the result back into **Reserves**. WoW cannot fetch the
+link itself. The copy does not update when someone changes a pick on Softres.it.
+
+With master loot, only the master looter announces drops. Otherwise the group leader does.
+With "Announce reservers when loot drops" checked (on by default), SideQuest posts who
 reserved each dropped item to raid chat as it drops, and tells you locally when an epic has no reservers so you know
 to open it up for rolls. Hovering a reserved item anywhere also shows who reserved it.
 
-Under the sheet's name, a box holds the sheet's link and, if the leader opened a Discord group from the website, its
+Click **Sheet** to find the sheet link and, if the leader opened a Discord group from the website, its
 invite: click it and press Ctrl+C to copy. **Post to raid** puts both in raid chat, and every Whisper button sends them
 too.
+
+## Run a pickup group
+
+As group leader or master looter, open **Raids > PUG Loot** (`/sq pug`) and choose a method.
+Only the master looter can give out a drop through the loot window. Raiders need only the game.
+Guild Loot Council and its points stay separate.
+
+Select a method, then click **Post rules** to explain it in raid or party chat. Choosing a method alone sends nothing.
+On a SoftRes run it also tells players they can whisper you `!sr [item link]`, and turns whispers on unless the sheet is locked.
+
+- **Open roll**: highest `/roll` wins.
+- **MS > OS**: `/roll` for main spec, `/roll 99` for off spec. Main spec wins first, then highest roll.
+  **MS +1** also favors players with fewer main-spec wins before comparing main-spec rolls.
+- **AH Split**: start with everyone present. Enter each tradeable drop or check **DE mats** for a drop
+  you disenchanted. Sell on the auction house yourself. Leave the amount blank until paid, then **Edit**
+  the entry and enter the total after fees. **Split pot** divides receipts among the starting roster.
+  Pay players manually. Use **Last run** for late sales before starting another run. No player bids.
+- **SoftRes**: import the guild site's SQS1 export on **Reserves**, match names, then click **Start SoftRes**
+  with your sheet's name on PUG Loot. Each reserve gives one roll. Hard reserves stay out. Unreserved drops use **MS > OS**.
+  **Call HR** tells the group a drop is hard reserved. If nobody rolls, **Mark for DE** records the decision.
+  Hand the item to your enchanter manually.
+- **TMB / DFT**: under **Rules**, paste a That's My BIS wishlist JSON export, a DFT sheet export, or one
+  `itemID,character,rank,priority` or `itemID,character,rank,wishlist` per line. Priority beats wishlist.
+  Lower rank numbers win within each list. Listed players must roll. Rolls break ties at the same rank.
+- **Boosted** adds the bonus you set under **Rules** to `/roll`. Winners spend up to 10 bonus points.
+- **DKP** starts each player at 100 points. Adjust balances under **Rules**. Bid in group chat with `!bid 25`.
+  **GDKP** uses whole gold instead and shows an equal split. Settle trades yourself. Gold bids are disabled
+  in North America, Europe and unknown regions.
+
+If you open raid loot before starting a run, click **Use sheet** beside an epic drop to roll by your active
+sheet, or **Set up** if you have none. After a reload, click **Resume** to continue your saved run. This
+restores the drop list without starting a roll. The list names your sheet and says when a run is not using
+it. **Use sheet** moves an Open roll, MS > OS or MS +1 run onto it and keeps the awards.
+
+During a PUG roll or bid run, open loot to see the drop list. Drag the header to move it. Click a row's
+button or **Alt-click** its item to start a roll. After the roll closes, **Alt-Shift-click** gives the
+winner the item if master loot allows it. **Ctrl-Shift-click** marks an unclaimed MS > OS drop for DE.
+It does not cast a spell or transfer the item. Choose **Rolls** to review a tie or late roll. **Hide**
+or right-click an item to dismiss this list. Turn **Drop list** off in `/sq pug` to hide it for the run.
+
+You can also click **Pick drop** to cycle through drops. For manual distribution, enter an
+item ID (not the icon ID) or Shift-click a bag item. If you're typing in chat or another field, finish
+there first. You don't need to focus the item field. **Alt-click** a bag item to open PUG Loot with it ready to roll.
+
+As master looter, click **Greens & blues to** on the drop list and pick a player, for repair costs or disenchanting.
+**Give all** hands them every green and blue in the window. Reserved items and the one being rolled stay put.
+
+**Timer** cycles through 15, 30, 45 and 60 seconds.
+**Start roll** waits for the item link, then posts the rules and time left. Raid leaders and assistants
+can switch between raid warning and raid chat. Other master looters use group chat.
+**Warn again** repeats the call without resetting the timer. The last five seconds count down in chat
+unless you turn off **Countdown**. **Stop roll** closes early and keeps the results. Check the winner,
+class, spec and eligibility. An unknown spec means SideQuest could not confirm it. It does not block a win.
+
+During a run, server rolls up to 10 seconds early or late appear above the scores. Click **Add roll**
+to count one and notify the group. The usual eligibility and roll limits apply. A late roll stays with
+the closed item until you award it, cancel it, mark it for DE or start a tiebreak. Bids do not qualify.
+
+Identical drops roll together: the row says **Start roll x2** and the two best rolls each win one. For items in
+your bags, set the number with the **x1** button. Award the copies one after the other. Nobody wins two from the same roll.
+
+Raiders with the addon get a window when you call the roll. **Need** makes a real `/roll`, **Off spec** a
+`/roll 99`, and the window lists everyone's rolls and then the winner. It reads your call in group chat, so
+raiders without the addon can still type `/roll`. A pass shows on your board but may not arrive inside a raid.
+Bids don't open the window. Turn it off under **Raids → Reserves → Options**.
+
+Use **Roll off tie** for tied winners. **Record win** logs a manual handoff. **Give & record** also requests
+a master-loot transfer when the game offers one. Check that the item arrived.
+
+To overrule the rolls, click any player in the list, then **Award**. **Back** returns to the roll. **Disenchant** sets
+the item aside instead and asks you to confirm. Both work before or after the roll closes, tell the group, and
+charge no points or bids.
+
+**Rules** also controls optional auto loot and can answer your own Group Loot pop-ups: enter an item and choose
+Need, Greed or Pass. Choose **Ask** to get the pop-up back. Leaving the group, reloading or opening a guild bid pauses the run. Resume it to keep the same rules
+and history. **End run** clears automation. **Reopen run** continues a run you ended by mistake. Starting a new
+run replaces this character's last run.
 
 ## What the addon shares
 
@@ -127,8 +272,15 @@ recipes; skill levels update by themselves.
 
 ### Selling, buying and asking for materials
 
-Use the Market tab's Mine view, or these commands. An item can be a shift-clicked link, an item ID, or a name in
-quotes.
+**Market → Browse** shows offers, requests and a separate list of materials in shared bags and banks.
+Stock isn't an offer. Click **View** or search by name, link or ID to see who has the item, who can craft it
+and the last known auction price. If nobody shares stock, Browse shows guild wishlist demand when available.
+For a partial name, pick the right item from the matches. SideQuest remembers item names and can search
+Polestar's Codex when Lookup is enabled. If an item is unknown, shift-click its link or enter its ID.
+**Request item** opens a draft in **Post & manage**. Check the quantity and click **Request** to publish it.
+Whisper the other player to arrange the trade in game.
+Use **Market → Post & manage** or the commands below. Shift-click an item link, enter an item ID or put a name
+in quotes in a command.
 
 | Command | What it does |
 |---|---|
@@ -138,7 +290,7 @@ quotes.
 | `/sq unrequest <item>` | Take a request down. |
 
 Prices are gold, silver and copper (`1g20s`, `35s`, `80c`) or a plain number of gold (`1.5`). Leave the price off and
-buyers whisper you instead. With Auctionator or TradeSkillMaster installed, the Mine view suggests a price.
+buyers whisper you instead. With Auctionator or TradeSkillMaster installed, **Post & manage** suggests a price.
 
 ## Battleground scoreboards
 
@@ -150,7 +302,8 @@ can see match history and guild PvP leaderboards.
 
 <img src="docs/screenshots/console-raid-night.jpg" alt="The Raid Night tab: tonight's steps, who's present and standby" width="49%"> <img src="docs/screenshots/console-loot.jpg" alt="The Loot tab: bids ranked by PR with Award buttons" width="49%">
 
-Officers get a gold **Console** tab. The addon treats you as an officer if your guild rank can edit officer notes. If
+Officers get raid controls under **Raids** and guild administration under **Officers**.
+The addon treats you as an officer if your guild rank can edit officer notes. If
 your officer ranks can't, pick the lowest rank that should count (the Guild Master is 0, the rank below is 1, and so on)
 and run this once:
 
@@ -158,41 +311,68 @@ and run this once:
 /run SideQuestDB.settings.officerRankIndex = 1
 ```
 
+### Rank reminders in officer chat
+
+SideQuest posts in `/o` when it sees a New Arrival or Adventurer reach 60. A first roster
+scan doesn't announce everyone already at 60. A promotion reminder names the character,
+current rank and recommended rank:
+
+- **Adventurer:** New Arrival with First Steps and 14 days in the guild. If the join has
+  fallen out of the guild log, the addon counts from the first roster sighting.
+- **Seasoned Adventurer:** level 60 with Raid Regular (10 guild raids).
+
+Badges come from the site sync. Officers still promote by hand. The addon checks on
+roster sweeps and syncs, waits until combat ends, and limits posts to one per ten minutes.
+Online officers coordinate to avoid repeats. `/sq recognition off` stops this account
+from posting; `/sq recognition on` turns it back on.
+
 ### Running a raid night
 
-Zone into the raid and click **Start recording** at the top of the Console's **Raid Night** tab (only officers in a
+Zone into the raid and click **Start recording** under **Raids → Raid Night** (only officers in a
 raid instance can; the button says why if you can't). The **Who can record** list below it shows every officer
 SideQuest has heard from recently and whether they're already recording, so two officers don't record the same
 night by accident -- clicking Start again when someone else is already recording asks you to confirm first.
 
 Then follow the steps:
 
-1. **Prep** asks the raid to report food, flasks and repairs.
+1. **Check prep** asks the raid to report food, flasks and repairs.
 2. **Invite** invites everyone who signed up on the website.
 3. **Start raid** gives everyone present 5 EP for being on time. It only unlocks once you're recording.
 4. Boss kills and wipes are recorded on their own. A kill gives 10 EP. The first wipe of the night on a boss the guild
    hasn't killed gives 10 EP, once per boss per night.
-5. **Loot** opens bidding on each item in the loot window. Raiders get a popup with the item, its GP price, their PR and
-   Main, Off and Pass buttons. The Loot tab lists the answers in the order the rules give: main spec by PR, then off
-   spec, alts and disenchant. Chase items (one per boss), legendaries/specials/rares and crafted tier are decided by
-   the loot council instead: pick the winner and the item in the Loot tab's **Council award** form, its kind (Chase,
-   Legendary or Tier -- Tier also asks which slot), and write a one-line reason, which is posted to #loot-log on the
-   site. The winner still pays full GP; Award stays disabled until every field is filled in.
+5. **Loot Council → Open drops** starts one bid and queues the other drops. Use **Queue** to add a bag item by link or ID,
+   remove an item or clear the waiting list. Awarding or skipping a drop opens the next one.
+   Raiders choose Main, Off, Alt, DE or Pass. Their response shares the equipped item IDs and an optional note
+   with the raid. Update the whole raid before using the new bidding format.
+   Select a bidder to compare their gear, note and last award. **Vote** is advisory: it doesn't change SQL priority
+   or spend GP. Click again to retract. When the timer runs out, responses close but officers can still vote.
+   Only the opener records the award. Awarding records GP; it doesn't trade the item.
+   For chase items, legendaries/specials/rares and crafted tier, choose **Council award**, check the winner,
+   pick the kind (and slot for tier), then write the reason for #loot-log. The winner still pays full GP.
 6. **End raid** gives 5 EP to everyone still there. It unlocks once you're recording, and doesn't stop recording by
    itself -- click **Stop recording** (or type `/sq record`) when the night is over.
 
 Every award prints a chat line with an undo command, and the Raid Night tab has an **Undo** button next to each one.
 
-The other Console tabs:
+**Loot history** (`/sq loothistory`) shows pending awards and the last ten wins per member from the latest officer
+import. Filter by character, item or response, group by raider or copy CSV. For older awards use **Ledger → Loot
+history** on the guild site.
+
+In the guild window, click **Options** to change the minimap button or reduce motion. If SideQuestPlane is
+loaded, **Use the Plane theme** switches the window between Plane and the guild theme immediately.
+Choose **All settings** for window scale, logging and sharing.
+
+If you aren't master looter, `/sq bid <item link>` opens bidding on any item.
+
+Under **Officers**:
 
 | Tab | What it does |
 |---|---|
-| Loot | Bidding and awards, as above. If you aren't master looter, `/sq bid <item link>` opens bidding on any item. |
-| Roster | Reads the guild roster for the website and lists inactive members. |
+| Roster tools | Reads the guild roster for the website and lists inactive members. |
 | Recruits | An Add recruit form that fills in your target, plus applicants and trials with yes/no votes from officers. |
 | Payouts | Recruitment drive winners and their prize, settled a week after each drive ends. Stand at a mailbox and click Mail to send it; nothing sends until then, and a row disappears once it's paid. |
 | Bank | Lists everyone who has used the guild bank, biggest giver first: gold and items put in (items valued at the guild's auction prices) and gold, repairs and items taken out. It also saves the open tab's log for the website. These totals only count what your own copy of the addon has read from the bank log; the website's Guild page adds up every officer's reads, counts each member's characters together, and shows the totals to all members. The game keeps only each tab's latest entries, so open every tab now and then. |
-| Announce | Posts a message to guild chat and every member's News tab, and to Discord if you tick the box. |
+| Announce | Posts a message to guild chat and **Guild → News**, and to Discord if you tick the box. |
 | Sync | Shows what hasn't been sent to the website yet, with Export and Import buttons. **Update calendar** puts the site's upcoming events on the in-game guild calendar. |
 | Debug | Guild Master only. Lists what the game blocked SideQuest from doing and errors the addon caught, with a box to copy them. **View as** shows the windows as a non-member, member or officer sees them; **Back to my view**, closing the window or `/sq viewas off` ends it. |
 
@@ -214,15 +394,15 @@ it, Delete). Your guild rank needs the right to add guild events.
 |---|---|---|
 | `/sq` | everyone | Opens or closes the window. |
 | `/sq standby` | everyone | Asks to be on standby tonight. Officers in the raid add themselves. |
-| `/sq sr` | everyone | Opens the Reserves tab. |
+| `/sq sr` | everyone | Opens **Raids → Reserves**. |
 | `/sq sr <SQS1: string>` | everyone | Imports a pasted soft reserve sheet and opens Reserves. |
 | `/sq record` | officers | Starts or stops recording the raid you're in, same as the Raid Night tab's button. |
 | `/sq recap` | everyone | Opens the pull recap window from SideQuest Companion, with lines you can tick and post to raid chat. |
 | `/sq help` | everyone | Lists every command. |
 | `/sq minimap` | everyone | Hides or shows the minimap button. |
 | `/sq options` | everyone | Opens the SideQuest settings panel (Options > AddOns > SideQuest Guild). |
-| `/sq scale <0.75-2>` | everyone | Makes the window bigger or smaller (1.25 by default); `/sq scale reset` goes back. |
 | `/sq log` | everyone | Combat logging status: on/off, Advanced Combat Logging on/off, who started it. |
+| `/sq scale <0.75-2>` | everyone | Makes the window bigger or smaller (1.25 by default); `/sq scale reset` goes back. |
 | `/sq export` | officers | Makes the text to paste into the website. |
 | `/sq export clear` | officers | Clears what was sent, once the website has accepted it. |
 | `/sq import` | officers | Loads points and events from the website. |
@@ -300,10 +480,10 @@ The minimap button is drawn by LibDBIcon-1.0 (Ace3-style BSD licence), which nee
 CallbackHandler-1.0 (BSD) and LibDataBroker-1.1 (public domain). They're copied unchanged into `SideQuest/Libs/` from
 LibDBIcon's trunk on CurseForge, and luacheck skips them. To update them, copy the new files over.
 
-`tests/preview/` draws every tab and popup as an image so you can check the layout without the game. See
 `CombatLogging.lua`'s start/retry schedule and state tracking are adapted from
 [FangYuanWoW/forever-logs-companion](https://github.com/FangYuanWoW/forever-logs-companion) (MIT).
 
+`tests/preview/` draws every tab and popup as an image so you can check the layout without the game. See
 [tests/preview/README.md](tests/preview/README.md).
 
 ### Releasing

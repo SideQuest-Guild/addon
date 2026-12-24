@@ -91,6 +91,7 @@ local function resetAddon()
     SideQuest.Recorder.prepDoneAt = nil
     SideQuest.Recorder.inviteDoneAt = nil
     SideQuest.Loot.activeBid = nil
+    SideQuest.Loot.queue = {}
     SideQuest.Comm.ResetAnswers()
     SideQuest.Comm.ResetRateLimits()
     SideQuest.Directory.ResetState()
@@ -107,6 +108,7 @@ local function resetAddon()
     WowStub.officerKnownAfterCalls = nil
     WowStub.chatLog = {}
     WowStub.addonMessages = {}
+    WowStub.addonMessagesBlocked = false
     WowStub.pvp = { scores = {}, winner = nil, myFaction = "Horde", duration = 0, scoreRequests = 0 }
     WowStub.bankTransactions = {}
     WowStub.bankMoneyTransactions = {}
@@ -133,6 +135,8 @@ local function resetAddon()
     SideQuest.RecruitInvite.ResetState()
     WowStub.canGuildInvite = true
     WowStub.guildInvites = {}
+    WowStub.chatBox = nil
+    WowStub.activeChat, WowStub.keyboardFocus, WowStub.modifier = nil, nil, nil
 end
 
 --------------------------------------------------------------------------
@@ -743,17 +747,31 @@ test("import v2: public part broadcasts on GUILD, officer part only on OFFICER, 
     assertTrue(not sawRosterPubOnOfficer, "ROSTERPUB never sent on OFFICER")
 end)
 
-test("UI never opens in combat; opens once combat ends", function()
+test("UI: the player can open every window in combat; an incoming bid waits", function()
     resetAddon()
     WowStub.inCombat = true
-    SideQuest.UI.main = nil
-    SideQuest.UI.Show()
-    assertTrue(SideQuest.UI.main == nil, "window not built while in combat")
+    local ui = SideQuest.UI
+    ui.main, ui.pullRecap, ui.bidPopup = nil, nil, nil
+    ui.Show()
+    assertTrue(ui.main and ui.main:IsShown(), "the window opens during combat")
+    for _, page in ipairs({ { "sr", "Reserves" }, { "pug", "PUG Loot" } }) do
+        ui.main:Hide()
+        SideQuest.DispatchSlash(page[1])
+        assertTrue(ui.main:IsShown())
+        assertEq(ui.activeTab, page[2])
+    end
+    SideQuest.DispatchSlash("recap")
+    assertTrue(ui.pullRecap:IsShown())
+    ui.pullRecap:Hide()
 
+    ui.main:Hide()
+    ui.ShowBidPopup("item:30896", 30)
+    assertEq(ui.bidPopup, nil)
     WowStub.inCombat = false
     WowStub.FireEvent("PLAYER_REGEN_ENABLED")
-    assertTrue(SideQuest.UI.main ~= nil, "window builds once combat ends")
-    assertTrue(SideQuest.UI.main:IsShown(), "window is shown once combat ends")
+    assertTrue(ui.bidPopup and ui.bidPopup:IsShown())
+    assertTrue(not ui.main:IsShown(), "ending combat never opens the main window")
+    ui.bidPopup:Hide()
 end)
 
 test("bid popup: GP computed from the item's real slot (regression for the hardcoded-nil bug)", function()

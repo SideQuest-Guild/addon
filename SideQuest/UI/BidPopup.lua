@@ -2,7 +2,7 @@
 -- Popup shown to raiders when an officer opens bidding on an item: a
 -- framed night chamber (DESIGN.md) showing the item icon + name in its
 -- quality colour, slot and GP cost, the raider's PR and where they'd rank,
--- Main/Off/Pass buttons, a countdown bar, and the "sent" state once they
+-- their equipped gear, a response note, countdown and the sent state once they
 -- answer. Reuses Main.lua's chamber/ribbon/colour vocabulary -- never a
 -- second copy of it.
 
@@ -27,7 +27,7 @@ local function myPR()
     local me = SideQuest.NormalizeUnit("player")
     for _, row in ipairs(SideQuest.Standings.GetDisplayRows()) do
         for _, c in ipairs(row.characters or {}) do
-            if c == me then
+            if me and c:lower() == me:lower() then
                 return row.pr or 0
             end
         end
@@ -42,13 +42,12 @@ local function wouldRankAt(bid, myResponse)
         return nil, nil
     end
     local me = SideQuest.NormalizeUnit("player")
-    local bids = { { character = me, response = myResponse } }
+    if not me then return nil, nil end
+    local responses = { [me] = myResponse }
     for character, response in pairs(bid.responses or {}) do
-        if character ~= me then
-            table.insert(bids, { character = character, response = response })
-        end
+        if character ~= me then responses[character] = response end
     end
-    local ranked = SideQuest.Loot.RankBids(bids, now())
+    local ranked = SideQuest.Loot.RankedResponses({ responses = responses })
     for i, entry in ipairs(ranked) do
         if entry.character == me then
             return i, #ranked
@@ -63,13 +62,16 @@ function UI.BuildBidPopup()
     end
 
     local popup = UI.CreateChamber(UIParent, "SideQuestBidPopup")
-    popup:SetSize(340, 236)
+    popup:SetSize(404, 304)
     -- over the main window (HIGH), which may be open when a bid starts
     popup:SetFrameStrata("DIALOG")
     popup:SetPoint("TOP", 0, -200)
     popup:Hide()
     local ribbon = UI.CreateRibbon(popup, "Bidding")
     popup.ribbon = ribbon
+    local close = CreateFrame("Button", nil, popup, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 4, 4)
+    close:SetScript("OnClick", function() popup:Hide() end)
 
     local inner = popup.inner
 
@@ -90,10 +92,11 @@ function UI.BuildBidPopup()
     local iconRim = iconFrame:CreateTexture(nil, "OVERLAY")
     iconRim:SetAllPoints(iconFrame)
     iconRim:SetTexture(UI.MediaTex .. "IconFrame")
+    UI.ApplyPlaneSkin("item", icon, { rim = iconRim, size = 44 })
 
     local itemText = makeFontString(inner, FONT_DISPLAY, 14, C.ink, "LEFT")
     itemText:SetPoint("TOPLEFT", iconFrame, "TOPRIGHT", 10, -2)
-    itemText:SetWidth(230)
+    itemText:SetWidth(302)
     if itemText.SetWordWrap then
         itemText:SetWordWrap(true)
     end
@@ -124,11 +127,41 @@ function UI.BuildBidPopup()
     local timerText = makeFontString(inner, FONT_BODY, 11, C.mist2, "LEFT")
     timerText:SetPoint("TOPLEFT", barBg, "BOTTOMLEFT", 0, -4)
 
+    popup.gearText = makeFontString(inner, FONT_BODY, 12, C.ink, "LEFT")
+    popup.gearText:SetPoint("TOPLEFT", timerText, "BOTTOMLEFT", -6, -8)
+    popup.gearText:SetWidth(358)
+    popup.gearText:SetMaxLines(2)
+    local note = CreateFrame("EditBox", nil, inner, "InputBoxTemplate")
+    note:SetSize(360, 22)
+    note:SetPoint("BOTTOM", 0, 66)
+    note:SetAutoFocus(false)
+    note:SetMaxBytes(60)
+    UI.SkinEditBox(note, "Optional note to the raid (60 bytes)")
+    note:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    popup.note = note
+    popup:SetScript("OnHide", function()
+        note:ClearFocus()
+        if popup.ticker then
+            popup.ticker:Cancel()
+            popup.ticker = nil
+        end
+    end)
+
     local function makeChoiceButton(label, xOffset, response)
-        local btn = UI.CreateButton(inner, "quiet", label, 86, 24)
+        local btn = UI.CreateButton(inner, "quiet", label, 68, 24)
         btn:SetPoint("BOTTOM", xOffset, 12)
         btn:SetScript("OnClick", function()
-            SideQuest.Loot.SubmitBid(response)
+            if not popup.bid or popup.bid ~= SideQuest.Loot.activeBid or now() >= popup.deadline then
+                popup:Hide()
+                return
+            end
+            note:ClearFocus()
+            if not SideQuest.Loot.SubmitBid(response, note:GetText(), popup.equipped) then
+                UI.SetStateText(popup.sentText, "Not sent. Try again or whisper the officer.", true)
+                popup.sentText:Show()
+                return
+            end
+            note:Hide()
             popup.chosen = response
             for _, b in ipairs(popup.choiceButtons) do
                 if b == btn then
@@ -138,16 +171,24 @@ function UI.BuildBidPopup()
                     b:Disable()
                 end
             end
-            UI.SetStateText(popup.sentText, "Sent: " .. label .. " -- waiting for the officer's award", false)
+            UI.SetStateText(popup.sentText, "Response recorded: " .. label, false)
             popup.sentText:Show()
+            if C_Timer and C_Timer.After then
+                local bid = popup.bid
+                C_Timer.After(1.5, function()
+                    if popup.bid == bid and popup.chosen then popup:Hide() end
+                end)
+            end
         end)
         return btn
     end
 
     popup.choiceButtons = {
-        makeChoiceButton("Main", -90, "ms"),
-        makeChoiceButton("Off", 0, "os"),
-        makeChoiceButton("Pass", 90, "pass"),
+        makeChoiceButton("Main", -146, "ms"),
+        makeChoiceButton("Off", -73, "os"),
+        makeChoiceButton("Alt", 0, "alt"),
+        makeChoiceButton("DE", 73, "de"),
+        makeChoiceButton("Pass", 146, "pass"),
     }
 
     local sentText = makeFontString(inner, FONT_BODY, 11, C.gold, "CENTER")
@@ -159,15 +200,25 @@ function UI.BuildBidPopup()
     popup.barBg, popup.barFill, popup.barFrame, popup.timerText, popup.sentText =
         barBg, barFill, barFrame, timerText, sentText
 
+    if _G.SideQuestPlane and _G.SideQuestPlane.RegisterMover then
+        _G.SideQuestPlane.RegisterMover("SideQuestBid", "SideQuest bidding", popup,
+            { flowOrder = 101, visibleOnly = true, isHidden = function() return not UI.PlaneActive() end })
+    end
     UI.bidPopup = popup
     return popup
 end
 
 function UI.ShowBidPopup(itemLink, timeoutSeconds)
-    -- never opens or flashes in combat
+    local bid = SideQuest.Loot.activeBid
+    local totalSeconds = timeoutSeconds or 30
+    local deadline = (bid and bid.startedAt or now()) + totalSeconds
     SideQuest.WhenOutOfCombat(function()
+        if bid ~= SideQuest.Loot.activeBid or now() >= deadline then return end
         local popup = UI.BuildBidPopup()
-        popup.chosen = nil
+        popup.bid, popup.chosen = bid, nil
+        local previous = bid and bid.details and bid.details[SideQuest.NormalizeUnit("player")]
+        popup.note:SetText(previous and previous.note or "")
+        popup.note:Show()
         popup.sentText:Hide()
         for _, btn in ipairs(popup.choiceButtons) do
             btn:EnableMouse(true)
@@ -183,22 +234,23 @@ function UI.ShowBidPopup(itemLink, timeoutSeconds)
         local qColor = UI.QualityColor[info.quality] or UI.QualityColor[1]
 
         popup.iconRim:SetVertexColor(qColor[1], qColor[2], qColor[3], 1)
-        if info.icon then
-            popup.icon:SetTexture(info.icon)
+        popup.icon:SetTexture(info.icon)
+        if UI.PlaneActive() then
+            popup.itemText:SetTextColor(SideQuestPlane.Color("text"))
+        else
+            popup.itemText:SetTextColor(qColor[1], qColor[2], qColor[3], 1)
         end
-        popup.itemText:SetTextColor(qColor[1], qColor[2], qColor[3], 1)
         popup.itemText:SetText(info.name)
 
-        if info.slotWord and info.gp then
-            popup.slotGpText:SetText(info.slotWord .. "  --  Main-spec GP " .. info.gp)
-        elseif info.gp then
-            popup.slotGpText:SetText("Main-spec GP " .. info.gp)
+        if info.gp then
+            popup.slotGpText:SetText((info.slotWord or "Gear") .. "  --  Main-spec GP " .. info.gp)
         else
-            UI.SetStateText(popup.slotGpText, "GP unknown until the item is identified", true)
+            popup.slotGpText:SetText("No GP price for this slot. Check with the officer.")
         end
 
         popup.prText:SetText(string.format("Your PR: %.3f", myPR()))
-        local bid = SideQuest.Loot.activeBid
+        popup.equipped = UI.EquippedItems(info.equipLoc)
+        popup.gearText:SetText(UI.CompareGear(info, popup.equipped))
         local rankAt, totalBids = wouldRankAt(bid, "ms")
         if rankAt then
             popup.rankText:SetText(string.format("Would rank %d of %d bidding Main spec", rankAt, totalBids))
@@ -206,9 +258,6 @@ function UI.ShowBidPopup(itemLink, timeoutSeconds)
             UI.SetStateText(popup.rankText, "Rank unknown until more bids come in", true)
         end
 
-        local startedAt = now()
-        local totalSeconds = timeoutSeconds or 30
-        local deadline = startedAt + totalSeconds
         popup.deadline = deadline
         popup.barFill:SetWidth(BAR_W)
         if popup.ticker and popup.ticker.Cancel then
@@ -220,9 +269,6 @@ function UI.ShowBidPopup(itemLink, timeoutSeconds)
                 popup.barFill:SetWidth(0)
                 popup.timerText:SetText("Bidding closed")
                 popup:Hide()
-                if popup.ticker and popup.ticker.Cancel then
-                    popup.ticker:Cancel()
-                end
                 return
             end
             popup.barFill:SetWidth(BAR_W * (remaining / totalSeconds))
@@ -236,6 +282,11 @@ function UI.ShowBidPopup(itemLink, timeoutSeconds)
         popup:Show()
     end)
 end
+
+SideQuest.On("SQ_BID_CHANGED", function()
+    local popup = UI.bidPopup
+    if popup and popup.bid ~= SideQuest.Loot.activeBid then popup:Hide() end
+end)
 
 SideQuest.On("SQ_BID_POPUP", function(itemLink, timeoutSeconds)
     UI.ShowBidPopup(itemLink, timeoutSeconds)

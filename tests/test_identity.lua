@@ -220,4 +220,133 @@ return function(h)
         WowStub.inRaid = false
         assertTrue(SideQuest.IsGroupLeader(), "solo counts as leading")
     end)
+
+    --------------------------------------------------------------------------
+    -- You tab: site-imported keys are lowercase, the live client preserves
+    -- display case -- RefreshYou must match the two case-insensitively, and
+    -- tell real guild membership apart from a real site link and from no
+    -- data at all.
+    --------------------------------------------------------------------------
+
+    local function setupYouPlayer()
+        WowStub.SetForever(true)
+        WowStub.SetUnit("player", { name = "Legs", realm = "Behindhead", class = "WARRIOR", guid = "Player-1-YOU0001" })
+    end
+
+    local function openYouPanel()
+        SideQuest.UI.main = nil
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("You")
+        return SideQuest.UI.panels.You.you
+    end
+
+    test("You tab: a lowercase site-imported name still matches the player's display-case identity", function()
+        resetAddon()
+        setupYouPlayer()
+        WowStub.inCombat = false
+        SideQuestDB.guild.members = {
+            { member_id = 11, name = "legs", main = "legs-behindhead", rank = "Officer",
+                guild_ep = 0, attendance_rate = 0, badges = {},
+                characters = { { name = "legs-behindhead", class = "WARRIOR", is_main = true } } },
+        }
+
+        local you = openYouPanel()
+        assertEq(you.nameRow.nameFS:GetText(), "Legs Behindhead",
+            "linked despite the import's lowercase key, shown in display case")
+        assertEq(you.rankText:GetText(), "Officer", "rank read from the matched member")
+    end)
+
+    test("You tab: a guild member recognized by the roster or import with no linked site account "
+        .. "shows its real name/class/rank, never a 'claim it' prompt", function()
+        resetAddon()
+        setupYouPlayer()
+        WowStub.inCombat = false
+        SideQuestDB.roster = { taken_at = WowStub.time, members = {
+            { character = "Legs-Behindhead", rank = "Member", class = "WARRIOR", online = true, zone = "" },
+        } }
+        local you = openYouPanel()
+        assertTrue(you.rankText:GetText():find("awaiting site data", 1, true) ~= nil,
+            "a live roster alone cannot prove the site has no link")
+        SideQuestDB.guild.members = { { member_id = 1, name = "Demo", characters = {} } }
+        SideQuest.Fire("SQ_IMPORT_APPLIED")
+        assertEq(you.nameRow.nameFS:GetText(), "Legs Behindhead", "shows the actual current name, not an error")
+        assertEq(you.nameRow.classFS:GetText(), "Warrior", "shows the actual current class from the live roster")
+        assertTrue(you.rankText:GetText():find("Member", 1, true) ~= nil, "shows the real roster rank")
+        assertTrue(you.rankText:GetText():find("no character link in last sync", 1, true) ~= nil,
+            "no link found in a populated import")
+        assertTrue(you.prText:GetText():find("account/#characters", 1, true) ~= nil
+            and you.prText:GetText():find("first and last name", 1, true) ~= nil, "Forever links by full name")
+        SideQuestDB.guild.members[1].characters = { { name = "legs-behindhead" } }
+        SideQuest.Fire("SQ_IMPORT_APPLIED")
+        assertEq(you.rankText:GetText(), "Member", "a fresh import clears the prompt without reopening")
+    end)
+
+    test("You tab: a mismatched surname in the import never falsely links to another character", function()
+        resetAddon()
+        setupYouPlayer()
+        WowStub.inCombat = false
+        -- A different character entirely (same first name, different surname);
+        -- an exact-match bug could still collide on a naive substring compare.
+        SideQuestDB.guild.members = {
+            { member_id = 22, name = "legs", main = "legs-otherperson", rank = "Officer",
+                guild_ep = 0, attendance_rate = 0, badges = {},
+                characters = { { name = "legs-otherperson", class = "MAGE", is_main = true } } },
+        }
+
+        local you = openYouPanel()
+        assertEq(you.nameRow.nameFS:GetText(), "Not in the guild roster yet",
+            "no roster sweep and no matching import record: says so plainly")
+        assertTrue(you.rankText:GetText():find("Waiting on a roster sweep", 1, true) ~= nil,
+            "waiting-on-data copy, not another character's rank")
+    end)
+
+    test("You tab: no roster snapshot and no guild import at all degrades without erroring", function()
+        resetAddon()
+        setupYouPlayer()
+        WowStub.inCombat = false
+        SideQuestDB.roster = nil
+        SideQuestDB.guild.members = {}
+
+        local ok, you = pcall(openYouPanel)
+        assertTrue(ok, "RefreshYou tolerates a missing roster snapshot: " .. tostring(you))
+        assertEq(you.nameRow.nameFS:GetText(), "Not in the guild roster yet", "plain unavailable-data state")
+        assertTrue(you.prText:GetText():find("No guild data yet", 1, true) ~= nil,
+            "PR line names the real gap instead of blaming the player for not linking")
+    end)
+
+    --------------------------------------------------------------------------
+    -- Sheet.lua: SHEET_Q's member_id lookup must tolerate the same casing
+    -- mismatch (site keys lowercase, the asker's own identity display-case).
+    --------------------------------------------------------------------------
+
+    test("sheet query: an officer matches the asker's display-case identity against a lowercase import key", function()
+        resetAddon()
+        WowStub.SetForever(true)
+        WowStub.SetUnit("player", { name = "Member", realm = "Caser", class = "HUNTER", guid = "Player-1-SHE0001" })
+        WowStub.isOfficer = false
+        SideQuest.Sheet.Request()
+
+        WowStub.isOfficer = true
+        SideQuestDB.guild.members = { { member_id = 9, name = "member",
+            characters = { { name = "member-caser", is_main = true } } } }
+        SideQuestDB.onDemand.sheets["9"] = {
+            ledger = { { at = WowStub.time, kind = "ep", amount = 10, reason = "boss_kill" } }, loot = {},
+        }
+        local queued = WowStub.addonMessages
+        WowStub.addonMessages = {}
+        for _, m in ipairs(queued) do
+            WowStub.DeliverAddonMessage("Member-Caser", m.message)
+        end
+
+        WowStub.isOfficer = false
+        local answers = WowStub.addonMessages
+        WowStub.addonMessages = {}
+        for _, m in ipairs(answers) do
+            WowStub.DeliverAddonMessage("Officer-Caser", m.message)
+        end
+
+        assertTrue(SideQuest.Sheet.lastAnswer ~= nil, "member received a sheet answer despite the casing mismatch")
+        assertEq(SideQuest.Sheet.lastAnswer.found, true, "sheet matched through the lowercase import key")
+        assertEq(#SideQuest.Sheet.lastAnswer.ledger, 1, "ledger entry carried over")
+    end)
 end

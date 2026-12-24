@@ -83,6 +83,24 @@ return function(h)
         h.assertEq(chamber.funnel.cols[4].number:GetText(), "1", "funnel qualified count for the settled drive")
     end)
 
+    h.test("recruiting tab: tied leaders share first place, but zero qualifiers never trigger a lead", function()
+        local chamber = open()
+        local payload = samplePayload(WowStub.time)
+        local drive = payload.drives[1]
+        drive.leaders[2] = { inviter = "DemoB", invited = 2, qualified = 2 }
+        drive.leaders[3] = { inviter = "DemoC", invited = 2, qualified = 1 }
+        drive.winners[2] = "DemoB"
+        SideQuest.Recruiting.Load(payload, WowStub.time)
+        h.assertEq(chamber.leaderRows[2].rank:GetText(), "T1", "both leaders share first")
+        h.assertEq(chamber.leaderRows[3].rank:GetText(), "3", "next rank accounts for both leaders")
+        h.assertTrue(chamber.tieNote:IsShown(), "tie called out above the standings")
+        drive.winners = {}
+        for _, row in ipairs(drive.leaders) do row.qualified = 0 end
+        SideQuest.Recruiting.Load(payload, WowStub.time + 1)
+        h.assertTrue(not chamber.tieNote:IsShown(), "nobody is winning before a recruit qualifies")
+        h.assertEq(chamber.leaderRows[2].status:GetText(), "", "old leader indicators cleared")
+    end)
+
     h.test("recruiting tab: a settled drive's winner shows Paid, an unpaid one shows Owed", function()
         local chamber = open()
         local payload = samplePayload(WowStub.time)
@@ -90,14 +108,14 @@ return function(h)
         SideQuest.Recruiting.Load(payload, WowStub.time)
         SideQuest.UI.RefreshRecruiting()
         chamber.driveRows[2]:GetScript("OnClick")()
-        h.assertTrue(chamber.leaderRows[1].numbers:GetText():find("Owed", 1, true) ~= nil,
-            "unpaid settled winner: " .. chamber.leaderRows[1].numbers:GetText())
+        h.assertTrue(chamber.leaderRows[1].status:GetText():find("Owed", 1, true) ~= nil,
+            "unpaid settled winner: " .. chamber.leaderRows[1].status:GetText())
 
         payload.drives[2].paid = { "Old-Whitemane" }
         SideQuest.Recruiting.Load(payload, WowStub.time + 1)
         SideQuest.UI.RefreshRecruiting()
-        h.assertTrue(chamber.leaderRows[1].numbers:GetText():find("Paid", 1, true) ~= nil,
-            "paid settled winner: " .. chamber.leaderRows[1].numbers:GetText())
+        h.assertTrue(chamber.leaderRows[1].status:GetText():find("Paid", 1, true) ~= nil,
+            "paid settled winner: " .. chamber.leaderRows[1].status:GetText())
     end)
 
     h.test("recruiting tab: the footnote names officer recruits and when the data is from", function()
@@ -106,6 +124,6 @@ return function(h)
         SideQuest.UI.RefreshRecruiting()
         local text = chamber.footnote:GetText()
         h.assertTrue(text:find("1 recruit", 1, true) ~= nil, "officer_recruits count: " .. text)
-        h.assertTrue(text:find("officers", 1, true) ~= nil, "mentions officers: " .. text)
+        h.assertTrue(text:lower():find("officers", 1, true) ~= nil, "mentions officers: " .. text)
     end)
 end

@@ -109,7 +109,8 @@ Never in combat and never when `SideQuestDB.settings.reduceMotion` is true; ever
   tilt. The seal, not the animation, persists; a step stamps once.
 
 ## Behaviour rules
-- Nothing opens, animates or toasts in combat; it waits for `PLAYER_REGEN_ENABLED`.
+- Nothing opens on its own, animates or toasts in combat; it waits for `PLAYER_REGEN_ENABLED`. A window the player
+  opens appears at once.
 - Every automatic action that can't run says so where it would have appeared, with the manual fallback.
 - The freshness line always shows how old the imported data is.
 

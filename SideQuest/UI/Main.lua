@@ -1,7 +1,6 @@
 -- SideQuest/UI/Main.lua
--- The Guild Sheet: one movable, resizable window that opens on YOU (not a
--- roster grid), with bottom tabs for Guild, Crafters, Events, Ledger, News
--- and (officers) Console. Visual authority: sidequest-guild/website/DESIGN.md
+-- The Guild Sheet: one movable, resizable window with section and page tabs.
+-- Visual authority: sidequest-guild/website/DESIGN.md
 -- (night blue, chamfered chamber framing, ribbon headings, class/quality
 -- colours paired with text, no unicode icons, no eyebrow labels), carried
 -- in Forever's own chamfered Camelot window chrome (UI/Skin.lua).
@@ -228,16 +227,23 @@ local DISCORD_URL = "https://discord.gg/nwncP7H9Hh"
 local VIEW_AS_LABEL = { nonmember = "Non-member", member = "Member", officer = "Officer" }
 local VIEW_AS_ROLES = { "nonmember", "member", "officer" }
 
-local TABS = { "You", "Guild", "Crafters", "Market", "Raids", "Reserves", "Ledger", "News", "Recruiting" }
--- Internal tab keys (and SideQuestDB.ui.tab's saved value) stay as-is;
--- TAB_LABELS only changes what's drawn on the tab button.
-local TAB_LABELS = { Raids = "Events" }
+-- Keep saved page keys independent of their location in the two-level menu.
 local OFFICER_TAB = "Console"
--- "Debug" is appended to every sub-tab list/button but shown only for the
--- Guild Master (UI.RefreshOfficerVisibility); see UI.BuildConsoleDebug.
-local CONSOLE_SUBTABS = { "Raid Night", "Loot", "Roster", "Recruits", "Payouts", "Bank", "Announce", "Sync", "Debug" }
-local CRAFTERS_SUBTABS = { "Search", "Professions", "Cooldowns" }
+local TABS = { "You", "Guild", "Raids", "Crafters", "Market", OFFICER_TAB }
+local SECTIONS = {
+    Guild = { "Guild", "News", "Events", "Recruiting" },
+    Raids = { "Reserves", "PUG Loot", "Ledger", "Pulls", "Raid Night", "Loot" },
+    Console = { "Roster", "Recruits", "Payouts", "Bank", "Announce", "Sync", "Debug" },
+}
+local PAGE_LABELS = {
+    Guild = "Members", Loot = "Loot Council", Ledger = "Points & Loot",
+    Roster = "Roster tools",
+}
+local CRAFTERS_SUBTABS = { "Professions", "Cooldowns", "Search" }
 local MARKET_SUBTABS = { "Browse", "Mine" }
+-- "Mine" is the posting/editing form; shown to members as "Post & manage" so
+-- nothing user-facing ever reads the internal key (PAGE_LABELS pattern).
+local MARKET_LABELS = { Mine = "Post & manage" }
 
 local function now()
     return GetServerTime and GetServerTime() or 0
@@ -311,17 +317,22 @@ local function parseItemInput(box)
     return parseItemId(text)
 end
 
--- Shift-clicking an item while one of these boxes has focus puts its link in
--- the box, the way the chat box takes links.
+-- Editors with multiple targets (Market, Loot Council) require focus. A page
+-- with a single item field can opt in to unfocused shift-clicks with a handler.
 local itemLinkBoxes = {}
-local function acceptItemLinks(box)
-    table.insert(itemLinkBoxes, box)
+local function acceptItemLinks(box, onLink)
+    itemLinkBoxes[box] = onLink or false
 end
 -- Forever has no ChatEdit_InsertLink global; ChatFrameUtil.InsertLink is the
 -- Mainline 12.x function HandleModifiedItemClick calls.
 local function onInsertLink(link)
-    for _, box in ipairs(itemLinkBoxes) do
-        if box:IsVisible() and box:HasFocus() then
+    link = SideQuest.Unsecret(link)
+    if type(link) ~= "string" or not (link:find("|Hitem:%d+") or link:find("^item:%d+")) then return end
+    local focus = GetCurrentKeyBoardFocus()
+    if not focus and (not IsModifiedClick("CHATLINK") or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow())) then return end
+    for box, onLink in pairs(itemLinkBoxes) do
+        if (box == focus or (not focus and onLink)) and box:IsVisible() then
+            if onLink then onLink(box) end
             box:SetText(link)
             return
         end
@@ -359,10 +370,10 @@ end
 -- in exactly one place.
 local function resolveItemInfo(itemLink)
     local itemId = parseItemId(itemLink)
-    local name, quality, equipLoc, icon
+    local name, quality, equipLoc, icon, level
     if itemId then
-        local n, _, q, _, _, _, _, _, eq, ic = SideQuest.GetItemInfo(itemId)
-        name, quality, equipLoc, icon = n, q, eq, ic
+        local n, _, q, ilvl, _, _, _, _, eq, ic = SideQuest.GetItemInfo(itemId)
+        name, quality, equipLoc, icon, level = n, q, eq, ic, SideQuest.Unsecret(ilvl)
     end
     if itemId and not equipLoc and C_Item and C_Item.GetItemInfoInstant then
         local _, _, _, eq, ic = C_Item.GetItemInfoInstant(itemId)
@@ -370,9 +381,9 @@ local function resolveItemInfo(itemLink)
     end
     name = name or tostring(itemLink)
     quality = quality or 1
-    local gp = SideQuest.Rules and SideQuest.Rules.ComputeGP and SideQuest.Rules.ComputeGP(equipLoc, "ms")
+    local gp = SideQuest.Rules.active.gp[equipLoc] and SideQuest.Rules.ComputeGP(equipLoc, "ms")
     return {
-        name = name, quality = quality, equipLoc = equipLoc, icon = icon, gp = gp,
+        name = name, quality = quality, equipLoc = equipLoc, icon = icon, gp = gp, level = level,
         slotWord = equipLoc and (INVTYPE_WORD[equipLoc] or equipLoc) or nil,
     }
 end
@@ -408,6 +419,7 @@ local function createNewsRow(parent)
     frame:SetSize(24, 24)
     frame:SetPoint("CENTER", icon, "CENTER")
     frame:SetTexture(MEDIA_TEX .. "IconFrame")
+    UI.ApplyPlaneSkin("item", icon, { rim = frame, size = 24, atlas = true })
     local title = makeFontString(row, FONT_BODY, 13, C.ink, "LEFT")
     title:SetPoint("LEFT", icon, "RIGHT", 10, 6)
     local meta = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
@@ -450,7 +462,11 @@ local function setStateText(fs, text, isError)
     fs:SetText(text)
     if fs.SetTextColor then
         local c = isError and C.errorC or C.mist2
-        fs:SetTextColor(c[1], c[2], c[3], 1)
+        if UI.PlaneActive and UI.PlaneActive() then
+            fs:SetTextColor(SideQuestPlane.Color(isError and "red" or "text2"))
+        else
+            fs:SetTextColor(c[1], c[2], c[3], 1)
+        end
     end
 end
 
@@ -465,6 +481,24 @@ local function createNameRow(parent, size)
     return row
 end
 
+local function textColor(fs, native, token)
+    if UI.PlaneActive and UI.PlaneActive() then
+        fs:SetTextColor(SideQuestPlane.Color(token))
+    else
+        fs:SetTextColor(native[1], native[2], native[3], 1)
+    end
+end
+
+local function applyNameColor(fs, key)
+    if UI.PlaneActive and UI.PlaneActive() then
+        local r, g, b = SideQuestPlane.ClassColor(key)
+        if r then fs:SetTextColor(r, g, b) else fs:SetTextColor(SideQuestPlane.Color("text")) end
+    else
+        local color = CLASS_COLOR[key] or C.ink
+        fs:SetTextColor(color[1], color[2], color[3], 1)
+    end
+end
+
 --- Fill a name row: the character/display name in class colour, then the
 -- class word in mist, as two fontstrings (DESIGN.md: class colour always
 -- paired with text, never a lone colour). `errorText`, when given, takes
@@ -476,16 +510,14 @@ local function setNameRow(row, character, className, errorText)
         return
     end
     local key = classKey(className)
-    local color = (key and CLASS_COLOR[key]) or C.ink
-    row.nameFS:SetTextColor(color[1], color[2], color[3], 1)
+    applyNameColor(row.nameFS, key)
     row.nameFS:SetText(displayName(character))
     row.classFS:SetText(key and CLASS_WORD[key] or "")
 end
 
 local function classText(fs, character, className)
     local key = classKey(className)
-    local color = (key and CLASS_COLOR[key]) or C.ink
-    fs:SetTextColor(color[1], color[2], color[3], 1)
+    applyNameColor(fs, key)
     fs:SetText(displayName(character) .. (key and (" " .. CLASS_WORD[key]) or ""))
 end
 
@@ -755,6 +787,58 @@ local function endViewAsOnHide(frame)
     end)
 end
 
+-- Each page has one destination, including officer tools that live under
+-- Raids. Buttons share the body rather than belonging to one sibling page.
+local function buildSections(main, body)
+    main.sections, main.pageButtons = {}, {}
+    local console = UI.panels[OFFICER_TAB]
+    for section, pages in pairs(SECTIONS) do
+        local bar = CreateFrame("Frame", nil, body)
+        bar:SetPoint("TOPLEFT", 26, 0)
+        bar:SetPoint("TOPRIGHT", -26, 0)
+        bar:SetHeight(30)
+        bar:Hide()
+        bar.buttons = {}
+        main.sections[section] = bar
+        for _, page in ipairs(pages) do
+            local button = UI.CreatePanelTab(bar, PAGE_LABELS[page] or page, true)
+            local prev = bar.buttons[#bar.buttons]
+            if prev then
+                button:SetPoint("LEFT", prev, "RIGHT", 3, 0)
+            else
+                button:SetPoint("BOTTOMLEFT")
+            end
+            bar.buttons[#bar.buttons + 1] = button
+            main.pageButtons[page] = button
+            button.section = section
+            UI.SetPanelTabSelected(button, false)
+            if console.subPanels[page] then
+                console.subButtons[page] = button
+                button:SetScript("OnClick", function() UI.ShowConsoleSub(page) end)
+            else
+                button:SetScript("OnClick", function() UI.ShowTab(page) end)
+            end
+        end
+    end
+end
+
+-- A scroll child can't anchor back to its ScrollFrame. Track the viewport
+-- width explicitly so rows can stretch to both edges of the child.
+local function fitListWidth(scroll, content)
+    local function resize(_, width)
+        if width > 0 then content:SetWidth(width) end
+    end
+    scroll:HookScript("OnSizeChanged", resize)
+    resize(scroll, scroll:GetWidth())
+end
+
+local function sectionChamber(panel, name)
+    local chamber = createChamber(panel, name)
+    chamber:SetPoint("TOPLEFT", 12, -30)
+    chamber:SetPoint("BOTTOMRIGHT", -12, 6)
+    return chamber
+end
+
 function UI.BuildMainFrame()
     if UI.main then
         return UI.main
@@ -797,6 +881,7 @@ function UI.BuildMainFrame()
     main:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         saveGeometry()
+        if main.planeMover then main.planeMover:Capture() end
     end)
     main:SetResizable(true)
     if main.SetResizeBounds then
@@ -817,6 +902,7 @@ function UI.BuildMainFrame()
     resizeGrip:SetScript("OnMouseUp", function()
         main:StopMovingOrSizing()
         saveGeometry()
+        if main.planeMover then main.planeMover:Capture() end
     end)
 
     --------------------------------------------------------------
@@ -851,6 +937,11 @@ function UI.BuildMainFrame()
     shade(freshness)
     main.freshness = freshness
 
+    local options = createButton(main.chrome, "quiet", "Options", 76, 22)
+    options:SetPoint("TOPRIGHT", header, "TOPRIGHT", -12, -8)
+    options:SetScript("OnClick", UI.Options.ShowMenu)
+    main.optionsBtn = options
+
     --------------------------------------------------------------
     -- Body: everything between the painting and the frame's foot. The tab
     -- row hangs below the window like the Character frame's.
@@ -865,18 +956,12 @@ function UI.BuildMainFrame()
     UI.panels = {}
     UI.tabButtons = {}
 
-    local allTabs = {}
-    for _, t in ipairs(TABS) do
-        table.insert(allTabs, t)
-    end
-    table.insert(allTabs, OFFICER_TAB)
-
     -- PanelTabButtonTemplate placement: the first tab at (11, 2) under the
     -- frame's bottom-left, each next one 3 to the right of the last.
     local MAIN_TAB_INSET, MAIN_TAB_GAP = 11, 3
     local orderedTabs, prev = {}, nil
-    for _, tabName in ipairs(allTabs) do
-        local btn = UI.CreatePanelTab(main, TAB_LABELS[tabName] or tabName, false, tabName == OFFICER_TAB)
+    for _, tabName in ipairs(TABS) do
+        local btn = UI.CreatePanelTab(main, tabName == OFFICER_TAB and "Officers" or tabName, false, tabName == OFFICER_TAB)
         if prev then
             btn:SetPoint("LEFT", prev, "RIGHT", MAIN_TAB_GAP, 0)
         else
@@ -893,30 +978,56 @@ function UI.BuildMainFrame()
         UI.tabButtons[tabName] = btn
         orderedTabs[#orderedTabs + 1] = btn
     end
-    -- one more tab than the row was first designed for: narrow side padding to fit, same as Console's
-    -- sub-tab row (UI.FitTabRow does nothing once the row already fits inside the window).
-    function main.FitMainTabs()
-        UI.FitTabRow(orderedTabs, (main:GetWidth() or 0) - 2 * MAIN_TAB_INSET, MAIN_TAB_GAP)
-    end
-    main:HookScript("OnShow", main.FitMainTabs)
-    main:HookScript("OnSizeChanged", main.FitMainTabs)
-
     UI.BuildYouPanel(body)
     UI.BuildGuildPanel(body)
     UI.BuildCraftersPanel(body)
     UI.BuildMarketPanel(body)
-    UI.BuildRaidsPanel(body)
+    UI.BuildEventsPanel(body)
     UI.BuildReservesPanel(body)
+    UI.BuildPugLoot(body, sectionChamber, acceptItemLinks, parseItemInput, fitListWidth)
+    UI.BuildPullsPanel(body, sectionChamber, fitListWidth)
     UI.BuildLedgerPanel(body)
     UI.BuildNewsPanel(body)
     UI.BuildRecruitingPanel(body)
     UI.BuildConsolePanel(body)
+    buildSections(main, body)
+    function main.FitMainTabs()
+        local width = main:GetWidth()
+        UI.FitTabRow(orderedTabs, width - 2 * MAIN_TAB_INSET, MAIN_TAB_GAP)
+        for _, bar in pairs(main.sections) do
+            UI.FitTabRow(bar.buttons, width - 16 - 2 * 26, 3)
+        end
+    end
+    main:HookScript("OnShow", main.FitMainTabs)
+    main:HookScript("OnSizeChanged", main.FitMainTabs)
 
     main.viewAsBanner = createViewAsBanner(main)
     main.viewAsBanner:SetPoint("TOP", header, "TOP", 0, -8)
+    if UI.PlaneAvailable and UI.PlaneAvailable() then
+        local close = createButton(main.chrome, "quiet", "Close", 60, 22)
+        close:SetPoint("TOPRIGHT", -14, -8)
+        close:SetScript("OnClick", function() main:Hide() end)
+        UI.ApplyPlaneSkin("main", main, {
+            art = { fill, strip, foot, freshScrim }, header = header, scrim = freshScrim,
+            first = orderedTabs[1], inset = MAIN_TAB_INSET, close = close, title = main.titleText:GetText(),
+        })
+        main.viewAsBanner:HookScript("OnShow", function() freshness:SetShown(not UI.PlaneActive()) end)
+        main.viewAsBanner:HookScript("OnHide", function() freshness:Show() end)
+    end
     endViewAsOnHide(main)
 
-    UI.RefreshOfficerVisibility()
+    -- Use the grip's bounds: /sq scale controls UI scale separately.
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        main.planeMover = _G.SideQuestPlane.RegisterMover("SideQuestMain", "SideQuest window", main, {
+            visibleOnly = true,
+            isHidden = function() return not UI.PlaneActive() end,
+            resize = function(w, h)
+                main:SetSize(math.max(w, WINDOW_MIN_W), math.max(h, WINDOW_MIN_H))
+                saveGeometry()
+            end,
+        })
+    end
+
     UI.RefreshFreshness()
 
     return main
@@ -958,6 +1069,7 @@ function UI.BuildJoinFrame()
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
+        if frame.planeMover then frame.planeMover:Capture() end
     end)
     frame:Hide()
 
@@ -1030,18 +1142,20 @@ function UI.BuildJoinFrame()
     frame.viewAsBanner:SetWidth(contentW)
     endViewAsOnHide(frame)
 
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        frame.planeMover = _G.SideQuestPlane.RegisterMover("SideQuestJoin", "SideQuest join window", frame,
+            { visibleOnly = true, isHidden = function() return not UI.PlaneActive() end })
+    end
+
     UI.joinFrame = frame
     return frame
 end
 
---- Opens the non-member join window in place of the tabbed one. Never
--- opens or flashes in combat, same as UI.Show.
+--- Opens the non-member join window in place of the tabbed one.
 function UI.ShowJoin()
-    SideQuest.WhenOutOfCombat(function()
-        local frame = UI.BuildJoinFrame()
-        frame:Show()
-        UI.PlayOpenAnim(frame)
-    end)
+    local frame = UI.BuildJoinFrame()
+    frame:Show()
+    UI.PlayOpenAnim(frame)
 end
 
 --------------------------------------------------------------------------
@@ -1066,7 +1180,10 @@ function UI.BuildWhisperFrame()
     frame:SetMovable(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        if frame.planeMover then frame.planeMover:Capture() end
+    end)
     frame:Hide()
     closeOnEscape("SideQuestWhisperFrame")
     createRibbon(frame, "Whisper")
@@ -1102,6 +1219,14 @@ function UI.BuildWhisperFrame()
     end)
 
     frame.title, frame.box, frame.sendBtn = title, box, sendBtn
+
+    -- Shown only briefly while replying to a whisper -- visibleOnly so Unlock Mode doesn't offer a
+    -- handle for it the rest of the session.
+    if _G.SideQuestPlane and type(_G.SideQuestPlane.RegisterMover) == "function" then
+        frame.planeMover = _G.SideQuestPlane.RegisterMover("SideQuestWhisper", "SideQuest whisper", frame,
+            { flowOrder = 103, visibleOnly = true, isHidden = function() return not UI.PlaneActive() end })
+    end
+
     UI.whisperFrame = frame
     return frame
 end
@@ -1119,35 +1244,26 @@ end
 SideQuest.On("SQ_OPEN_WHISPER", UI.OpenWhisper)
 
 function UI.RefreshOfficerVisibility()
-    local btn = UI.tabButtons and UI.tabButtons[OFFICER_TAB]
-    if not btn then
-        return
-    end
-    if SideQuest.DisplayIsOfficer() then
-        btn:Show()
-    else
-        btn:Hide()
-        if UI.activeTab == OFFICER_TAB then
+    if not UI.main or not UI.main.sections then return end
+    local officer = SideQuest.DisplayIsOfficer()
+    local gm = officer and SideQuest.DisplayIsGuildMaster()
+    local console = UI.panels[OFFICER_TAB]
+    if UI.tabButtons[OFFICER_TAB]:IsShown() == officer and console.subButtons.Debug:IsShown() == gm
+        and console.subButtons.Loot:IsShown() == officer then return end
+    UI.tabButtons[OFFICER_TAB]:SetShown(officer)
+    console.subButtons["Raid Night"]:SetShown(officer)
+    console.subButtons.Loot:SetShown(officer)
+    console.subButtons.Debug:SetShown(gm)
+    UI.panels.Ledger.chamber.historyBtn:SetShown(officer)
+    if UI.activeTab == OFFICER_TAB then
+        if not officer then
             UI.ShowTab("You")
+        elseif console.activeSub == "Debug" and not gm then
+            UI.ShowConsoleSub("Roster")
         end
     end
-    if UI.main and UI.main.FitMainTabs then
-        UI.main.FitMainTabs()
-    end
-
-    local consolePanel = UI.panels and UI.panels[OFFICER_TAB]
-    local debugBtn = consolePanel and consolePanel.subButtons and consolePanel.subButtons["Debug"]
-    if debugBtn then
-        if SideQuest.DisplayIsGuildMaster() then
-            debugBtn:Show()
-        else
-            debugBtn:Hide()
-            if consolePanel.activeSub == "Debug" then
-                UI.ShowConsoleSub("Raid Night")
-            end
-        end
-        consolePanel.FitSubTabs()
-    end
+    UI.main.FitMainTabs()
+    if UI.activeTab == "Events" and UI.main:IsShown() then UI.RefreshEvents() end
 end
 
 --- Shows/hides and labels the view-as banner on whichever windows exist.
@@ -1205,7 +1321,18 @@ function UI.RefreshFreshness()
     setStateText(main.freshness, text, false)
 end
 
-function UI.ShowTab(tabName)
+local function selectPage(tabName, subName)
+    local page = subName or tabName
+    local destination = UI.main.pageButtons[page]
+    local section = destination and destination.section or tabName
+    for name, bar in pairs(UI.main.sections) do
+        bar:SetShown(name == section)
+        if name == section then
+            for _, button in ipairs(bar.buttons) do
+                UI.SetPanelTabSelected(button, button == destination)
+            end
+        end
+    end
     for name, panel in pairs(UI.panels) do
         if name == tabName then
             panel:Show()
@@ -1215,10 +1342,21 @@ function UI.ShowTab(tabName)
         end
     end
     for name, btn in pairs(UI.tabButtons) do
-        UI.SetPanelTabSelected(btn, name == tabName)
+        UI.SetPanelTabSelected(btn, name == section)
     end
     UI.activeTab = tabName
     SideQuestDB.ui.tab = tabName
+    SideQuestDB.ui.consoleSub = subName
+end
+
+function UI.ShowTab(tabName)
+    if tabName == OFFICER_TAB then
+        UI.ShowConsoleSub("Roster")
+        return
+    end
+    if SECTIONS[tabName] then tabName = SECTIONS[tabName][1] end
+    if not UI.panels[tabName] then tabName = "You" end
+    selectPage(tabName)
     if tabName == "You" then
         UI.RefreshYou()
     elseif tabName == "Guild" then
@@ -1227,23 +1365,26 @@ function UI.ShowTab(tabName)
         UI.RefreshCrafters()
     elseif tabName == "Market" then
         UI.RefreshMarket()
-    elseif tabName == "Raids" then
-        UI.RefreshRaids()
+    elseif tabName == "Events" then
+        UI.RefreshEvents()
     elseif tabName == "Reserves" then
         UI.RefreshReserves()
+    elseif tabName == "PUG Loot" then
+        UI.RefreshPugLoot()
+    elseif tabName == "Pulls" then
+        UI.RefreshPullRecap(UI.panels.Pulls)
     elseif tabName == "Ledger" then
         UI.RefreshLedger()
     elseif tabName == "News" then
         UI.RefreshNews()
     elseif tabName == "Recruiting" then
         UI.RefreshRecruiting()
-    elseif tabName == OFFICER_TAB then
-        UI.RefreshConsole()
     end
 end
 
---- Open the window. Never opens, flashes or animates in combat (queued
--- until PLAYER_REGEN_ENABLED). A player who isn't in the SideQuest guild
+--- Open the window at the player's request, in or out of combat (none of its frames
+-- are protected). It doesn't animate in combat. Anything that opens it on its own must
+-- wait with SideQuest.WhenOutOfCombat. A player who isn't in the SideQuest guild
 -- gets the single-pane join window instead of the tabbed one; `nil`
 -- (membership not known yet) is treated as "assume member" so a real
 -- member never flashes the join pane while login is still settling.
@@ -1252,12 +1393,17 @@ function UI.Show()
         UI.ShowJoin()
         return
     end
-    SideQuest.WhenOutOfCombat(function()
-        local main = UI.BuildMainFrame()
-        main:Show()
-        UI.PlayOpenAnim(main)
-        UI.ShowTab(UI.activeTab or SideQuestDB.ui.tab or "You")
-    end)
+    local main = UI.BuildMainFrame()
+    UI.RefreshOfficerVisibility()
+    main:Show()
+    UI.PlayOpenAnim(main)
+    local page = SideQuestDB.ui.tab or "You"
+    if page == "Raids" then page = "Events" end -- pre-split Events bookmark
+    if page == OFFICER_TAB and SideQuestDB.ui.consoleSub then
+        UI.ShowConsoleSub(SideQuestDB.ui.consoleSub)
+    else
+        UI.ShowTab(page)
+    end
 end
 
 --- Sets the window's scale from SideQuestDB.ui.scale (default 1.25), shrunk
@@ -1334,6 +1480,11 @@ function UI.BuildYouPanel(body)
     end
     local nameRow = createNameRow(content, 16)
     nameRow:SetPoint("TOPLEFT", 0, 0)
+    nameRow:SetWidth(320)
+    nameRow.nameFS:SetWidth(224)
+    nameRow.nameFS:SetWordWrap(false)
+    nameRow.classFS:ClearAllPoints()
+    nameRow.classFS:SetPoint("RIGHT")
     local rankText = wrapToColumn(makeFontString(content, FONT_BODY, 12, C.mist, "LEFT"))
     rankText:SetPoint("TOPLEFT", nameRow, "BOTTOMLEFT", 0, -4)
     local prText = wrapToColumn(makeFontString(content, FONT_BODY, 13, C.ink, "LEFT"))
@@ -1453,14 +1604,23 @@ function UI.BuildYouPanel(body)
 
     local ONLINE_LIST_ROWS = 5
     local onlineList = CreateFrame("Frame", nil, guildNow.inner)
-    onlineList:SetPoint("TOPLEFT", onlineText, "BOTTOMLEFT", 0, -6)
-    onlineList:SetSize(260, 14 * ONLINE_LIST_ROWS)
+    onlineList:SetPoint("TOPLEFT", 14, -50)
+    onlineList:SetPoint("TOPRIGHT", guildNow.inner, "TOPRIGHT", -16, -50)
+    onlineList:SetHeight(18 * ONLINE_LIST_ROWS)
     onlineList.rows = {}
     for i = 1, ONLINE_LIST_ROWS do
         local row = createNameRow(onlineList, 11)
-        row:SetPoint("TOPLEFT", 0, -14 * (i - 1))
-        local zoneFS = makeFontString(onlineList, FONT_BODY, 10, C.mist2, "RIGHT")
-        zoneFS:SetPoint("TOPRIGHT", 0, -14 * (i - 1))
+        row:SetPoint("TOPLEFT", 0, -18 * (i - 1))
+        row:SetPoint("TOPRIGHT", 0, -18 * (i - 1))
+        row.nameFS:SetPoint("RIGHT", row, "CENTER", 10, 0)
+        row.nameFS:SetWordWrap(false)
+        row.classFS:ClearAllPoints()
+        row.classFS:SetPoint("LEFT", row, "CENTER", 16, 0)
+        local zoneFS = makeFontString(row, FONT_BODY, 10, C.mist2, "RIGHT")
+        zoneFS:SetPoint("LEFT", row, "CENTER", 78, 0)
+        zoneFS:SetPoint("RIGHT")
+        zoneFS:SetWordWrap(false)
+        row:HookScript("OnSizeChanged", function(_, width) zoneFS:SetShown(width >= 310) end)
         row.zoneFS = zoneFS
         onlineList.rows[i] = row
     end
@@ -1473,16 +1633,53 @@ function UI.BuildYouPanel(body)
 
     local newsHeading = createSubHeading(guildNow.inner, "News")
     newsHeading:SetPoint("TOPLEFT", seeAllBtn, "BOTTOMLEFT", 0, -10)
-    newsHeading:SetWidth(260)
+    newsHeading:SetPoint("TOPRIGHT", onlineList, "BOTTOMRIGHT", 0, -30)
     guildNow.newsHeading = newsHeading
 
     local newsScroll, newsContent = buildScroll(guildNow.inner, nil)
     newsScroll:ClearAllPoints()
     newsScroll:SetPoint("TOPLEFT", newsHeading, "BOTTOMLEFT", 0, -6)
     newsScroll:SetPoint("BOTTOMRIGHT", -28, 14)
+    fitListWidth(newsScroll, newsContent)
     guildNow.newsScroll, guildNow.newsContent = newsScroll, newsContent
     guildNow.newsRows = {}
     panel.guildNow = guildNow
+end
+
+--- The imported guild-member record owning `character` plus that
+-- character's own imported entry, or nil/nil when no import record
+-- matches. Site-imported keys are lowercase; a live client always
+-- preserves display case (addon-identity-fix), so every lookup against
+-- imported data compares lowered.
+local function findImportedMember(character)
+    if not character then
+        return nil, nil
+    end
+    local key = character:lower()
+    for _, m in ipairs((SideQuestDB.guild and SideQuestDB.guild.members) or {}) do
+        for _, c in ipairs(m.characters or {}) do
+            if c.name and c.name:lower() == key then
+                return m, c
+            end
+        end
+    end
+    return nil, nil
+end
+
+--- This character's entry in the local guild-roster sweep (case-correct,
+-- and the freshest source for name/class/rank), or nil when the sweep
+-- hasn't run or hasn't reached this character yet.
+local function liveRosterEntry(character)
+    if not character then
+        return nil
+    end
+    local key = character:lower()
+    for _, m in ipairs((SideQuestDB.roster and SideQuestDB.roster.members) or {}) do
+        if m.character and m.character:lower() == key then
+            return m
+        end
+    end
+    return nil
 end
 
 function UI.RefreshYou()
@@ -1492,38 +1689,46 @@ function UI.RefreshYou()
     end
     local you, guildNow = panel.you, panel.guildNow
     local me = SideQuest.NormalizeUnit("player")
-    local member, myChar
+    local member, myChar = findImportedMember(me)
+    local liveMe = liveRosterEntry(me)
 
-    for _, m in ipairs((SideQuestDB.guild and SideQuestDB.guild.members) or {}) do
-        for _, c in ipairs(m.characters or {}) do
-            if c.name == me then
-                member, myChar = m, c
-            end
+    -- A local roster entry proves guild membership, not account ownership.
+    local linked = member and member.member_id
+    local hasImport = member or (SideQuestDB.guild and ((SideQuestDB.guild.generated_at or 0) > 0
+        or next(SideQuestDB.guild.members or {}) ~= nil))
+    if member or liveMe then
+        setNameRow(you.nameRow, (liveMe and liveMe.character) or me, (liveMe and liveMe.class) or (myChar and myChar.class))
+        local guildRank = (liveMe and liveMe.rank) or (member and member.rank) or "Member"
+        if linked then
+            local alts = #member.characters - 1
+            you.rankText:SetText(guildRank .. (alts > 0 and ("  --  " .. alts .. (alts == 1 and " alt" or " alts")) or ""))
+        else
+            you.rankText:SetText(guildRank .. (hasImport and "  --  no character link in last sync" or "  --  awaiting site data"))
         end
-    end
-
-    if member then
-        setNameRow(you.nameRow, member.main or me, myChar and myChar.class)
-        local altCount = member.characters and math.max(0, #member.characters - 1) or 0
-        you.rankText:SetText((member.rank or "Member") .. (altCount > 0 and ("  --  " .. altCount .. " alt(s)") or ""))
     else
-        setNameRow(you.nameRow, nil, nil, "Not linked yet")
-        setStateText(you.rankText, "Claim your character on the site, then sync.", true)
+        setNameRow(you.nameRow, nil, nil, "Not in the guild roster yet")
+        setStateText(you.rankText, "Waiting on a roster sweep or a site sync.", false)
     end
 
     local rows = SideQuest.Standings.GetDisplayRows()
     local myRow, rank, total = nil, nil, #rows
+    local meKey = me and me:lower()
     for i, row in ipairs(rows) do
         for _, char in ipairs(row.characters or {}) do
-            if char == me then
+            if meKey and char and char:lower() == meKey then
                 myRow, rank = row, i
             end
         end
     end
     if myRow then
         you.prText:SetText(string.format("PR %.3f  --  rank %d of %d", myRow.pr or 0, rank, total))
+    elseif not hasImport or not (member or liveMe) then
+        setStateText(you.prText, "No guild data yet. Sync Companion, then /reload.", false)
+    elseif not linked then
+        setStateText(you.prText, "sidequest-guild.com/account/#characters\n"
+            .. "Enter first and last name, then click Add.", false)
     else
-        setStateText(you.prText, "No standings yet -- an officer imports them after the first raid.", true)
+        setStateText(you.prText, "No standings yet. An officer imports them after the first raid.", false)
     end
 
     -- four-week EP/GP table, drawn from the sheet (if we've asked and gotten an answer)
@@ -1557,7 +1762,8 @@ function UI.RefreshYou()
         you.historyTable:Hide()
         you.baselineText:Hide()
         you.historyEmpty:Show()
-        setStateText(you.historyEmpty, "No sheet yet -- opening Ledger asks an officer for yours.", true)
+        setStateText(you.historyEmpty, sheet and sheet.found and "No points recorded in the last four weeks."
+            or "Raids > Points & Loot > Ask for my sheet", false)
         -- hidden regions still hold their space as anchors: hang the next
         -- section off the line that is showing
         you.nextEventHeading:SetPoint("TOPLEFT", you.historyEmpty, "BOTTOMLEFT", 0, -14)
@@ -1612,8 +1818,10 @@ function UI.RefreshYou()
         setStateText(you.badgesText, "None yet", true)
     end
     local altNames = {}
+    local mainKey = ((member and member.main) or me)
+    mainKey = mainKey and mainKey:lower()
     for _, c in ipairs((member and member.characters) or {}) do
-        if c.name ~= (member.main or me) then
+        if c.name and (not mainKey or c.name:lower() ~= mainKey) then
             table.insert(altNames, displayName(c.name))
         end
     end
@@ -1647,16 +1855,15 @@ function UI.RefreshYou()
         if m then
             setNameRow(row, m.character, m.class)
             row.zoneFS:SetText(m.zone or "")
+            row.zoneFS:SetShown(row:GetWidth() >= 310)
             row:Show()
-            row.zoneFS:Show()
         else
             row:Hide()
-            row.zoneFS:Hide()
         end
     end
     -- the list is only as tall as its rows, so "See all" and the news
     -- follow the count instead of leaving five empty lines
-    guildNow.onlineList:SetHeight(math.max(1, 14 * shownOnline))
+    guildNow.onlineList:SetHeight(math.max(1, 18 * shownOnline))
 
     local newsItems = SideQuest.News.Get()
     for _, row in ipairs(guildNow.newsRows) do
@@ -1666,7 +1873,7 @@ function UI.RefreshYou()
         if not guildNow.emptyText then
             guildNow.emptyText = makeFontString(guildNow.newsContent, FONT_BODY, 12, C.mist2, "LEFT")
             guildNow.emptyText:SetPoint("TOPLEFT")
-            guildNow.emptyText:SetWidth(300)
+            guildNow.emptyText:SetPoint("TOPRIGHT")
             guildNow.emptyText:SetWordWrap(true)
         end
         setStateText(guildNow.emptyText, "No news yet -- boss kills, loot and announcements show up here.", true)
@@ -1679,6 +1886,11 @@ function UI.RefreshYou()
         local row = guildNow.newsRows[i]
         if not row then
             row = createNewsRow(guildNow.newsContent)
+            row:SetPoint("TOPRIGHT", 0, -32 * (i - 1))
+            row.title:SetPoint("RIGHT", row, "RIGHT", 0, 6)
+            row.title:SetWordWrap(false)
+            row.meta:SetPoint("TOPRIGHT", row.title, "BOTTOMRIGHT", 0, -2)
+            row.meta:SetWordWrap(false)
             guildNow.newsRows[i] = row
         end
         row:SetPoint("TOPLEFT", 0, -32 * (i - 1))
@@ -1705,12 +1917,12 @@ local GUILD_DETAIL_INDENT, GUILD_DETAIL_LINE = 28, 16
 local function buildGuildDetail(content)
     local block = CreateFrame("Frame", nil, content)
     block:SetWidth(540)
-    block.nameRow = createNameRow(block, 14)
-    block.nameRow:SetPoint("TOPLEFT", GUILD_DETAIL_INDENT, 0)
-    block.metaText = makeFontString(block, FONT_BODY, 12, C.mist, "LEFT")
-    block.metaText:SetPoint("LEFT", block.nameRow, "RIGHT", 10, 0)
-    block.freshnessText = makeFontString(block, FONT_BODY_ITALIC, 10, C.mist2, "LEFT")
-    block.freshnessText:SetPoint("TOPLEFT", block.nameRow, "BOTTOMLEFT", 0, -4)
+    block.metaText = makeFontString(block, FONT_BODY, 12, C.ink, "LEFT")
+    block.metaText:SetPoint("TOPLEFT", GUILD_DETAIL_INDENT, -6)
+    block.metaText:SetWidth(340)
+    block.metaText:SetWordWrap(false)
+    block.freshnessText = makeFontString(block, FONT_BODY_ITALIC, 11, C.mist2, "RIGHT")
+    block.freshnessText:SetPoint("TOPRIGHT", 0, -6)
 
     block.profHeading = createSubHeading(block, "Professions")
     block.profHeading:SetWidth(520)
@@ -1733,9 +1945,15 @@ end
 -- when the live directory hasn't supplied that section's data yet; a
 -- live scan always wins.
 local function importedCharacter(character)
+    if not character then
+        return nil
+    end
+    -- Site-imported keys are lowercase; a live client preserves display
+    -- case (addon-identity-fix), so compare lowered.
+    local key = character:lower()
     for _, member in ipairs((SideQuestDB.guild and SideQuestDB.guild.members) or {}) do
         for _, char in ipairs(member.characters or {}) do
-            if char.name == character then
+            if char.name and char.name:lower() == key then
                 return char
             end
         end
@@ -1791,8 +2009,9 @@ function UI.PaintGuildDetail(block, character)
     local cdData = entry and entry.cd and entry.cd.d
     local imported = importedCharacter(character)
 
-    setNameRow(block.nameRow, character, charData and charData.class)
     local metaParts = {}
+    local class = charData and CLASS_WORD[classKey(charData.class)]
+    if class then table.insert(metaParts, class) end
     if charData and charData.level then table.insert(metaParts, "Level " .. charData.level) end
     local spec, specFromImport = charData and charData.spec, false
     if not spec and imported and imported.spec then
@@ -1889,20 +2108,39 @@ function UI.PaintGuildDetail(block, character)
     return y
 end
 
+-- The same anchors drive the header and every row. Name and zone absorb
+-- changes in window width. A long name, rank or zone stays on one line.
+local function guildColumns(row, name, class, level, rank, zone, seen)
+    name:SetPoint("RIGHT", row, "CENTER", -150, 0)
+    class:SetPoint("LEFT", row, "CENTER", -140, 0)
+    class:SetWidth(66)
+    level:SetPoint("RIGHT", row, "CENTER", -36, 0)
+    level:SetWidth(36)
+    rank:SetPoint("LEFT", row, "CENTER", -20, 0)
+    rank:SetWidth(104)
+    zone:SetPoint("LEFT", row, "CENTER", 94, 0)
+    zone:SetPoint("RIGHT", row, "RIGHT", -100, 0)
+    seen:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+    seen:SetWidth(86)
+    for _, fs in ipairs({ name, class, level, rank, zone, seen }) do
+        fs:SetWordWrap(false)
+    end
+end
+
 function UI.BuildGuildPanel(body)
     local panel = CreateFrame("Frame", nil, body)
     panel:SetAllPoints(body)
     panel:Hide()
     UI.panels.Guild = panel
 
-    local chamber = createChamber(panel, "SideQuestGuildChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "Guild")
-
-    local searchBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
-    searchBox:SetSize(180, 20)
-    searchBox:SetPoint("TOPLEFT", 14, -30)
+    local chamber = sectionChamber(panel, "SideQuestGuildChamber")
+    local toolbar = CreateFrame("Frame", nil, chamber.inner)
+    toolbar:SetPoint("TOPLEFT", 14, -10)
+    toolbar:SetPoint("TOPRIGHT", -24, -10)
+    toolbar:SetHeight(26)
+    local searchBox = CreateFrame("EditBox", nil, toolbar, "InputBoxTemplate")
+    searchBox:SetHeight(26)
+    searchBox:SetPoint("LEFT")
     searchBox:SetAutoFocus(false)
     searchBox:SetScript("OnTextChanged", function()
         UI.RefreshGuild()
@@ -1911,89 +2149,87 @@ function UI.BuildGuildPanel(body)
     chamber.searchBox = searchBox
     submitOnEnter(searchBox) -- it filters as you type; Enter just lets go
 
-    local onlineOnly = createCheckbox(chamber.inner, 16)
-    onlineOnly:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
-    local onlineOnlyLabel = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
-    onlineOnlyLabel:SetPoint("LEFT", onlineOnly, "RIGHT", 2, 0)
+    local onlineOnly = createCheckbox(toolbar, 16)
+    searchBox:SetPoint("RIGHT", onlineOnly, "LEFT", -16, 0)
+    local onlineOnlyLabel = makeFontString(toolbar, FONT_BODY, 12, C.mist, "LEFT")
+    onlineOnlyLabel:SetPoint("LEFT", onlineOnly, "RIGHT", 4, 0)
     onlineOnlyLabel:SetText("Online only")
     onlineOnly:SetScript("OnClick", function() UI.RefreshGuild() end)
     chamber.onlineOnly = onlineOnly
 
-    local classFilterBtn = createButton(chamber.inner, "quiet", "Class: All", 100, 20)
-    classFilterBtn:SetPoint("LEFT", onlineOnlyLabel, "RIGHT", 14, 0)
+    local classFilterBtn = createButton(toolbar, "quiet", "Class: All", 116, 26)
+    onlineOnly:SetPoint("RIGHT", classFilterBtn, "LEFT", -88, 0)
     chamber.classFilter = nil
     classFilterBtn:SetScript("OnClick", function()
-        local order = { nil, "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
-        local idx = 1
+        local order = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+        local idx = 0
         for i, v in ipairs(order) do
             if v == chamber.classFilter then idx = i end
         end
-        chamber.classFilter = order[(idx % #order) + 1]
+        chamber.classFilter = order[idx + 1]
         classFilterBtn:SetText("Class: " .. (chamber.classFilter and CLASS_WORD[chamber.classFilter] or "All"))
         UI.RefreshGuild()
     end)
     chamber.classFilterBtn = classFilterBtn
 
-    local rankFilterBtn = createButton(chamber.inner, "quiet", "Rank: All", 110, 20)
-    rankFilterBtn:SetPoint("LEFT", classFilterBtn, "RIGHT", 6, 0)
+    local rankFilterBtn = createButton(toolbar, "quiet", "Rank: All", 156, 26)
+    rankFilterBtn:SetPoint("RIGHT")
+    rankFilterBtn.label:SetWidth(144)
+    rankFilterBtn.label:SetWordWrap(false)
+    classFilterBtn:SetPoint("RIGHT", rankFilterBtn, "LEFT", -8, 0)
     chamber.rankFilter = nil
     rankFilterBtn:SetScript("OnClick", function()
-        local ranks, seen = { nil }, {}
+        local ranks, seen = {}, {}
         for _, r in ipairs(SideQuest.Roster.MergedRows()) do
             if r.rank and not seen[r.rank] then
                 seen[r.rank] = true
                 table.insert(ranks, r.rank)
             end
         end
-        local idx = 1
+        local idx = 0
         for i, v in ipairs(ranks) do
             if v == chamber.rankFilter then idx = i end
         end
-        chamber.rankFilter = ranks[(idx % #ranks) + 1]
+        chamber.rankFilter = ranks[idx + 1]
         rankFilterBtn:SetText("Rank: " .. (chamber.rankFilter or "All"))
         UI.RefreshGuild()
     end)
     chamber.rankFilterBtn = rankFilterBtn
 
-    -- header row: Name | Level | Rank | Zone | Last seen
     local header = CreateFrame("Frame", nil, chamber.inner)
-    header:SetPoint("TOPLEFT", 14, -58)
-    header:SetPoint("TOPRIGHT", -28, -58)
-    header:SetHeight(16)
-    local COLS = { name = 0, level = 230, rank = 300, zone = 420, lastSeen = 540 }
-    chamber.cols = COLS
-    local function headerLabel(text, x, w, justify)
-        local fs = makeFontString(header, FONT_BODY, 10, C.mist2, justify or "LEFT")
-        fs:SetPoint("TOPLEFT", x, 0)
-        if w then fs:SetWidth(w) end
-        fs:SetText(trackedCaps(text))
+    header:SetPoint("TOPLEFT", toolbar, "BOTTOMLEFT", 0, -8)
+    header:SetPoint("TOPRIGHT", toolbar, "BOTTOMRIGHT", 0, -8)
+    header:SetHeight(24)
+    local function headerLabel(text, justify)
+        local fs = makeFontString(header, FONT_DISPLAY, 11, C.mist, justify or "LEFT")
+        fs:SetText(text)
         return fs
     end
-    headerLabel("Name", COLS.name)
-    headerLabel("Level", COLS.level, 40, "RIGHT")
-    headerLabel("Rank", COLS.rank)
-    headerLabel("Zone", COLS.zone)
-    headerLabel("Last seen", COLS.lastSeen)
-    local headerLine = hairline(chamber.inner)
-    headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -3)
-    headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -3)
+    local name = headerLabel("Name")
+    name:SetPoint("LEFT", 36, 0)
+    guildColumns(header, name, headerLabel("Class"), headerLabel("Lvl", "RIGHT"),
+        headerLabel("Rank"), headerLabel("Zone"), headerLabel("Last seen", "RIGHT"))
+    local headerLine = hairline(header)
+    headerLine:SetPoint("BOTTOMLEFT")
+    headerLine:SetPoint("BOTTOMRIGHT")
 
-    local scroll, content = buildScroll(chamber.inner, -80)
+    local scroll, content = buildScroll(chamber.inner)
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -2)
+    scroll:SetPoint("BOTTOMRIGHT", -24, 12)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content, chamber.rows = scroll, content, {}
     chamber.expanded = {}
     chamber.detailBlock = buildGuildDetail(content)
     panel.chamber = chamber
 end
 
--- Whisper/Invite sit right of the Last seen column, never over a column's
--- text: the row runs on past Last seen just far enough to hold them.
-local GUILD_ROW_LAST_SEEN_W = 64
-local GUILD_ROW_BUTTON_W, GUILD_ROW_BUTTON_GAP = 66, 6
-
-local function buildGuildRow(content, cols)
+local function buildGuildRow(content)
     local ui = CreateFrame("Button", nil, content)
-    local buttonsLeft = cols.lastSeen + GUILD_ROW_LAST_SEEN_W
-    ui:SetSize(buttonsLeft + 2 * GUILD_ROW_BUTTON_W + GUILD_ROW_BUTTON_GAP, 22)
+    ui:SetHeight(26)
+    local highlight = ui:CreateTexture(nil, "BACKGROUND")
+    highlight:SetAllPoints(ui)
+    highlight:SetColorTexture(0.52, 0.48, 0.94, 0.14)
     -- Everything in the row anchors to the row itself: a region anchored to
     -- a frame whose rect is invalid (one point and no explicit height, as a
     -- width-only spacer frame had here) is never drawn in game, which is
@@ -2006,21 +2242,16 @@ local function buildGuildRow(content, cols)
     ui.statusIcon:SetPoint("LEFT", 20, 0)
     ui.nameRow = createNameRow(ui, 13)
     ui.nameRow:SetPoint("LEFT", ui.statusIcon, "RIGHT", 6, 0)
+    ui.nameRow.classFS:ClearAllPoints()
     ui.levelText = makeFontString(ui, FONT_BODY, 12, C.ink, "RIGHT")
-    ui.levelText:SetWidth(40)
-    ui.levelText:SetPoint("LEFT", cols.level, 0)
     ui.rankText = makeFontString(ui, FONT_BODY, 12, C.mist, "LEFT")
-    ui.rankText:SetPoint("LEFT", cols.rank, 0)
     ui.zoneText = makeFontString(ui, FONT_BODY, 12, C.mist, "LEFT")
-    ui.zoneText:SetPoint("LEFT", cols.zone, 0)
-    -- Last seen doubles as the word that goes with the online gem
-    -- (DESIGN.md: online state is the gem plus the word).
-    ui.lastSeenText = makeFontString(ui, FONT_BODY, 11, C.mist2, "LEFT")
-    ui.lastSeenText:SetPoint("LEFT", cols.lastSeen, 0)
-    ui.whisperBtn = createButton(ui, "quiet", "Whisper", GUILD_ROW_BUTTON_W, 18)
-    ui.whisperBtn:SetPoint("LEFT", buttonsLeft, 0)
-    ui.inviteBtn = createButton(ui, "quiet", "Invite", GUILD_ROW_BUTTON_W, 18)
-    ui.inviteBtn:SetPoint("LEFT", ui.whisperBtn, "RIGHT", GUILD_ROW_BUTTON_GAP, 0)
+    ui.lastSeenText = makeFontString(ui, FONT_BODY, 11, C.mist2, "RIGHT")
+    guildColumns(ui, ui.nameRow.nameFS, ui.nameRow.classFS, ui.levelText, ui.rankText, ui.zoneText, ui.lastSeenText)
+    ui.inviteBtn = createButton(ui, "quiet", "Invite", 54, 22)
+    ui.inviteBtn:SetPoint("RIGHT", -4, 0)
+    ui.whisperBtn = createButton(ui, "quiet", "Whisper", 66, 22)
+    ui.whisperBtn:SetPoint("RIGHT", ui.inviteBtn, "LEFT", -6, 0)
     ui.whisperBtn:Hide()
     ui.inviteBtn:Hide()
     -- Whisper/Invite sit inside the row's own hit rect, so moving the
@@ -2033,13 +2264,12 @@ local function buildGuildRow(content, cols)
     -- buttons' own OnLeave (createButton's hover-paint reset) is hooked,
     -- not replaced, as a backstop for the same reason.
     local function updateHoverButtons()
-        if ui.selected or ui:IsMouseOver() then
-            ui.whisperBtn:Show()
-            ui.inviteBtn:Show()
-        else
-            ui.whisperBtn:Hide()
-            ui.inviteBtn:Hide()
-        end
+        local active = ui.selected or ui:IsMouseOver()
+        highlight:SetShown(active)
+        ui.lastSeenText:SetShown(not active)
+        ui.zoneText:SetPoint("RIGHT", ui, "RIGHT", active and -140 or -100, 0)
+        ui.whisperBtn:SetShown(active)
+        ui.inviteBtn:SetShown(active)
     end
     ui:SetScript("OnEnter", updateHoverButtons)
     ui:SetScript("OnLeave", updateHoverButtons)
@@ -2145,13 +2375,13 @@ function UI.RefreshGuild()
         local gem = r.online and C.online or C.offline
         ui.statusIcon:SetVertexColor(gem[1], gem[2], gem[3], 1)
         setNameRow(ui.nameRow, r.character, r.class)
-        ui.levelText:SetText(r.level and tostring(r.level) or "--")
+        ui.levelText:SetText(r.level and r.level ~= 0 and tostring(r.level) or "--")
         ui.rankText:SetText(r.rank or "")
         ui.zoneText:SetText(r.zone or "")
         -- same tint as the gem: online reads green, offline muted
         ui.lastSeenText:SetText(r.online and "Online"
             or (r.last_online_hours and (r.last_online_hours .. "h ago") or "Offline"))
-        ui.lastSeenText:SetTextColor(gem[1], gem[2], gem[3], 1)
+        textColor(ui.lastSeenText, gem, r.online and "green" or "text2")
         ui.whisperBtn:SetScript("OnClick", function()
             SideQuest.Whisper(r.character)
         end)
@@ -2173,7 +2403,7 @@ function UI.RefreshGuild()
         i = i + 1
         local ui = chamber.rows[i]
         if not ui then
-            ui = buildGuildRow(chamber.content, chamber.cols)
+            ui = buildGuildRow(chamber.content)
             chamber.rows[i] = ui
         end
         local expandKey = g.main.member_id or g.main.character
@@ -2185,8 +2415,9 @@ function UI.RefreshGuild()
             UI.RefreshGuild()
         end)
         ui:SetPoint("TOPLEFT", 0, -y)
+        ui:SetPoint("TOPRIGHT", 0, -y)
         paintRow(ui, g.main, 20)
-        y = y + 24
+        y = y + 26
         if chamber.selectedCharacter == g.main.character then
             chamber.detailBlock:ClearAllPoints()
             chamber.detailBlock:SetPoint("TOPLEFT", 20, -y)
@@ -2199,12 +2430,13 @@ function UI.RefreshGuild()
                 i = i + 1
                 local altUi = chamber.rows[i]
                 if not altUi then
-                    altUi = buildGuildRow(chamber.content, chamber.cols)
+                    altUi = buildGuildRow(chamber.content)
                     chamber.rows[i] = altUi
                 end
                 altUi:SetPoint("TOPLEFT", 0, -y)
+                altUi:SetPoint("TOPRIGHT", 0, -y)
                 paintRow(altUi, alt, 46)
-                y = y + 24
+                y = y + 26
                 if chamber.selectedCharacter == alt.character then
                     chamber.detailBlock:ClearAllPoints()
                     chamber.detailBlock:SetPoint("TOPLEFT", 20, -y)
@@ -2286,7 +2518,7 @@ function UI.RefreshCrafters()
     if not panel then
         return
     end
-    UI.ShowCraftersSub(panel.activeSub or "Search")
+    UI.ShowCraftersSub(panel.activeSub or CRAFTERS_SUBTABS[1])
 end
 
 local function makeCraftersSub(panel, key)
@@ -2307,11 +2539,11 @@ function UI.BuildCraftersSearch(panel)
     chamber:SetAllPoints(sub)
 
     local searchBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
-    skinEditBox(searchBox, "Search recipes or crafters")
-    searchBox:SetSize(260, 20)
+    skinEditBox(searchBox, "Recipe or profession")
+    searchBox:SetSize(260, 26)
     searchBox:SetPoint("TOPLEFT", 14, -10)
     searchBox:SetAutoFocus(false)
-    local searchBtn = createButton(chamber.inner, "primary", "Search", 80, 20)
+    local searchBtn = createButton(chamber.inner, "primary", "Search", 80, 26)
     searchBtn:SetPoint("LEFT", searchBox, "RIGHT", 8, 0)
     searchBtn:SetScript("OnClick", function()
         local text = searchBox:GetText()
@@ -2330,7 +2562,8 @@ function UI.BuildCraftersSearch(panel)
     summaryText:SetPoint("TOPLEFT", searchBox, "BOTTOMLEFT", 0, -8)
     chamber.summaryText = summaryText
 
-    local scroll, content = buildScroll(chamber.inner, -56)
+    local scroll, content = buildScroll(chamber.inner, -64)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content, chamber.groupRows = scroll, content, {}
     panel.searchChamber = chamber
 end
@@ -2414,7 +2647,6 @@ function UI.RefreshCraftersSearch()
         table.insert(summaryParts, prof .. " (" .. count .. ")")
     end
     if #summaryParts > 0 then
-        chamber.summaryText:SetTextColor(C.mist2[1], C.mist2[2], C.mist2[3], 1)
         chamber.summaryText:SetText(table.concat(summaryParts, "  --  "))
     else
         chamber.summaryText:SetText("")
@@ -2425,7 +2657,8 @@ function UI.RefreshCraftersSearch()
             chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 12, C.mist2, "LEFT")
             chamber.emptyText:SetPoint("TOPLEFT")
         end
-        setStateText(chamber.emptyText, "Search a recipe or profession above to see who can craft it.", false)
+        setStateText(chamber.emptyText, query and "No matching crafters yet. Try a shorter recipe or profession name."
+            or "Search a recipe or profession above to see who can craft it.", false)
         return
     elseif chamber.emptyText then
         chamber.emptyText:SetText("")
@@ -2456,25 +2689,27 @@ function UI.RefreshCraftersSearch()
             local row = g.rows[ri]
             if not row then
                 row = CreateFrame("Frame", nil, chamber.content)
-                row:SetSize(540, 20)
+                row:SetHeight(26)
                 row.nameRow = createNameRow(row, 12)
                 row.nameRow:SetPoint("LEFT", 4, 0)
-                row.skillText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
-                row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
+                row.nameRow.nameFS:SetPoint("RIGHT", row, "CENTER", -12, 0)
+                row.nameRow.nameFS:SetWordWrap(false)
+                row.skillText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
+                row.skillText:SetPoint("LEFT", row, "CENTER", 0, 0)
+                row.whisperBtn = createButton(row, "quiet", "Whisper", 70, 22)
                 row.whisperBtn:SetPoint("RIGHT", 0, 0)
                 g.rows[ri] = row
             end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 0, -y)
+            row:SetPoint("TOPRIGHT", 0, -y)
             setNameRow(row.nameRow, entry.character, nil)
-            row.skillText:ClearAllPoints()
-            row.skillText:SetPoint("LEFT", row.nameRow, "RIGHT", 10, 0)
             row.skillText:SetText((entry.skill and ("skill " .. entry.skill) or "") .. (entry.online and "  (online)" or "  (offline)"))
             row.whisperBtn:SetScript("OnClick", function()
                 SideQuest.Whisper(entry.character)
             end)
             row:Show()
-            y = y + 20
+            y = y + 26
         end
         y = y + 6
     end
@@ -2514,6 +2749,21 @@ local function professionLabel(profession)
     return "Profession: " .. (profession or "All")
 end
 
+local function professionColumns(row, name, profession, skill, recipes, seen)
+    name:SetPoint("RIGHT", row, "CENTER", -142, 0)
+    name:SetWordWrap(false)
+    profession:SetPoint("LEFT", row, "CENTER", -130, 0)
+    profession:SetPoint("RIGHT", row, "RIGHT", -342, 0)
+    profession:SetWordWrap(false)
+    skill:SetPoint("RIGHT", row, "RIGHT", -246, 0)
+    skill:SetWidth(90)
+    recipes:SetPoint("RIGHT", row, "RIGHT", -170, 0)
+    recipes:SetWidth(70)
+    seen:SetPoint("LEFT", row, "RIGHT", -154, 0)
+    seen:SetWidth(78)
+    seen:SetWordWrap(false)
+end
+
 function UI.BuildCraftersProfessions(panel)
     local sub = makeCraftersSub(panel, "Professions")
     local chamber = createChamber(sub, "SideQuestCraftersProfessionsChamber")
@@ -2521,7 +2771,7 @@ function UI.BuildCraftersProfessions(panel)
 
     -- chamber.profession nil means all; a click steps All -> first ->
     -- ... -> last -> All
-    local professionBtn = createButton(chamber.inner, "quiet", professionLabel(nil), 190, 20)
+    local professionBtn = createButton(chamber.inner, "quiet", professionLabel(nil), 210, 26)
     professionBtn:SetPoint("TOPLEFT", 14, -10)
     professionBtn:SetScript("OnClick", function()
         local names = professionNames()
@@ -2538,27 +2788,23 @@ function UI.BuildCraftersProfessions(panel)
 
     local header = CreateFrame("Frame", nil, chamber.inner)
     header:SetPoint("TOPLEFT", 14, -44)
-    header:SetPoint("TOPRIGHT", -28, -44)
+    header:SetPoint("TOPRIGHT", -24, -44)
     header:SetHeight(16)
-    local COLS = { name = 0, profession = 150, skill = 250, recipes = 360, lastSeen = 430 }
-    chamber.cols = COLS
-    local function headerLabel(text, x, w, justify)
-        local fs = makeFontString(header, FONT_BODY, 10, C.mist2, justify or "LEFT")
-        fs:SetPoint("TOPLEFT", x, 0)
-        if w then fs:SetWidth(w) end
-        fs:SetText(trackedCaps(text))
-        return fs
+    local function heading(text, align)
+        local label = makeFontString(header, FONT_BODY, 10, C.mist2, align or "LEFT")
+        label:SetText(trackedCaps(text))
+        return label
     end
-    headerLabel("Name", COLS.name)
-    headerLabel("Profession", COLS.profession)
-    headerLabel("Skill / Max", COLS.skill, 90, "RIGHT")
-    headerLabel("Recipes", COLS.recipes, 60, "RIGHT")
-    headerLabel("Last seen", COLS.lastSeen)
+    local name = heading("Name")
+    name:SetPoint("LEFT")
+    professionColumns(header, name, heading("Profession"), heading("Skill / Max", "RIGHT"),
+        heading("Recipes", "RIGHT"), heading("Last seen"))
     local headerLine = hairline(chamber.inner)
     headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -3)
     headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -3)
 
     local scroll, content = buildScroll(chamber.inner, -66)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content, chamber.rows = scroll, content, {}
     panel.professionsChamber = chamber
 end
@@ -2625,50 +2871,38 @@ function UI.RefreshCraftersProfessions()
         chamber.noResultText:SetText("")
     end
 
-    local COLS = chamber.cols
     for i, m in ipairs(members) do
         local row = chamber.rows[i]
         if not row then
             row = CreateFrame("Frame", nil, chamber.content)
-            row:SetSize(560, 22)
+            row:SetHeight(26)
+            row:SetPoint("TOPLEFT", 0, -26 * (i - 1))
+            row:SetPoint("TOPRIGHT", 0, -26 * (i - 1))
             row.nameRow = createNameRow(row, 12)
-            row.nameRow:SetPoint("LEFT", 0, 0)
+            row.nameRow:SetPoint("LEFT")
             row.skillText = makeFontString(row, FONT_BODY, 12, C.ink, "RIGHT")
-            row.skillText:SetWidth(90)
             row.recipesText = makeFontString(row, FONT_BODY, 12, C.mist, "RIGHT")
-            row.recipesText:SetWidth(60)
             row.professionText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
-            row.professionText:SetWidth(95)
             row.lastSeenText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
-            row.lastSeenText:SetWidth(60)
-            row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
-            row.whisperBtn:SetPoint("RIGHT", 0, 0)
+            professionColumns(row, row.nameRow.nameFS, row.professionText, row.skillText, row.recipesText, row.lastSeenText)
+            row.whisperBtn = createButton(row, "quiet", "Whisper", 70, 22)
+            row.whisperBtn:SetPoint("RIGHT")
             chamber.rows[i] = row
         end
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 0, -22 * (i - 1))
         setNameRow(row.nameRow, m.character, nil)
-        row.professionText:ClearAllPoints()
-        row.professionText:SetPoint("LEFT", COLS.profession, 0)
         row.professionText:SetText(m.profession or "")
-        row.skillText:ClearAllPoints()
-        row.skillText:SetPoint("LEFT", COLS.skill, 0)
         row.skillText:SetText((m.skill or 0) .. " / " .. (m.max_skill or "--"))
-        row.recipesText:ClearAllPoints()
-        row.recipesText:SetPoint("LEFT", COLS.recipes, 0)
         local recipeCount = craftersRecipeCount(m.character, m.profession)
         row.recipesText:SetText(recipeCount and tostring(recipeCount) or "--")
-        row.lastSeenText:ClearAllPoints()
-        row.lastSeenText:SetPoint("LEFT", COLS.lastSeen, 0)
         row.lastSeenText:SetText(m.online and "Online" or ago(craftersLastSeen(m.character)))
         local seenColor = m.online and C.online or C.offline
-        row.lastSeenText:SetTextColor(seenColor[1], seenColor[2], seenColor[3], 1)
+        textColor(row.lastSeenText, seenColor, m.online and "green" or "text2")
         row.whisperBtn:SetScript("OnClick", function()
             SideQuest.Whisper(m.character)
         end)
         row:Show()
     end
-    setScrollContentHeight(chamber.scroll, 22 * #members)
+    setScrollContentHeight(chamber.scroll, 26 * #members)
 end
 
 -- Cooldowns: every tracked craft cooldown, who has it and when it's ready
@@ -2680,6 +2914,7 @@ function UI.BuildCraftersCooldowns(panel)
     chamber:SetAllPoints(sub)
 
     local scroll, content = buildScroll(chamber.inner, -10)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content, chamber.groupRows = scroll, content, {}
     panel.cooldownsChamber = chamber
 end
@@ -2733,25 +2968,27 @@ function UI.RefreshCraftersCooldowns()
                 local row = g.rows[ri]
                 if not row then
                     row = CreateFrame("Frame", nil, chamber.content)
-                    row:SetSize(540, 20)
+                    row:SetHeight(26)
                     row.nameRow = createNameRow(row, 12)
                     row.nameRow:SetPoint("LEFT", 4, 0)
-                    row.readyText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
-                    row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
+                    row.nameRow.nameFS:SetPoint("RIGHT", row, "CENTER", -114, 0)
+                    row.nameRow.nameFS:SetWordWrap(false)
+                    row.readyText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
+                    row.readyText:SetPoint("LEFT", row, "CENTER", 0, 0)
+                    row.whisperBtn = createButton(row, "quiet", "Whisper", 70, 22)
                     row.whisperBtn:SetPoint("RIGHT", 0, 0)
                     g.rows[ri] = row
                 end
                 row:ClearAllPoints()
                 row:SetPoint("TOPLEFT", 0, -y)
+                row:SetPoint("TOPRIGHT", 0, -y)
                 setNameRow(row.nameRow, h.character, h.class)
-                row.readyText:ClearAllPoints()
-                row.readyText:SetPoint("LEFT", row.nameRow, "RIGHT", 10, 0)
                 row.readyText:SetText(readyWord(h.ready_at))
                 row.whisperBtn:SetScript("OnClick", function()
                     SideQuest.Whisper(h.character)
                 end)
                 row:Show()
-                y = y + 20
+                y = y + 26
             end
             y = y + 6
         end
@@ -2784,7 +3021,7 @@ function UI.BuildMarketPanel(body)
     panel.subButtons = {}
     local prev
     for _, name in ipairs(MARKET_SUBTABS) do
-        local btn = UI.CreatePanelTab(panel, name, true)
+        local btn = UI.CreatePanelTab(panel, MARKET_LABELS[name] or name, true)
         if prev then
             btn:SetPoint("LEFT", prev, "RIGHT", 3, 0)
         else
@@ -2842,40 +3079,91 @@ local function makeMarketSub(panel, key)
     return sub
 end
 
--- Browse: an item lookup (sellers and their price, standing buy offers,
--- who has it in bags/bank), plus the guild's full standing-requests feed.
+-- Search results and shared stock open the same item view. Never pick a
+-- partial match for the player, especially when creating a request.
+local function browseItem(chamber, id, matches)
+    chamber.lookupItemId, chamber.matches = id, matches
+    chamber.scroll:SetVerticalScroll(0)
+    UI.RefreshMarketBrowse()
+end
 
 function UI.BuildMarketBrowse(panel)
     local sub = makeMarketSub(panel, "Browse")
     local chamber = createChamber(sub, "SideQuestMarketBrowseChamber")
     chamber:SetAllPoints(sub)
 
+    local introText = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
+    introText:SetPoint("TOPLEFT", 14, -10)
+    introText:SetPoint("TOPRIGHT", -24, -10)
+    introText:SetWordWrap(true)
+    introText:SetText("Search by name, item ID or shift-clicked link. Whisper a guildmate to arrange a trade.")
+
     local lookupBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
     skinEditBox(lookupBox, "Item name, link or ID")
-    lookupBox:SetSize(180, 20)
-    lookupBox:SetPoint("TOPLEFT", 14, -10)
+    lookupBox:SetSize(240, 26)
+    lookupBox:SetPoint("TOPLEFT", introText, "BOTTOMLEFT", 0, -10)
     lookupBox:SetAutoFocus(false)
     acceptItemLinks(lookupBox)
-    local lookupBtn = createButton(chamber.inner, "primary", "Who has it", 110, 20)
+    local lookupBtn = createButton(chamber.inner, "primary", "Find item", 100, 26)
     lookupBtn:SetPoint("LEFT", lookupBox, "RIGHT", 8, 0)
+    local clearBtn = createButton(chamber.inner, "quiet", "Show all", 90, 26)
+    clearBtn:SetPoint("LEFT", lookupBtn, "RIGHT", 8, 0)
     lookupBtn:SetScript("OnClick", function()
-        local itemId = parseItemInput(lookupBox)
-        if itemId then
-            chamber.lookupItemId = itemId
-            UI.RefreshMarketBrowse()
-        end
+        local text = lookupBox:GetText()
+        local id, matches = parseItemInput(lookupBox)
+        if not id and text:find("%S") then matches = matches or {} end
+        browseItem(chamber, id, matches)
     end)
-    chamber.lookupBox, chamber.lookupBtn = lookupBox, lookupBtn
+    clearBtn:SetScript("OnClick", function()
+        lookupBox:SetText("")
+        browseItem(chamber)
+    end)
+    local request = createButton(chamber.inner, "quiet", "Request item", 108, 26)
+    request:SetPoint("TOPRIGHT", introText, "BOTTOMRIGHT", 0, -10)
+    request:SetScript("OnClick", function()
+        local id = chamber.lookupItemId
+        if not id then return end
+        UI.ShowMarketSub("Mine")
+        local mine = panel.mineChamber
+        local editor = mine.requestEditor
+        mine.scroll:SetVerticalScroll(math.min(mine.requestTop, math.max(0, mine.content:GetHeight() - mine.scroll:GetHeight())))
+        if editor.itemBox:GetText() ~= "" and parseItemInput(editor.itemBox) ~= id then
+            setStateText(editor.feedback, "Finish or clear your current request before starting another.", true)
+            editor.itemBox:SetFocus()
+            return
+        end
+        local name = SideQuest.Market.ItemLabel(id)
+        editor.itemBox:SetText(SideQuest.Market.ParseItemArg(name) == id and name or tostring(id))
+        setStateText(editor.feedback, "Draft for " .. name .. ". Check the quantity before posting.", false)
+        editor.fields.qty:SetFocus()
+    end)
+    chamber.requestBtn = request
+    chamber.lookupBox, chamber.lookupBtn, chamber.clearBtn = lookupBox, lookupBtn, clearBtn
     submitOnEnter(lookupBox, lookupBtn)
 
-    local resultHeading = createSubHeading(chamber.inner, "Item")
-    resultHeading:SetPoint("TOPLEFT", lookupBox, "BOTTOMLEFT", 0, -10)
-    resultHeading:SetWidth(540)
+    local lookupFeedback = makeFontString(chamber.inner, FONT_BODY, 11, C.mist2, "LEFT")
+    lookupFeedback:SetPoint("TOPLEFT", lookupBox, "BOTTOMLEFT", 0, -4)
+    lookupFeedback:SetPoint("TOPRIGHT", request, "BOTTOMRIGHT", 0, -4)
+    lookupFeedback:SetWordWrap(true)
+    lookupFeedback:SetText("")
+    chamber.lookupFeedback = lookupFeedback
+
+    local resultHeading = createSubHeading(chamber.inner, "All listings")
+    resultHeading:SetPoint("TOPLEFT", lookupFeedback, "BOTTOMLEFT", 0, -8)
+    resultHeading:SetPoint("TOPRIGHT", lookupFeedback, "BOTTOMRIGHT", 0, -8)
     chamber.resultHeading = resultHeading
 
-    local scroll, content = buildScroll(chamber.inner, -72)
+    -- The scroll anchors off resultHeading's actual bottom edge rather than
+    -- a fixed offset, so it always starts right after the header above
+    -- regardless of how many lines the intro/feedback text wraps to.
+    local scroll, content = buildScroll(chamber.inner, -200)
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", resultHeading, "BOTTOMLEFT", 0, -8)
+    scroll:SetPoint("BOTTOMRIGHT", chamber.inner, "BOTTOMRIGHT", -24, 12)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content = scroll, content
     chamber.sellRows, chamber.buyRows, chamber.holdRows, chamber.requestRows = {}, {}, {}, {}
+    chamber.craftRows, chamber.itemRows = {}, {}
     chamber.sectionHeads = {}
     panel.browseChamber = chamber
 end
@@ -2884,24 +3172,104 @@ end
 -- requests, since none of those lists need more than a whisper button.
 local function marketRow(parent)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(540, 20)
+    row:SetHeight(30)
     row.nameRow = createNameRow(row, 12)
     row.nameRow:SetPoint("LEFT", 4, 0)
-    row.detailText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
-    row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
-    row.whisperBtn:SetPoint("RIGHT", 0, 0)
+    row.nameRow.nameFS:SetWidth(150)
+    row.nameRow.nameFS:SetWordWrap(false)
+    row.whisperBtn = createButton(row, "quiet", "Whisper", 76, 22)
+    row.whisperBtn:SetPoint("RIGHT")
+    row.whisperBtn:SetScript("OnClick", function()
+        if row.mine then UI.ShowMarketSub("Mine") else SideQuest.Whisper(row.character) end
+    end)
+    row.detailText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
+    row.detailText:SetPoint("LEFT", 164, 0)
+    row.detailText:SetPoint("RIGHT", row.whisperBtn, "LEFT", -10, 0)
+    row.detailText:SetMaxLines(2)
     return row
 end
 
-local function paintMarketRow(row, character, detail, class)
-    row:Show()
-    setNameRow(row.nameRow, character, class)
-    row.detailText:ClearAllPoints()
-    row.detailText:SetPoint("LEFT", row.nameRow, "RIGHT", 10, 0)
-    row.detailText:SetText(detail)
-    row.whisperBtn:SetScript("OnClick", function()
-        SideQuest.Whisper(character)
+local function byItem(a, b)
+    if a.name ~= b.name then return a.name < b.name end
+    return a.character < b.character
+end
+
+local function allMarketRows()
+    local sellers, buyers = {}, {}
+    local function collect(out, character, rows)
+        for _, row in ipairs(rows) do
+            out[#out + 1] = { character = character, name = SideQuest.Market.ItemLabel(row.item_id),
+                item_id = row.item_id, price = row.price, qty = row.qty }
+        end
+    end
+    for character, entry in SideQuest.Directory.All() do
+        local market = entry.market and entry.market.d
+        if market and market.sell then collect(sellers, character, market.sell) end
+        if market and market.buy then collect(buyers, character, market.buy) end
+    end
+    table.sort(sellers, byItem)
+    table.sort(buyers, byItem)
+    return sellers, buyers
+end
+
+-- These are inventory counts, not offers. Only look up names/icons for
+-- visible rows, not every item in every character's bags and bank.
+local function marketHighlights()
+    local totals, items = {}, {}
+    local function count(slots)
+        if not slots then return end
+        for _, slot in ipairs(slots) do
+            local id = slot[1]
+            if not totals[id] then items[#items + 1] = id end
+            totals[id] = (totals[id] or 0) + slot[2]
+        end
+    end
+    for _, entry in SideQuest.Directory.All() do
+        local stock = entry.stock and entry.stock.d
+        if stock then
+            count(stock.bags)
+            count(stock.bank)
+        end
+    end
+    -- A site sync can provide demand before anyone shares stock.
+    local stock = #items > 0
+    if not stock then
+        for id, price in pairs(SideQuestDB.prices) do
+            if (price.w or 0) > 0 then
+                items[#items + 1] = id
+                totals[id] = price.w
+            end
+        end
+    end
+    table.sort(items, function(a, b)
+        if totals[a] ~= totals[b] then return totals[a] > totals[b] end
+        return a < b
     end)
+    return items, totals, stock
+end
+
+local function marketItemRow(chamber)
+    local row = CreateFrame("Frame", nil, chamber.content)
+    row:SetHeight(30)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(22, 22)
+    row.icon:SetPoint("LEFT", 4, 0)
+    UI.ApplyPlaneSkin("item", row.icon)
+    row.name = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+    row.name:SetPoint("LEFT", 34, 0)
+    row.name:SetPoint("RIGHT", row, "CENTER", -12, 0)
+    row.name:SetWordWrap(false)
+    row.view = createButton(row, "quiet", "View", 76, 22)
+    row.view:SetPoint("RIGHT")
+    row.view:SetScript("OnClick", function()
+        chamber.lookupBox:SetText(row.name:GetText())
+        browseItem(chamber, row.id)
+    end)
+    row.detail = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
+    row.detail:SetPoint("LEFT", row, "CENTER")
+    row.detail:SetPoint("RIGHT", row.view, "LEFT", -8, 0)
+    row.detail:SetWordWrap(false)
+    return row
 end
 
 function UI.RefreshMarketBrowse()
@@ -2910,7 +3278,9 @@ function UI.RefreshMarketBrowse()
         return
     end
     local chamber = panel.browseChamber
-    for _, rows in ipairs({ chamber.sellRows, chamber.buyRows, chamber.holdRows, chamber.requestRows }) do
+    local me = SideQuest.NormalizeUnit("player")
+    for _, rows in ipairs({ chamber.sellRows, chamber.buyRows, chamber.holdRows, chamber.requestRows,
+        chamber.craftRows, chamber.itemRows }) do
         for _, row in ipairs(rows) do row:Hide() end
     end
     for _, head in pairs(chamber.sectionHeads) do head:Hide() end
@@ -2963,16 +3333,64 @@ function UI.RefreshMarketBrowse()
             end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 0, -y)
-            paintMarketRow(row, entry.character, detailFn(entry), entry.class)
-            y = y + 20
+            row:SetPoint("TOPRIGHT", 0, -y)
+            row.character, row.mine = entry.character, entry.character == me
+            setNameRow(row.nameRow, entry.character)
+            row.detailText:SetText(detailFn(entry))
+            row.whisperBtn:SetText(row.mine and "Manage" or "Whisper")
+            row:Show()
+            y = y + 30
         end
         y = y + 6
     end
 
+    local function itemRow(i, id, name, detail)
+        local row = chamber.itemRows[i] or marketItemRow(chamber)
+        chamber.itemRows[i] = row
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -y)
+        row:SetPoint("TOPRIGHT", 0, -y)
+        row.id = id
+        row.icon:SetTexture(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id) or 134400)
+        row.name:SetText(name)
+        row.detail:SetText(detail .. ahSuffix(id))
+        row:Show()
+        y = y + 30
+    end
+
+    chamber.requestBtn:SetShown(chamber.lookupItemId ~= nil)
+    local matches = chamber.matches
+    local noMatch = matches and #matches == 0
+    setStateText(chamber.lookupFeedback, noMatch and "No match. Try a shorter name, shift-click an item or enter its ID." or "", noMatch)
+    if matches then
+        chamber.resultHeading.label:SetText(trackedCaps(noMatch and "No matching items" or "Choose an item"))
+        for i, match in ipairs(matches) do
+            itemRow(i, match.id, match.name, "Item " .. match.id)
+        end
+        setScrollContentHeight(chamber.scroll, y)
+        return
+    end
+
+    local requests = Directory.Requests()
     if chamber.lookupItemId then
         local itemId = chamber.lookupItemId
-        local itemName = SideQuest.ItemName(itemId)
-        chamber.resultHeading.label:SetText(trackedCaps(itemName))
+        local count = 0
+        for _, request in ipairs(requests) do
+            if request.item_id == itemId then
+                count = count + 1
+                requests[count] = request
+            end
+        end
+        for i = #requests, count + 1, -1 do requests[i] = nil end
+        local itemName = SideQuest.Market.ItemLabel(itemId)
+        chamber.resultHeading.label:SetText(itemName)
+        local price = SideQuest.Market.AuctionPrice(itemId)
+        if price then
+            local wanted = price.w or 0
+            local age = price.at and (" (" .. ago(price.at) .. ")") or ""
+            setStateText(chamber.lookupFeedback, "AH" .. age .. ": " .. money(price.p) .. " each, " .. (price.q or 0) .. " listed"
+                .. (wanted > 0 and ("   /   On " .. wanted .. (wanted == 1 and " wishlist" or " wishlists")) or ""), false)
+        end
 
         local sellers = Directory.WhoSells(itemId)
         section("sell", "Sellers", sellers, chamber.sellRows, function(e)
@@ -2989,74 +3407,157 @@ function UI.RefreshMarketBrowse()
             local parts = {}
             if e.bags and e.bags > 0 then table.insert(parts, e.bags .. " in bags") end
             if e.bank and e.bank > 0 then table.insert(parts, e.bank .. " in bank") end
-            return #parts > 0 and table.concat(parts, ", ") or "none counted"
+            return table.concat(parts, ", ") .. (e.online and "   /   Online" or "   /   Offline")
         end)
 
-        if #sellers == 0 and #buyers == 0 and #holders == 0 then
-            stateLine("item", "No one in the directory sells, wants or carries " .. itemName
-                .. " yet. Post a request on Mine and the guild will see it.")
+        local crafters = Directory.ItemCrafters(itemName)
+        if crafters then
+            local entries = {}
+            for i, character in ipairs(crafters) do entries[i] = { character = character } end
+            section("craft", "Can craft", entries, chamber.craftRows, function(e)
+                return Directory.IsOnline(e.character) and "Online" or "Offline"
+            end)
+        end
+        if #sellers == 0 and #buyers == 0 and #holders == 0 and #requests == 0 and not crafters then
+            stateLine("item", "No guild offers, requests, stock or crafters found. Choose Request item to start a draft.")
         end
     else
-        chamber.resultHeading.label:SetText(trackedCaps("Item"))
-        stateLine("item", "Type an item name or ID, or shift-click an item into the box, then press Who has it.")
+        chamber.resultHeading.label:SetText(trackedCaps("All listings"))
+
+        local sellers, buyers = allMarketRows()
+        section("sell", "For sale", sellers, chamber.sellRows, function(e)
+            return e.name .. "  --  " .. money(e.price) .. (e.qty and (" x" .. e.qty) or "") .. ahSuffix(e.item_id)
+        end)
+        section("buy", "Wanted", buyers, chamber.buyRows, function(e)
+            return e.name .. "  --  offering " .. money(e.price) .. ahSuffix(e.item_id)
+        end)
+        if #sellers == 0 and #buyers == 0 and #requests == 0 then
+            stateLine("item", "No offers or requests yet. Use Post & manage to add one.")
+        end
     end
 
-    local requests = Directory.Requests()
-    if #requests == 0 then
-        heading("requests", "Requests")
-        stateLine("requests", "No one has asked the guild for anything yet.")
-    else
-        section("requests", "Requests", requests, chamber.requestRows, function(e)
-            local bits = { (e.qty or 1) .. "x " .. SideQuest.ItemName(e.item_id) }
-            if e.price then table.insert(bits, "up to " .. money(e.price)) end
-            if e.note and e.note ~= "" then table.insert(bits, truncateNote(e.note, 40)) end
-            return table.concat(bits, " -- ")
-        end)
+    section("requests", "Requests", requests, chamber.requestRows, function(e)
+        local bits = { (e.qty or 1) .. "x " .. SideQuest.Market.ItemLabel(e.item_id) }
+        if e.price then table.insert(bits, "up to " .. money(e.price)) end
+        if e.note and e.note ~= "" then table.insert(bits, truncateNote(e.note, 40)) end
+        return table.concat(bits, " -- ")
+    end)
+
+    if not chamber.lookupItemId then
+        local ids, totals, stock = marketHighlights()
+        if #ids > 0 then
+            heading("stock", stock and "Shared inventory" or "Guild wishlists")
+            if stock then stateLine("stock", "Counts include bags and banks. These items aren't necessarily for sale.") end
+            for i = 1, math.min(12, #ids) do
+                local id = ids[i]
+                local unit = stock and " held" or (totals[id] == 1 and " member" or " members")
+                itemRow(i, id, SideQuest.Market.ItemLabel(id), totals[id] .. unit)
+            end
+        end
     end
 
     setScrollContentHeight(chamber.scroll, y)
 end
 
 -- Mine: the player's own sell, buy and request editor, each with a
--- Market.SuggestPrice hint next to the price field when available.
+-- Market.SuggestPrice hint above the item field when available.
 
-local function buildMarketEditorRow(parent, placeholderItem, extraFields, buttonText)
+--- A whole-number quantity (defaulting to 1 when the field is blank) from
+-- an editor's quantity box. Second return is whether the text was
+-- acceptable at all (blank counts as acceptable), so callers can tell a
+-- real typo from "the user didn't touch this field".
+local function parseQtyField(text)
+    text = text and text:match("^%s*(.-)%s*$") or ""
+    if text == "" then
+        return 1, true
+    end
+    local n = tonumber(text)
+    if not n or n ~= math.floor(n) or n < 1 then
+        return nil, false
+    end
+    return math.floor(n), true
+end
+
+--- A price in copper from an editor's price box. Blank parses to nil, ok
+-- unless `required`; unparseable non-blank text is always rejected (never
+-- silently coerced to "whisper me").
+local function parsePriceField(text, required)
+    text = text and text:match("^%s*(.-)%s*$") or ""
+    if text == "" then
+        return nil, not required
+    end
+    local price = parsePrice(text)
+    return price, price ~= nil
+end
+
+local function buildMarketEditorRow(parent, buttonText, quantity, request)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(540, 24)
-    local itemBox = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
-    skinEditBox(itemBox, placeholderItem)
-    itemBox:SetSize(140, 20)
-    itemBox:SetPoint("LEFT", 8, 0) -- InputBoxTemplate's Left texture is
-    -- anchored 5px outside the edit box's own frame (see
-    -- InputBoxVisualTemplate in Blizzard_SharedXML/Shared/InputBox); at
-    -- x=0 that bleed sits past the scroll content's left edge and the
-    -- ScrollFrame clips it off, cutting the box's left border/text. An
-    -- 8px gap (matching the gap used between the other fields below)
-    -- keeps the whole border on-screen.
-    itemBox:SetAutoFocus(false)
-    acceptItemLinks(itemBox)
-    row.itemBox = itemBox
-
-    local anchor = itemBox
-    row.fields = {}
-    for _, field in ipairs(extraFields) do
+    row:SetHeight(26)
+    local function field(label, example)
         local box = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
-        skinEditBox(box, field.placeholder)
-        box:SetSize(field.width, 20)
-        box:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
         box:SetAutoFocus(false)
-        if field.numeric then box:SetNumeric(true) end
-        row.fields[field.key] = box
-        anchor = box
+        box:SetHeight(26)
+        skinEditBox(box, example)
+        local caption = makeFontString(row, FONT_BODY, 11, C.mist, "LEFT")
+        caption:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 0, 4)
+        caption:SetText(label)
+        return box
     end
 
-    local hintText = makeFontString(row, FONT_BODY_ITALIC, 10, C.mist2, "LEFT")
-    hintText:SetPoint("LEFT", anchor, "RIGHT", 8, 0)
-    row.hintText = hintText
+    local add = createButton(row, "primary", buttonText, 88, 26)
+    add:SetPoint("RIGHT")
+    row.addBtn = add
+    local price = field(request and "Max price" or (quantity and "Price (optional)" or "Price (required)"), "1g 20s")
+    if request then
+        price:SetPoint("LEFT", row, "CENTER", -110, 0)
+        price:SetWidth(112)
+    else
+        -- Reserve the quantity field and both gaps on sell orders.
+        price:SetPoint("RIGHT", add, "LEFT", quantity and -84 or -12, 0)
+        price:SetWidth(144)
+    end
+    row.fields = { price = price }
 
-    local addBtn = createButton(row, "primary", buttonText, 80, 20)
-    addBtn:SetPoint("RIGHT", 0, 0)
-    row.addBtn = addBtn
+    local item = field("Item", "Name, link or ID")
+    item:SetPoint("LEFT", 8, 0) -- the native InputBoxTemplate extends 5 units past its left edge
+    item:SetPoint("RIGHT", price, "LEFT", -12, 0)
+    acceptItemLinks(item)
+    row.itemBox = item
+
+    -- One feedback line per editor (success or error), in the same voice
+    -- as the Reserves import result -- no more clicking Add and having
+    -- nothing happen with no explanation.
+    local feedback = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
+    feedback:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 8, -4)
+    feedback:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT", 0, -4)
+    feedback:SetWordWrap(true)
+    feedback:SetText("")
+    row.feedback = feedback
+
+    if quantity then
+        local qty = field("Quantity", "1")
+        qty:SetWidth(60)
+        qty:SetPoint("LEFT", price, "RIGHT", 12, 0)
+        qty:SetNumeric(true)
+        row.fields.qty = qty
+    end
+    if request then
+        local note = field("Note", "Optional")
+        note:SetPoint("LEFT", row.fields.qty, "RIGHT", 12, 0)
+        note:SetPoint("RIGHT", add, "LEFT", -12, 0)
+        row.fields.note = note
+    else
+        local hint = makeFontString(row, FONT_BODY_ITALIC, 11, C.mist, "RIGHT")
+        hint:SetPoint("BOTTOMRIGHT", item, "TOPRIGHT", 0, 4)
+        hint:SetPoint("BOTTOMLEFT", item, "TOPLEFT", 42, 4)
+        hint:SetWordWrap(false)
+        item:HookScript("OnTextChanged", function()
+            local market = SideQuest.Market
+            local id = market.ParseItemArg(item:GetText(), true)
+            local suggestion = id and market.SuggestPrice(id)
+            hint:SetText(suggestion and ("Suggested " .. money(suggestion)) or "")
+        end)
+    end
     return row
 end
 
@@ -3065,67 +3566,95 @@ function UI.BuildMarketMine(panel)
     local chamber = createChamber(sub, "SideQuestMarketMineChamber")
     chamber:SetAllPoints(sub)
 
-    local scroll, content = buildScroll(chamber.inner, -10)
+    local scroll, content = buildScroll(chamber.inner, -12)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content = scroll, content
+
+    chamber.introText = makeFontString(content, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.introText:SetWordWrap(true)
 
     -- Headings and editors are built once and repositioned every refresh
     -- (their y depends on how many rows the section above has); the list
     -- rows below each editor are pooled the same way every other dynamic
     -- list in this file is.
     local sellHeading = createSubHeading(content, "Sell")
-    sellHeading:SetWidth(540)
-    local sellEditor = buildMarketEditorRow(content, "Item name, link or ID", {
-        { key = "price", placeholder = "Price (e.g. 1g20s)", width = 100, numeric = false },
-        { key = "qty", placeholder = "Qty", width = 50, numeric = true },
-    }, "Sell")
+    local sellEditor = buildMarketEditorRow(content, "Sell", true, false)
     sellEditor.addBtn:SetScript("OnClick", function()
         local itemId = parseItemInput(sellEditor.itemBox)
-        local price = parsePrice(sellEditor.fields.price:GetText())
-        local qty = tonumber(sellEditor.fields.qty:GetText()) or 1
-        if itemId and SideQuest.Market and SideQuest.Market.SetSell then
+        if not itemId then
+            setStateText(sellEditor.feedback, "Enter an item name, link or ID to sell.", true)
+            return
+        end
+        local price, priceOk = parsePriceField(sellEditor.fields.price:GetText(), false)
+        if not priceOk then
+            setStateText(sellEditor.feedback,
+                "That price didn't parse -- try '1g20s', '35s' or '1.5', or leave it blank for \"whisper me\".", true)
+            return
+        end
+        local qty, qtyOk = parseQtyField(sellEditor.fields.qty:GetText())
+        if not qtyOk then
+            setStateText(sellEditor.feedback, "Quantity must be a whole number of 1 or more.", true)
+            return
+        end
+        if SideQuest.Market and SideQuest.Market.SetSell then
             SideQuest.Market.SetSell(itemId, price, qty, false)
+            sellEditor.itemBox:SetText("")
+            sellEditor.fields.price:SetText("")
+            sellEditor.fields.qty:SetText("")
+            setStateText(sellEditor.feedback, "Listed " .. SideQuest.Market.ItemLabel(itemId) .. ".", false)
             UI.RefreshMarketMine()
         end
-    end)
-    sellEditor.itemBox:HookScript("OnTextChanged", function()
-        local itemId = parseItemInput(sellEditor.itemBox)
-        local suggestion = itemId and SideQuest.Market and SideQuest.Market.SuggestPrice and SideQuest.Market.SuggestPrice(itemId)
-        sellEditor.hintText:SetText(suggestion and ("Suggested " .. money(suggestion)) or "")
     end)
 
     local buyHeading = createSubHeading(content, "Buy")
-    buyHeading:SetWidth(540)
-    local buyEditor = buildMarketEditorRow(content, "Item name, link or ID", {
-        { key = "price", placeholder = "Price (e.g. 1g20s)", width = 100, numeric = false },
-    }, "Buy")
+    local buyEditor = buildMarketEditorRow(content, "Buy", false, false)
     buyEditor.addBtn:SetScript("OnClick", function()
         local itemId = parseItemInput(buyEditor.itemBox)
-        local price = parsePrice(buyEditor.fields.price:GetText())
-        if itemId and price and SideQuest.Market and SideQuest.Market.SetBuy then
+        if not itemId then
+            setStateText(buyEditor.feedback, "Enter an item name, link or ID to buy.", true)
+            return
+        end
+        local price, priceOk = parsePriceField(buyEditor.fields.price:GetText(), true)
+        if not priceOk then
+            setStateText(buyEditor.feedback, "Enter a price to offer -- try '1g20s', '35s' or '1.5'.", true)
+            return
+        end
+        if SideQuest.Market and SideQuest.Market.SetBuy then
             SideQuest.Market.SetBuy(itemId, price)
+            buyEditor.itemBox:SetText("")
+            buyEditor.fields.price:SetText("")
+            setStateText(buyEditor.feedback, "Offer posted for " .. SideQuest.Market.ItemLabel(itemId) .. ".", false)
             UI.RefreshMarketMine()
         end
     end)
-    buyEditor.itemBox:HookScript("OnTextChanged", function()
-        local itemId = parseItemInput(buyEditor.itemBox)
-        local suggestion = itemId and SideQuest.Market and SideQuest.Market.SuggestPrice and SideQuest.Market.SuggestPrice(itemId)
-        buyEditor.hintText:SetText(suggestion and ("Suggested " .. money(suggestion)) or "")
-    end)
 
     local requestHeading = createSubHeading(content, "Requests")
-    requestHeading:SetWidth(540)
-    local requestEditor = buildMarketEditorRow(content, "Item name, link or ID", {
-        { key = "qty", placeholder = "Qty", width = 40, numeric = true },
-        { key = "price", placeholder = "Up to (e.g. 1g20s)", width = 100, numeric = false },
-        { key = "note", placeholder = "Note (optional)", width = 140, numeric = false },
-    }, "Request")
+    local requestEditor = buildMarketEditorRow(content, "Request", true, true)
     requestEditor.addBtn:SetScript("OnClick", function()
         local itemId = parseItemInput(requestEditor.itemBox)
-        local qty = tonumber(requestEditor.fields.qty:GetText()) or 1
-        local price = parsePrice(requestEditor.fields.price:GetText())
+        if not itemId then
+            setStateText(requestEditor.feedback, "Enter an item name, link or ID to request.", true)
+            return
+        end
+        local qty, qtyOk = parseQtyField(requestEditor.fields.qty:GetText())
+        if not qtyOk then
+            setStateText(requestEditor.feedback, "Quantity must be a whole number of 1 or more.", true)
+            return
+        end
+        local price, priceOk = parsePriceField(requestEditor.fields.price:GetText(), false)
+        if not priceOk then
+            setStateText(requestEditor.feedback,
+                "That price didn't parse -- try '1g20s', '35s' or '1.5', or leave it blank.", true)
+            return
+        end
         local note = requestEditor.fields.note:GetText()
-        if itemId and SideQuest.Market and SideQuest.Market.AddRequest then
+        if SideQuest.Market and SideQuest.Market.AddRequest then
             SideQuest.Market.AddRequest(itemId, qty, price, note)
+            requestEditor.itemBox:SetText("")
+            requestEditor.fields.price:SetText("")
+            requestEditor.fields.qty:SetText("")
+            requestEditor.fields.note:SetText("")
+            setStateText(requestEditor.feedback, "Requested " .. SideQuest.Market.ItemLabel(itemId) .. ".", false)
             UI.RefreshMarketMine()
         end
     end)
@@ -3140,10 +3669,12 @@ end
 --- One "item -- price/qty" editor-list row with a Remove button.
 local function buildMineListRow(parent, removeFn)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(500, 18)
+    row:SetHeight(24)
     row.text = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
     row.text:SetPoint("LEFT", 0, 0)
-    row.removeBtn = createButton(row, "quiet", "Remove", 66, 16)
+    row.text:SetPoint("RIGHT", -100, 0)
+    row.text:SetWordWrap(false)
+    row.removeBtn = createButton(row, "quiet", "Remove", 88, 20)
     row.removeBtn:SetPoint("RIGHT", 0, 0)
     row.removeBtn:SetScript("OnClick", function() removeFn(row.key) end)
     return row
@@ -3155,17 +3686,28 @@ function UI.RefreshMarketMine()
         return
     end
     local chamber = panel.mineChamber
-    local mine = SideQuest.Directory and SideQuest.Directory.Get and SideQuest.Directory.Get(SideQuest.NormalizeUnit("player"))
-    local marketData = mine and mine.market and mine.market.d or {}
+    -- The directory omits private listings; owners must still be able to remove them.
+    local marketData = SideQuestDB.market
+    local shared = SideQuestDB.settings.share.market
+    setStateText(chamber.introText, shared
+        and "Sell items, offer to buy them or request materials from guildmates.\nShift-click an item to fill its name. Leave a sale price blank to negotiate by whisper."
+        or "Only you can see these listings. Turn on Market under You > Sharing to share them with the guild.", not shared)
 
     local y = 0
+    chamber.introText:ClearAllPoints()
+    chamber.introText:SetPoint("TOPLEFT", 8, -y)
+    chamber.introText:SetPoint("TOPRIGHT", 0, -y)
+    y = y + 34
+
     local function section(heading, editor, list, rows, formatFn, removeFn)
         heading:ClearAllPoints()
-        heading:SetPoint("TOPLEFT", 0, -y)
-        y = y + 18
+        heading:SetPoint("TOPLEFT", 8, -y)
+        heading:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 44
         editor:ClearAllPoints()
         editor:SetPoint("TOPLEFT", 0, -y)
-        y = y + 24 + 6
+        editor:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 50 -- editor row plus its feedback line
         for _, r in ipairs(rows) do r:Hide() end
         for i, entry in ipairs(list or {}) do
             local row = rows[i]
@@ -3173,18 +3715,19 @@ function UI.RefreshMarketMine()
                 row = buildMineListRow(chamber.content, removeFn)
                 rows[i] = row
             end
-            row.key = entry.item_id or entry.id
+            row.key = entry.id or entry.item_id
             row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", 20, -y)
+            row:SetPoint("TOPLEFT", 8, -y)
+            row:SetPoint("TOPRIGHT", 0, -y)
             row.text:SetText(formatFn(entry))
             row:Show()
-            y = y + 18
+            y = y + 24
         end
-        y = y + 14
+        y = y + 20
     end
 
     section(chamber.sellHeading, chamber.sellEditor, marketData.sell, chamber.sellListRows, function(e)
-        local name = SideQuest.ItemName(e.item_id)
+        local name = SideQuest.Market.ItemLabel(e.item_id)
         return name .. " -- " .. money(e.price) .. ahSuffix(e.item_id) .. " x" .. (e.qty or 1)
     end, function(itemId)
         if SideQuest.Market and SideQuest.Market.RemoveSell then
@@ -3194,7 +3737,7 @@ function UI.RefreshMarketMine()
     end)
 
     section(chamber.buyHeading, chamber.buyEditor, marketData.buy, chamber.buyListRows, function(e)
-        local name = SideQuest.ItemName(e.item_id)
+        local name = SideQuest.Market.ItemLabel(e.item_id)
         return name .. " -- " .. money(e.price) .. ahSuffix(e.item_id)
     end, function(itemId)
         if SideQuest.Market and SideQuest.Market.RemoveBuy then
@@ -3203,8 +3746,9 @@ function UI.RefreshMarketMine()
         end
     end)
 
+    chamber.requestTop = y
     section(chamber.requestHeading, chamber.requestEditor, marketData.requests, chamber.requestListRows, function(e)
-        local name = SideQuest.ItemName(e.item_id)
+        local name = SideQuest.Market.ItemLabel(e.item_id)
         return (e.qty or 1) .. "x " .. name .. (e.price and (" up to " .. money(e.price)) or "") .. (e.note and e.note ~= "" and (" -- " .. truncateNote(e.note, 50)) or "")
     end, function(id)
         if SideQuest.Market and SideQuest.Market.RemoveRequest then
@@ -3220,18 +3764,14 @@ end
 -- EVENTS tab: date/time, role counts, your answer, officer actions
 --------------------------------------------------------------------------
 
-function UI.BuildRaidsPanel(body)
+function UI.BuildEventsPanel(body)
     local panel = CreateFrame("Frame", nil, body)
     panel:SetAllPoints(body)
     panel:Hide()
-    UI.panels.Raids = panel
+    UI.panels.Events = panel
 
-    local chamber = createChamber(panel, "SideQuestRaidsChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "Events")
-
-    local scroll, content = buildScroll(chamber.inner, -34)
+    local chamber = sectionChamber(panel, "SideQuestEventsChamber")
+    local scroll, content = buildScroll(chamber.inner, -12)
     chamber.scroll, chamber.content, chamber.rows = scroll, content, {}
     panel.chamber = chamber
 end
@@ -3243,8 +3783,8 @@ local function disableWithReason(btn, reasonText, enabled, reason)
     end
 end
 
-function UI.RefreshRaids()
-    local panel = UI.panels and UI.panels.Raids
+function UI.RefreshEvents()
+    local panel = UI.panels and UI.panels.Events
     if not panel then
         return
     end
@@ -3377,7 +3917,7 @@ function UI.RefreshRaids()
             if not isNoSignup then
                 btn:SetScript("OnClick", function()
                     SideQuest.Signups.Answer(evt.id, answer)
-                    UI.RefreshRaids()
+                    UI.RefreshEvents()
                 end)
                 btn:SetSelected(answer == currentAnswer)
             end
@@ -3443,8 +3983,7 @@ end
 -- RESERVES tab: paste a site "SQS1:" soft reserve sheet, check it against
 -- the live raid roster (mistyped/missing names), whisper the missing, and
 -- see the full reserves list. Open to everyone -- a PUG leader is any
--- member, not an officer -- so it lives as a top-level tab next to Raids
--- rather than an officer-gated Console sub-view.
+-- member, not necessarily an officer.
 --------------------------------------------------------------------------
 
 local function hexColor(color)
@@ -3461,43 +4000,795 @@ end
 
 local function formatSheetHeader(sheet)
     local lockedText = sheet.locked and "Locked" or "Open"
-    return string.format("%s -- %s (%d) -- %d SR%s each -- %s -- imported %s",
-        sheet.title or "Soft reserves", sheet.raid or "", sheet.size or 0,
-        sheet.reserves or 2, (sheet.reserves == 1) and "" or "s", lockedText,
-        date("%H:%M", sheet.imported_at or now()))
+    return string.format("%s    /    %s (%d)    /    %d SR%s each    /    %s %s", lockedText,
+        sheet.raid or "Raid", sheet.size or 0,
+        sheet.reserves or 2, (sheet.reserves == 1) and "" or "s",
+        sheet.url and "imported" or "created", date("%H:%M", sheet.imported_at or now()))
 end
 
 local function createMismatchRow(parent)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(540, 20)
+    row:SetHeight(42)
     row.nameText = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
-    row.nameText:SetPoint("LEFT", 4, 0)
-    row.nameText:SetWidth(140)
-    row.suggestText = makeFontString(row, FONT_BODY, 11, C.mist2, "LEFT")
-    row.suggestText:SetPoint("LEFT", row.nameText, "RIGHT", 10, 0)
-    row.suggestText:SetWidth(300)
-    row.useBtn = createButton(row, "quiet", "Use", 60, 18)
+    row.nameText:SetPoint("TOPLEFT", 0, -4)
+    row.nameText:SetPoint("TOPRIGHT", -58, -4)
+    row.nameText:SetWordWrap(false)
+    row.suggestText = makeFontString(row, FONT_BODY, 11, C.mist, "LEFT")
+    row.suggestText:SetPoint("TOPLEFT", 0, -21)
+    row.suggestText:SetPoint("TOPRIGHT", -58, -21)
+    row.suggestText:SetWordWrap(false)
+    row.useBtn = createButton(row, "quiet", "Use", 50, 21)
     row.useBtn:SetPoint("RIGHT", 0, 0)
     return row
 end
 
 local function createNoReserveRow(parent)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(540, 20)
+    row:SetHeight(38)
     row.nameRow = createNameRow(row, 12)
-    row.nameRow:SetPoint("LEFT", 4, 0)
-    row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 18)
+    row.nameRow:SetPoint("TOPLEFT", 0, -4)
+    row.nameRow:SetPoint("TOPRIGHT", -74, -4)
+    row.nameRow.nameFS:SetPoint("RIGHT")
+    row.nameRow.nameFS:SetWordWrap(false)
+    row.nameRow.classFS:ClearAllPoints()
+    row.nameRow.classFS:SetPoint("TOPLEFT", 0, -16)
+    row.whisperBtn = createButton(row, "quiet", "Whisper", 66, 21)
     row.whisperBtn:SetPoint("RIGHT", 0, 0)
     return row
 end
 
-local function createReserveRow(parent)
-    local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(540, 16)
-    row.text = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
-    row.text:SetPoint("LEFT", 4, 0)
-    row.text:SetWidth(530)
-    return row
+local reserveUI = {}
+
+-- Attach once to the pooled button. Always resolve its current item, including
+-- links that weren't cached when the raid sheet was pasted.
+function reserveUI.itemButton(parent, width, height)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width, height)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetHyperlink("item:" .. self.itemID)
+        GameTooltip:Show()
+    end)
+    local function leave(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    b:SetScript("OnLeave", leave)
+    b:SetScript("OnHide", leave)
+    b:SetScript("OnClick", function(self, button)
+        local ref = "item:" .. self.itemID
+        local _, link = SideQuest.GetItemInfo(self.itemID)
+        if IsModifiedClick("CHATLINK") then
+            if not link or not link:find("|Hitem:", 1, true) then
+                link = "|H" .. ref .. "|h[" .. (self.itemName or SideQuest.ItemName(self.itemID)) .. "]|h"
+            end
+            if ChatFrameUtil.GetActiveWindow() then ChatFrameUtil.InsertLink(link)
+            else ChatFrameUtil.OpenChat(link) end
+        elseif _G.SetItemRef then
+            _G.SetItemRef(ref, link or ref, button, self)
+        else
+            _G.ItemRefTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            _G.ItemRefTooltip:SetHyperlink(ref)
+            _G.ItemRefTooltip:Show()
+        end
+    end)
+    return b
+end
+
+function reserveUI.post(name)
+    local ok, reason = SideQuest.SoftRes.PostBoss(name)
+    if not ok then SideQuest.Print(reason) end
+end
+
+function reserveUI.header(view, index, y, sheet, group)
+    view.bossRows = view.bossRows or {}
+    local r = view.bossRows[index]
+    if not r then
+        r = CreateFrame("Button", nil, view.content)
+        r:SetHeight(30)
+        local band = r:CreateTexture(nil, "BACKGROUND")
+        band:SetAllPoints()
+        band:SetColorTexture(unpack(C.goldDeep))
+        band:SetAlpha(0.12)
+        r.expand = UI.CreateExpandButton(r)
+        r.expand:SetPoint("LEFT", 0, 0)
+        r.name = makeFontString(r, FONT_BODY, 14, C.gold, "LEFT")
+        r.name:SetPoint("LEFT", 22, 0)
+        r.name:SetWordWrap(false)
+        r.state = createButton(r, "quiet", "", 84, 21)
+        r.state:SetPoint("RIGHT", -4, 0)
+        r.post = createButton(r, "quiet", "Post SRs", 72, 21)
+        r.post:SetPoint("RIGHT", r.state, "LEFT", -6, 0)
+        view.bossRows[index] = r
+    end
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", 0, -y)
+    r:SetPoint("TOPRIGHT", 0, -y)
+    r:Show()
+    r.name:SetText(group.name .. "   (" .. #group.hits .. ")" .. (group.down and "   Down" or ""))
+    textColor(r.name, group.down and C.mist or C.gold, group.down and "text2" or "text")
+    r.expand:SetExpanded(not group.folded)
+    r.expand:SetShown(#group.hits > 0)
+    local function toggle()
+        sheet.route.folded[group.name] = not group.folded
+        UI.RefreshReserves()
+    end
+    r:SetScript("OnClick", toggle)
+    r.expand:SetScript("OnClick", toggle)
+    r.post:SetShown(group.boss and not group.down and SideQuest.PugRoster.CanRunLoot())
+    r.name:SetPoint("RIGHT", r.post:IsShown() and -176 or (group.boss and -96 or -8), 0)
+    r.post:SetScript("OnClick", function() reserveUI.post(group.name) end)
+    r.state:SetShown(group.boss)
+    r.state.label:SetText(group.down and "Undo down" or "Mark down")
+    r.state:SetScript("OnClick", function()
+        SideQuest.SoftRes.SetBossDown(sheet, group.name, not group.down)
+    end)
+end
+
+function reserveUI.plan(chamber, sheet)
+    local sr = SideQuest.SoftRes
+    local groups = sr.BossGroups(sheet, true)
+    local plan, route = chamber.plan, sheet.route
+    local function button(owner, x, text, width, action, y)
+        local btn = createButton(owner, "quiet", text, width, 22)
+        btn:SetPoint("TOPLEFT", x, y or 0)
+        btn:SetScript("OnClick", action)
+        return btn
+    end
+    if not plan.rows then
+        plan.rows = {}
+        local function selectAll(hide)
+            local current = sr.ActiveSheet()
+            current.route.planned = true
+            for _, g in ipairs(sr.BossGroups(current, true)) do current.route.hidden[g.name] = hide end
+            sr.RouteChanged(current)
+        end
+        plan.showAll = button(plan, 0, "Show all", 88, function() selectAll(nil) end)
+        plan.hideAll = button(plan, 96, "Hide all", 88, function() selectAll(true) end)
+        button(plan, 192, "Raid order", 104, function()
+            local current = sr.ActiveSheet()
+            current.route.order = nil
+            sr.RouteChanged(current)
+        end)
+        plan.post = button(plan, 304, "Post order", 104, function()
+            local _, message = sr.PostPlan(sr.ActiveSheet())
+            plan.said = message
+            UI.RefreshReserves()
+        end)
+        plan.note = makeFontString(plan, FONT_BODY, 12, C.mist, "LEFT")
+        plan.note:SetPoint("TOPLEFT", 0, -56)
+        plan.late = button(plan, 0, "", 192, function() sr.NextLateRule(sr.ActiveSheet()) end, -28)
+        plan.late:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Reserves for players who join after the first kill. With none, they roll MS > OS on items nobody reserved.")
+            GameTooltip:Show()
+        end)
+        plan.kinds = {}
+        for i, short in ipairs({ "HR patterns", "HR crystals", "HR mounts", "HR BoE epics" }) do
+            local kind = sr.KINDS[i]
+            local btn = button(plan, 106 + i * 94, short, 88, function() sr.ToggleKind(sr.ActiveSheet(), kind.key) end, -28)
+            btn:HookScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText("Hard reserve all " .. kind.label .. ". Items someone already reserved still go to a roll.")
+                GameTooltip:Show()
+            end)
+            plan.kinds[i] = btn
+        end
+    end
+    plan.late.label:SetText("Late players: " .. sr.LATE[sheet.rules and sheet.rules.late or "full"])
+    for i, btn in ipairs(plan.kinds) do btn:SetSelected(sheet.rules ~= nil and sheet.rules.hr[sr.KINDS[i].key] == true) end
+    plan.note:SetText(plan.said or #groups > 0 and "Move bosses up or down. Not this run skips a boss without removing picks."
+        or "Add a reserve from this raid to start planning.")
+    plan.said = nil
+    for i, g in ipairs(groups) do
+        local r = plan.rows[i]
+        if not r then
+            r = CreateFrame("Frame", nil, plan)
+            r:SetSize(520, 26)
+            r:SetPoint("TOPLEFT", 0, -76 - (i - 1) * 27)
+            r.name = makeFontString(r, FONT_BODY, 13, C.ink, "LEFT")
+            r.name:SetPoint("LEFT", 2, 0)
+            r.up = button(r, 280, "Up", 54, function() sr.MoveBoss(sr.ActiveSheet(), i, -1) end)
+            r.down = button(r, 340, "Down", 60, function() sr.MoveBoss(sr.ActiveSheet(), i, 1) end)
+            r.include = button(r, 406, "", 108)
+            plan.rows[i] = r
+        end
+        r:Show()
+        r.up:SetShown(g.boss)
+        r.down:SetShown(g.boss)
+        r.up:SetEnabled(i > 1)
+        r.down:SetEnabled(groups[i + 1] and groups[i + 1].boss or false)
+        r.name:SetText((g.hidden and "Skip   " or "") .. g.name .. "   (" .. #g.hits .. ")")
+        r.name:SetTextColor(unpack(g.hidden and C.mist2 or C.gold))
+        r.include.label:SetText(g.hidden and "Include" or "Not this run")
+        r.include:SetScript("OnClick", function()
+            route.planned = true
+            route.hidden[g.name] = not g.hidden or nil
+            sr.RouteChanged(sheet)
+        end)
+    end
+    for i = #groups + 1, #plan.rows do plan.rows[i]:Hide() end
+    setScrollContentHeight(chamber.planScroll, 76 + #groups * 27)
+end
+
+-- Limit, raid and Start for a new sheet. `report` shows what happened.
+function reserveUI.newSheet(parent, x, y, report)
+    local sr = SideQuest.SoftRes
+    local controls = CreateFrame("Frame", nil, parent)
+    controls:SetSize(360, 24)
+    controls:SetPoint("TOPLEFT", x, -y)
+    local caption = makeFontString(controls, FONT_BODY, 13, C.mist, "LEFT")
+    caption:SetPoint("TOPLEFT", 0, -5)
+    caption:SetText("SR limit")
+    controls.limit = CreateFrame("EditBox", nil, controls, "InputBoxTemplate")
+    controls.limit:SetSize(32, 22)
+    controls.limit:SetPoint("TOPLEFT", 58, 0)
+    controls.limit:SetAutoFocus(false)
+    controls.limit:SetNumeric(true)
+    controls.limit:SetMaxLetters(1)
+    skinEditBox(controls.limit, "")
+    controls.limit:SetText("2")
+    controls.raid = createButton(controls, "quiet", "", 126, 23)
+    controls.raid:SetPoint("TOPLEFT", 98, 0)
+    controls.start = createButton(controls, "primary", "New sheet", 96, 23)
+    controls.start:SetPoint("TOPLEFT", 230, 0)
+    local raids = sr.SiteRaids()
+    raids[#raids + 1] = false
+    local function pick()
+        if controls.choice ~= nil then return controls.choice end
+        -- The raid you are standing in, then the sheet you have open.
+        local zone, sheet = GetInstanceInfo and SideQuest.Unsecret((GetInstanceInfo())), sr.ActiveSheet()
+        for _, raid in ipairs(raids) do if raid == zone then return raid end end
+        for _, raid in ipairs(raids) do if raid and sheet and raid == sheet.raid then return raid end end
+        return raids[1]
+    end
+    function controls:Refresh()
+        self.raid.label:SetText(pick() or "Other group")
+    end
+    controls.raid:SetScript("OnClick", function()
+        local current = pick()
+        for i, raid in ipairs(raids) do
+            if raid == current then controls.choice = raids[i % #raids + 1]; break end
+        end
+        controls:Refresh()
+    end)
+    controls.start:SetScript("OnClick", function()
+        report(sr.NewSheet(tonumber(controls.limit:GetText()), pick() or nil))
+    end)
+    controls:Refresh()
+    return controls
+end
+
+-- Separate workspace so a long roster never pushes requests or item search out of reach.
+local function buildPickManager(panel, summary)
+    local sr = SideQuest.SoftRes
+    local page = sectionChamber(panel, "SideQuestPickManager")
+    page:Hide()
+    local parent = page.inner
+    local function btn(owner, text, x, y, width, primary)
+        local b = createButton(owner, primary and "primary" or "quiet", text, width, 23)
+        b:SetPoint("TOPLEFT", x, -y)
+        return b
+    end
+    local function field(hint, x, y, width)
+        local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        box:SetSize(width, 22)
+        box:SetPoint("TOPLEFT", x, -y)
+        box:SetAutoFocus(false)
+        skinEditBox(box, hint)
+        return box
+    end
+    local function line(owner, x, y, width, color)
+        local fs = makeFontString(owner, FONT_BODY, 13, color, "LEFT")
+        fs:SetPoint("TOPLEFT", x, -y)
+        fs:SetWidth(width)
+        fs:SetWordWrap(false)
+        return fs
+    end
+    local back = btn(parent, "Back to sheet", 14, 12, 104)
+    page.title = line(parent, 132, 16, 472, C.gold)
+    page.listen = btn(parent, "Whispers off", 14, 43, 104)
+    page.post = btn(parent, "Post instructions", 126, 43, 126)
+    line(parent, 14, 78, 164, C.mist):SetText("Player for SR")
+    page.itemHint = line(parent, 186, 78, 320, C.mist)
+    page.player = field("", 14, 97, 164)
+    page.swapPlayer = line(parent, 14, 101, 164, C.gold)
+    page.item = field("", 186, 97, 236)
+    page.find = btn(parent, "Find", 430, 97, 80, true)
+    page.filter = field("Filter players", 518, 97, 102)
+    page.filter:SetPoint("TOPRIGHT", -24, -97)
+    page.cancel = btn(parent, "Cancel swap", 518, 97, 100)
+    page.reason = field("Optional, sent to the player", 186, 97, 236)
+    page.reason:SetMaxLetters(140)
+    page.deny = btn(parent, "Deny", 430, 97, 80, true)
+    page.status = line(parent, 14, 129, 606, C.mist)
+    page.scroll, page.content = buildScroll(parent, -155)
+    fitListWidth(page.scroll, page.content)
+    page.rows, page.hits = {}, {}
+    page.empty = line(page.content, 0, 6, 530, C.mist)
+    local function endSwap()
+        page.swap, page.hits = nil, {}
+        page.item:SetText("")
+        page.item:ClearFocus()
+    end
+    local function report(ok, message)
+        setStateText(page.status, message, not ok)
+    end
+    page.deny:SetScript("OnClick", function()
+        local request = page.denying
+        page.denying = nil
+        page.reason:ClearFocus()
+        report(sr.Deny(request, page.reason:GetText()))
+        page:Refresh()
+    end)
+    submitOnEnter(page.reason, page.deny)
+    page.cancel:SetScript("OnClick", function()
+        if page.denying then
+            page.denying = nil
+            report(true, "Request kept.")
+            return page:Refresh()
+        end
+        endSwap()
+        report(true, "Swap cancelled. No picks changed.")
+        page:Refresh()
+    end)
+    page.filter:HookScript("OnTextChanged", function()
+        page.scroll:SetVerticalScroll(0)
+        page:Refresh()
+    end)
+    back:SetScript("OnClick", function()
+        page.denying = nil
+        if page.swap then endSwap(); report(true, "Swap cancelled. No picks changed.") end
+        page:Hide()
+        summary:Show()
+        UI.RefreshReserves()
+    end)
+    page.newSheet = reserveUI.newSheet(parent, 276, 43, report)
+    page.listen:SetScript("OnClick", function() report(sr.SetListening(not sr.Listening())) end)
+    page.post:SetScript("OnClick", function()
+        if not sr.Listening() then
+            local ok, message = sr.SetListening(true)
+            if not ok then report(ok, message); return end
+        end
+        if sr.PostLinks(sr.ActiveSheet()) then report(true, "Posted !sr instructions to your group.") end
+    end)
+    local function find()
+        if not sr.ActiveSheet() then report(false, "Start or import a sheet first."); return end
+        page.hits = sr.FindItems(page.item:GetText())
+        page.item:ClearFocus()
+        page.scroll:SetVerticalScroll(0)
+        if #page.hits == 0 then
+            report(false, "No match. Shift-click a link or enter an item ID.")
+        elseif page.swap then
+            local old = page.sheet.items[page.swap.id]
+            report(true, "Replace pick " .. page.swap.slot .. ": " .. (old.name or SideQuest.ItemName(old.id)))
+        else
+            report(true, "Choose Add SR for the named player, or Add HR for the raid.")
+        end
+        page:Refresh()
+    end
+    page.find:SetScript("OnClick", find)
+    submitOnEnter(page.item, page.find)
+    acceptItemLinks(page.item, function(box) box:SetFocus() end)
+    page.item:HookScript("OnTextChanged", function()
+        if #page.hits > 0 then
+            page.hits = {}
+            page:Refresh()
+        end
+    end)
+
+    local function row(i)
+        local r = page.rows[i]
+        if not r then
+            r = CreateFrame("Frame", nil, page.content)
+            r:SetHeight(26)
+            r.divider = r:CreateTexture(nil, "BACKGROUND")
+            r.divider:SetPoint("TOPLEFT", 0, 4)
+            r.divider:SetPoint("TOPRIGHT", 0, 4)
+            r.divider:SetHeight(1)
+            r.divider:SetColorTexture(1, 1, 1, 0.12)
+            r.player = line(r, 0, 4, 158, C.ink)
+            r.slot = line(r, 164, 4, 40, C.mist)
+            r.item = reserveUI.itemButton(r, 332, 24)
+            r.item:SetPoint("TOPRIGHT", -168, 0)
+            r.text = line(r.item, 0, 4, 332, C.ink)
+            r.text:SetPoint("TOPRIGHT", 0, -4)
+            r.first = createButton(r, "quiet", "", 76, 23)
+            r.first:SetPoint("TOPRIGHT", -82, 0)
+            r.last = createButton(r, "quiet", "", 76, 23)
+            r.last:SetPoint("TOPRIGHT")
+            page.rows[i] = r
+        end
+        r:Show()
+        return r
+    end
+    function page:Refresh()
+        local sheet = sr.ActiveSheet()
+        if sheet ~= self.sheet then
+            self.sheet, self.request, self.hits, self.swap = sheet, nil, {}, nil
+            self.player:SetText("")
+            self.item:SetText("")
+            self.filter:SetText("")
+            report(true, sheet and sr.Syncing(sheet) and "Changes here go to the website on your next /reload."
+                or "Swap replaces one pick. Changes stay in this addon.")
+        end
+        if not sheet then report(true, "Start a sheet to collect !sr whispers and set hard reserves.") end
+        self.newSheet:Refresh()
+        self.title:SetText(sheet and string.format("%s  /  %d SR each  /  %d players", sheet.title or sheet.code,
+            sheet.reserves or 2, #sheet.entries) or "Set an SR limit and start a local sheet, or go back to import.")
+        self.listen.label:SetText(sr.Listening() and "Whispers on" or "Whispers off")
+        self.listen:SetEnabled(sheet ~= nil)
+        self.post:SetEnabled(sheet ~= nil)
+        self.find:SetEnabled(sheet ~= nil)
+        local swap, denying = self.swap, nil
+        for _, request in ipairs(sr.requests) do if request == self.denying then denying = request end end
+        self.denying = denying
+        local busy = swap or denying
+        self.cancel:SetShown(busy ~= nil)
+        self.cancel.label:SetText(denying and "Cancel" or "Cancel swap")
+        self.filter:SetShown(not busy)
+        self.player:SetShown(not busy)
+        self.swapPlayer:SetShown(busy ~= nil)
+        self.item:SetShown(not denying)
+        self.find:SetShown(not denying)
+        self.reason:SetShown(denying ~= nil)
+        self.deny:SetShown(denying ~= nil)
+        self.itemHint:SetText(denying and "Reason for saying no" or "Item name, ID or Shift-click link")
+        if busy then self.swapPlayer:SetText(displayName(denying and denying.player or swap.entry.character)) end
+        self.newSheet.start:SetEnabled(not swap)
+        local count, y = 0, 0
+        local function draw(text, first, onFirst, last, onLast, color, item, entry, slot)
+            count = count + 1
+            local r = row(count)
+            local start = slot == 1
+            if start and count > 1 then y = y + 9 end
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -y)
+            r:SetPoint("TOPRIGHT", 0, -y)
+            r.divider:SetShown(start and count > 1)
+            r.player:SetText(start and displayName(entry.character) or "")
+            if start then applyNameColor(r.player, classKey(entry.class)) end
+            r.slot:SetText(entry and (slot .. "/" .. sheet.reserves) or "")
+            r.item:SetPoint("TOPLEFT", entry and 206 or 0, 0)
+            y = y + 27
+            r.item.itemID, r.item.itemName = item and item.id, item and item.name
+            r.item:EnableMouse(item ~= nil)
+            r.text:SetTextColor(unpack(color or C.ink))
+            r.text:SetText(text)
+            r.first:SetShown(first ~= nil)
+            r.first.label:SetText(first or "")
+            r.first:SetScript("OnClick", onFirst)
+            r.last:SetShown(last ~= nil)
+            r.last.label:SetText(last or "")
+            r.last:SetScript("OnClick", onLast)
+        end
+        for _, item in ipairs(self.hits) do
+            local function choose()
+                local player = self.player:GetText()
+                local ok, msg
+                if swap then
+                    ok, msg = sr.EditSlot(sheet, swap.entry, swap.slot, swap.id, item)
+                else
+                    ok, msg = sr.ChangePick(sheet, item, player, false,
+                        self.request ~= nil and self.request.player == player)
+                end
+                report(ok, msg)
+                if ok then
+                    endSwap()
+                    if self.request and self.request.player == player then sr.Dismiss(self.request) end
+                    self.request = nil
+                    self:Refresh()
+                end
+            end
+            draw((item.name or SideQuest.ItemName(item.id)) .. "  #" .. item.id, swap and "Replace" or "Add SR",
+                choose, not swap and "Add HR" or nil, function() report(sr.ChangePick(sheet, item)) end, C.gold, item)
+        end
+        if swap then
+            local old = sheet.items[swap.id]
+            draw("Replacing pick " .. swap.slot .. " for " .. displayName(swap.entry.character) .. ":   "
+                .. (old.name or SideQuest.ItemName(old.id)), nil, nil, nil, nil, C.mist, old)
+        end
+        for _, request in ipairs(sr.requests) do
+            if swap then break end
+            local id = tonumber(request.query)
+            local item = id and (sheet.items[id] or { id = id, name = SideQuest.ItemName(id) })
+            local name = item and item.name or request.query
+            draw(displayName(request.player) .. " asks for   " .. name, item and "Approve" or "Find item", function()
+                if item then
+                    report(sr.Approve(request))
+                    return self:Refresh()
+                end
+                self.request = request
+                self.player:SetText(request.player)
+                self.item:SetText(request.query)
+                find()
+            end, "Deny", function()
+                if self.request == request then self.request, self.hits = nil, {} end
+                self.denying = request
+                self.reason:SetText("")
+                report(true, "Add a reason if you like, then click Deny. " .. displayName(request.player) .. " gets a whisper.")
+                self:Refresh()
+                self.reason:SetFocus()
+            end, C.gold, item)
+        end
+        local filter = self.filter:GetText():lower():gsub(" ", "-")
+        if sheet and not swap then
+            local entries = {}
+            for _, entry in ipairs(sheet.entries) do
+                if filter == "" or entry.character:lower():find(filter, 1, true) then
+                    entries[#entries + 1] = entry
+                end
+            end
+            table.sort(entries, function(a, b) return a.character < b.character end)
+            for _, entry in ipairs(entries) do
+                for slot, id in ipairs(entry.items) do
+                    local item = sheet.items[id]
+                    draw(item.name or SideQuest.ItemName(id), "Swap", function()
+                        self.swap = { entry = entry, slot = slot, id = id }
+                        self.request, self.hits = nil, {}
+                        self.player:ClearFocus()
+                        self.item:SetText("")
+                        self.scroll:SetVerticalScroll(0)
+                        report(true, "Find a new item, then click Replace. Your old pick stays until then.")
+                        self:Refresh()
+                        self.item:SetFocus()
+                    end, "Remove", function()
+                        report(sr.EditSlot(sheet, entry, slot, id))
+                    end, C.ink, item, entry, slot)
+                end
+            end
+            if filter == "" then
+                for _, id in ipairs(sheet.itemOrder) do
+                    if sheet.hard_reserves[id] then
+                        local item = sheet.items[id]
+                        draw("HR   " .. (item.name or SideQuest.ItemName(id)), nil, nil, "Remove", function()
+                            report(sr.ChangePick(sheet, item, nil, true))
+                        end, C.gold, item)
+                    end
+                end
+            end
+        end
+        self.empty:SetShown(count == 0 and sheet ~= nil)
+        self.empty:SetText(filter ~= "" and "No matching player. Clear the filter to see everyone."
+            or "No picks yet. Find an item above or turn on whispers.")
+        for i = count + 1, #self.rows do self.rows[i]:Hide() end
+        setScrollContentHeight(self.scroll, y)
+    end
+    return page
+end
+
+-- Who got what, every recorded change and the other saved sheets, newest first.
+local function buildSheetHistory(panel, summary)
+    local sr = SideQuest.SoftRes
+    local page = sectionChamber(panel, "SideQuestSheetHistory")
+    page:Hide()
+    local back = createButton(page.inner, "quiet", "Back to sheet", 104, 23)
+    back:SetPoint("TOPLEFT", 14, -12)
+    page.scope = createButton(page.inner, "quiet", "", 104, 23)
+    page.scope:SetPoint("TOPRIGHT", -14, -12)
+    page.title = makeFontString(page.inner, FONT_BODY, 16, C.ink, "LEFT")
+    page.title:SetPoint("TOPLEFT", 132, -15)
+    page.title:SetPoint("TOPRIGHT", -130, -15)
+    page.title:SetWordWrap(false)
+    page.status = makeFontString(page.inner, FONT_BODY, 12, C.mist, "LEFT")
+    page.status:SetPoint("TOPLEFT", 14, -73)
+    page.status:SetPoint("TOPRIGHT", -262, -73)
+    page.status:SetWordWrap(false)
+    page.post = createButton(page.inner, "quiet", "", 104, 23)
+    page.post:SetPoint("TOPRIGHT", -14, -70)
+    page.onlyDE = createButton(page.inner, "quiet", "", 130, 23)
+    page.onlyDE:SetPoint("RIGHT", page.post, "LEFT", -6, 0)
+    page.picked = {}
+    page.scroll, page.content = buildScroll(page.inner, -101)
+    fitListWidth(page.scroll, page.content)
+    page.rows, page.tabs = {}, {}
+    local HINTS = {
+        loot = "Tick drops to post only those.",
+        changes = "Go back restores the sheet as it was just before that change.",
+        sheets = "Open switches to that sheet. This one stays saved.",
+    }
+    function page:SetView(view)
+        self.view = view
+        setStateText(self.status, HINTS[view], false)
+        self.scroll:SetVerticalScroll(0)
+        self:Refresh()
+    end
+    for i, view in ipairs({ "loot", "changes", "sheets" }) do
+        local tab = createButton(page.inner, "quiet", "", 104, 23)
+        tab:SetPoint("TOPLEFT", 14 + (i - 1) * 110, -42)
+        tab:SetScript("OnClick", function() page:SetView(view) end)
+        page.tabs[view] = tab
+    end
+    page.finish = createButton(page.inner, "primary", "", 104, 23)
+    page.finish:SetPoint("TOPRIGHT", -14, -42)
+    page.finish:SetScript("OnClick", function()
+        local sheet = sr.ActiveSheet()
+        if not sheet then return end
+        local ok, message = sr.EndRaid(sheet, not sheet.ended_at)
+        setStateText(page.status, message, not ok)
+        page:Refresh()
+    end)
+    page.onlyDE:SetScript("OnClick", function()
+        page.filterDE = not page.filterDE
+        page.scroll:SetVerticalScroll(0)
+        page:Refresh()
+    end)
+    page.post:SetScript("OnClick", function()
+        local rows = {}
+        for _, row in ipairs(page.listed) do
+            if page.picked[row] or page.ticked == 0 then rows[#rows + 1] = row end
+        end
+        local ok, message = sr.PostLoot(rows)
+        setStateText(page.status, message, not ok)
+        if ok then page.picked = {}; page:Refresh() end
+    end)
+    function page:Open()
+        self.picked, self.filterDE = {}, false
+        self.all = sr.ActiveSheet() == nil
+        self:SetView("loot")
+    end
+    back:SetScript("OnClick", function()
+        page:Hide()
+        summary:Show()
+        UI.RefreshReserves()
+    end)
+    page.scope:SetScript("OnClick", function()
+        page.all = not page.all
+        page.scroll:SetVerticalScroll(0)
+        page:Refresh()
+    end)
+    page.scroll:HookScript("OnSizeChanged", function(_, width)
+        if width > 0 and width ~= page.width and page:IsVisible() then page:Refresh() end
+    end)
+    function page:Refresh()
+        local active = sr.ActiveSheet()
+        local width = self.scroll:GetWidth()
+        self.width = width
+        if width <= 0 then width = 560 end
+        self.title:SetText(self.all and "All sheets" or active and (active.title or active.raid) or "Sheet history")
+        self.scope:SetShown(active ~= nil)
+        self.scope.label:SetText(self.all and "This sheet" or "All sheets")
+        self.finish:SetShown(active ~= nil and not self.all)
+        self.finish.label:SetText(active and active.ended_at and "Reopen raid" or "End raid")
+        local count, y = 0, 0
+        local function draw(text, meta, action, onClick, color, itemID, loot)
+            count = count + 1
+            local r = self.rows[count]
+            if not r then
+                r = CreateFrame("Frame", nil, self.content)
+                r:SetScript("OnEnter", function(row)
+                    if not row.itemID then return end
+                    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+                    GameTooltip:SetHyperlink("item:" .. row.itemID)
+                    GameTooltip:Show()
+                end)
+                r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                r.icon = r:CreateTexture(nil, "ARTWORK")
+                r.icon:SetSize(30, 30)
+                r.icon:SetPoint("TOPLEFT", 26, -3)
+                r.check = createCheckbox(r, 17)
+                r.check:SetPoint("TOPLEFT", 0, -9)
+                r.check:SetScript("OnClick", function(box)
+                    self.picked[r.loot] = box:GetChecked() and true or nil
+                    self:Refresh()
+                end)
+                r.text = makeFontString(r, FONT_BODY, 13, C.ink, "LEFT")
+                r.text:SetWordWrap(true)
+                r.meta = makeFontString(r, FONT_BODY, 12, C.mist, "LEFT")
+                r.meta:SetPoint("TOPLEFT", r.text, "BOTTOMLEFT", 0, -3)
+                r.meta:SetWordWrap(false)
+                r.button = createButton(r, "quiet", "", 76, 23)
+                r.button:SetPoint("TOPRIGHT", 0, -3)
+                self.rows[count] = r
+            end
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -y)
+            r:SetPoint("TOPRIGHT", 0, -y)
+            local indent = itemID and 66 or 0
+            r.loot = loot
+            r.check:SetShown(loot ~= nil)
+            r.check:SetChecked(loot and self.picked[loot] or false)
+            r.icon:SetShown(itemID ~= nil)
+            if itemID then r.icon:SetTexture(select(5, C_Item.GetItemInfoInstant(itemID)) or 134400) end
+            r.text:SetPoint("TOPLEFT", indent, -3)
+            r.text:SetWidth(width - 92 - indent)
+            r.meta:SetWidth(width - 92 - indent)
+            r.itemID = itemID
+            r:EnableMouse(itemID ~= nil)
+            r.text:SetText(text)
+            r.text:SetTextColor(unpack(color or C.ink))
+            r.meta:SetText(meta or "")
+            r.button:SetShown(action ~= nil)
+            r.button.label:SetText(action or "")
+            r.button:SetScript("OnClick", onClick)
+            local height = r.text:GetStringHeight() + (meta and 32 or 10)
+            r:SetHeight(height)
+            r:Show()
+            y = y + height
+        end
+        local function report(ok, message)
+            setStateText(self.status, message, not ok)
+            self.scroll:SetVerticalScroll(0)
+            self:Refresh()
+        end
+        local others = {}
+        for _, sheet in ipairs(sr.Sheets()) do
+            if sheet ~= active then others[#others + 1] = sheet end
+        end
+        local loot, changes = {}, {}
+        for _, row in ipairs(sr.LootLog()) do
+            if self.all or (active and row.code == active.code) then loot[#loot + 1] = row end
+        end
+        for _, entry in ipairs(sr.History()) do
+            if self.all or (active and entry.code == active.code) then changes[#changes + 1] = entry end
+        end
+        self.tabs.loot.label:SetText("Loot (" .. #loot .. ")")
+        self.tabs.changes.label:SetText("Changes (" .. #changes .. ")")
+        self.tabs.sheets.label:SetText("Sheets (" .. #others .. ")")
+        for view, tab in pairs(self.tabs) do tab:SetSelected(view == self.view) end
+        local set, disenchants = {}, {}
+        for _, row in ipairs(loot) do
+            set[row] = true
+            if row.kind == "de" then disenchants[#disenchants + 1] = row end
+        end
+        for row in pairs(self.picked) do if not set[row] then self.picked[row] = nil end end
+        if #disenchants == 0 then self.filterDE = false end
+        if self.filterDE then loot = disenchants end
+        self.listed = loot
+        local ticked = 0
+        for _, row in ipairs(loot) do if self.picked[row] then ticked = ticked + 1 end end
+        self.ticked = ticked
+        self.post:SetShown(self.view == "loot" and #loot > 0)
+        self.post.label:SetText(ticked > 0 and "Post " .. ticked or "Post all")
+        self.onlyDE:SetShown(self.view == "loot" and #disenchants > 0)
+        self.onlyDE.label:SetText(self.filterDE and "Show all loot" or "Disenchants (" .. #disenchants .. ")")
+        if self.view == "loot" then
+            for _, row in ipairs(loot) do
+                local parts = {}
+                if row.kind == "looted" then parts[1] = "Looted, no roll recorded"
+                elseif row.kind == "traded" then parts[1] = "Traded by " .. displayName(row.from)
+                elseif row.kind == "award" or row.kind == "de" then parts[1] = row.detail end
+                parts[#parts + 1] = sr.DropSource(row.id)
+                parts[#parts + 1] = date("%a %b %d, %I:%M %p", row.at)
+                local quality = select(3, SideQuest.GetItemInfo(row.id)) or 4
+                local color = QUALITY_COLOR[quality] or QUALITY_COLOR[4]
+                local where = row.kind == "de" and (row.destroyed and "disenchanted" or "for disenchant")
+                    or row.kind == "dropped" and "not handed out yet"
+                local mark = row.was and "Undo DE" or not where and row.kind ~= "award" and "Mark DE"
+                    or row.kind == "dropped" and "Mark DE" or nil
+                draw(string.format("|cff%02x%02x%02x%s|r   |cff%s%s|r", color[1] * 255, color[2] * 255, color[3] * 255,
+                    row.name or SideQuest.ItemName(row.id), row.kind == "de" and "ff9d4d" or "9aa4b2", where or "to") .. (where and "" or "   "
+                    .. displayName(row.character or "Unknown")), table.concat(parts, "   /   "), mark,
+                    function() sr.MarkDisenchanted(row, not row.was) end, nil, row.id, row)
+            end
+            if #loot == 0 then
+                draw("No loot recorded for this sheet yet. Raid drops appear here as they are awarded or looted.",
+                    nil, nil, nil, C.mist)
+            end
+        elseif self.view == "changes" then
+            for _, entry in ipairs(changes) do
+                draw(entry.text, date("%a %b %d, %I:%M %p", entry.at) .. "   /   "
+                    .. (entry.auto and "Detected by " or "") .. displayName(entry.who)
+                    .. (self.all and "   /   " .. (entry.title or entry.code) or ""),
+                    entry.sheet and "Go back" or nil, function() report(sr.Restore(entry)) end)
+            end
+            if #changes == 0 then
+                draw("Nothing recorded yet. Changes appear here from now on.", nil, nil, nil, C.mist)
+            end
+        else
+            for _, sheet in ipairs(others) do
+                draw(sheet.title or sheet.raid or sheet.code,
+                    #sheet.entries .. " players   /   " .. date("%a %b %d, %I:%M %p", sheet.imported_at), "Open", function()
+                        local ok, reason = sr.SetActive(sheet.code)
+                        self.all = false
+                        report(ok, ok and "Opened. Your other sheet is still saved here." or reason)
+                    end)
+            end
+            if #others == 0 then draw("No other saved sheets.", nil, nil, nil, C.mist) end
+        end
+        for i = count + 1, #self.rows do self.rows[i]:Hide() end
+        setScrollContentHeight(self.scroll, y)
+    end
+    return page
 end
 
 function UI.BuildReservesPanel(body)
@@ -3506,34 +4797,68 @@ function UI.BuildReservesPanel(body)
     panel:Hide()
     UI.panels.Reserves = panel
 
-    local chamber = createChamber(panel, "SideQuestReservesChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "Reserves")
+    local chamber = sectionChamber(panel, "SideQuestReservesChamber")
 
-    local editBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
-    editBox:SetSize(360, 20)
-    editBox:SetPoint("TOPLEFT", 14, -14)
+    local tools = CreateFrame("Frame", nil, chamber.inner)
+    chamber.tools = tools
+    tools:SetPoint("TOPLEFT", 14, -70)
+    tools:SetPoint("BOTTOMRIGHT", -14, 12)
+    local importHeading = createSubHeading(tools, "Import or update")
+    importHeading:SetPoint("TOPLEFT")
+    importHeading:SetPoint("TOPRIGHT")
+    local editBox = CreateFrame("EditBox", nil, tools, "InputBoxTemplate")
+    editBox:SetHeight(23)
+    editBox:SetPoint("TOPLEFT", 0, -24)
+    editBox:SetPoint("TOPRIGHT", -130, -24)
     editBox:SetAutoFocus(false)
-    skinEditBox(editBox, "Paste SQS1: soft reserve sheet")
+    skinEditBox(editBox, "Paste a Softres.it raid link or SQS1: sheet")
 
-    local importBtn = createButton(chamber.inner, "primary", "Import", 90, 22)
+    local importBtn = createButton(tools, "primary", "Import", 122, 23)
     importBtn:SetPoint("LEFT", editBox, "RIGHT", 8, 0)
 
-    local importResult = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
-    importResult:SetPoint("LEFT", importBtn, "RIGHT", 10, 0)
-    importResult:SetWidth(180)
+    local importResult = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
+    importResult:SetPoint("TOPLEFT", 14, -39)
+    importResult:SetPoint("TOPRIGHT", -98, -39)
+    importResult:SetWordWrap(false)
 
+    function chamber:ShowRaidLink(raidID)
+        self.editing, self.planning = true, false
+        self.options:Hide()
+        UI.RefreshReserves()
+        self.editBox:SetText(WEBSITE_URL .. "softres/?softres=" .. raidID)
+        self.editBox:SetFocus()
+        self.editBox:HighlightText()
+        setStateText(importResult, "Open this URL in your browser. Import, then use Copy for addon.", false)
+    end
+
+    local pending, replacement
+    chamber:HookScript("OnHide", function() pending, replacement = nil, nil end)
     local function runImport()
         local text = (editBox:GetText() or ""):match("^%s*(.-)%s*$")
         if text == "" then
             editBox:SetFocus()
             return
         end
-        if SideQuest.SoftRes.ImportString(text) then
+        local raidID = SideQuest.SoftRes.RaidLinkID(text)
+        if raidID then
+            chamber:ShowRaidLink(raidID)
+            return
+        end
+        local previous = SideQuest.SoftRes.ActiveSheet()
+        local ok, conflict = SideQuest.SoftRes.ImportString(text, pending == text and replacement or nil)
+        pending, replacement = nil, nil
+        if conflict then
+            pending, replacement = text, conflict
+            setStateText(importResult, "Click again to replace local picks and progress with the website copy.", true)
+            return
+        end
+        if ok then
+            chamber.editing = false
             editBox:SetText("")
             editBox:ClearFocus()
-            setStateText(importResult, "Imported.", false)
+            local current = SideQuest.SoftRes.ActiveSheet()
+            local action = previous and previous.code == current.code and "Updated" or "Imported"
+            setStateText(importResult, string.format("%s: %d players.", action, #current.entries), false)
         else
             setStateText(importResult, "That isn't a soft reserve string -- see chat for why.", true)
         end
@@ -3542,26 +4867,38 @@ function UI.BuildReservesPanel(body)
     importBtn:SetScript("OnClick", runImport)
     editBox:SetScript("OnEnterPressed", runImport)
 
-    local announceCheck = createCheckbox(chamber.inner, 16)
-    announceCheck:SetPoint("TOPLEFT", editBox, "BOTTOMLEFT", 0, -10)
-    announceCheck:SetScript("OnClick", function()
-        SideQuestDB.softres.announceLoot = announceCheck:GetChecked() and true or false
+    local hint = makeFontString(tools, FONT_BODY, 12, C.mist, "LEFT")
+    hint:SetPoint("TOPLEFT", 0, -55)
+    hint:SetPoint("TOPRIGHT", 0, -55)
+    hint:SetText("Officers get their own website sheets on /reload. Paste Copy for addon for anyone else's sheet.")
+    local headerText = makeFontString(chamber.inner, FONT_BODY, 16, C.ink, "LEFT")
+    headerText:SetPoint("TOPLEFT", 14, -13)
+    headerText:SetPoint("TOPRIGHT", -400, -13)
+    headerText:SetWordWrap(false)
+    chamber.meta = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.meta:SetPoint("TOPLEFT", 14, -39)
+    chamber.meta:SetPoint("TOPRIGHT", -356, -39)
+    chamber.meta:SetWordWrap(false)
+    chamber.startHeading = createSubHeading(tools, "Start a new sheet")
+    chamber.startHeading:SetPoint("TOPLEFT", 0, -100)
+    chamber.startHeading:SetPoint("TOPRIGHT", 0, -100)
+    chamber.newSheet = reserveUI.newSheet(tools, 0, 124, function(ok, message)
+        setStateText(importResult, message, not ok)
+        UI.RefreshReserves()
     end)
-    local announceLabel = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
-    announceLabel:SetPoint("LEFT", announceCheck, "RIGHT", 4, 0)
-    announceLabel:SetText("Announce reservers when loot drops")
-
-    local headerText = makeFontString(chamber.inner, FONT_BODY, 12, C.gold, "LEFT")
-    headerText:SetPoint("TOPLEFT", announceCheck, "BOTTOMLEFT", 0, -12)
-    headerText:SetWidth(520)
-    -- The sheet link (and Discord invite, when the leader opened one) in a box the leader can copy from, plus a
-    -- button that posts both to raid chat.
-    local linkBox = createLinkBox(chamber.inner, "")
-    linkBox:SetSize(400, 20)
-    linkBox:SetPoint("TOPLEFT", headerText, "BOTTOMLEFT", 0, -8)
+    chamber.newSheetHint = makeFontString(tools, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.newSheetHint:SetPoint("TOPLEFT", 0, -156)
+    chamber.newSheetHint:SetText("Type /reload to put it on the website and share its link. Players can also whisper you !sr [item link].")
+    chamber.shareHeading = createSubHeading(tools, "Share with the raid")
+    chamber.shareHeading:SetPoint("TOPLEFT", 0, -100)
+    chamber.shareHeading:SetPoint("TOPRIGHT", 0, -100)
+    local linkBox = createLinkBox(tools, "")
+    linkBox:SetHeight(23)
+    linkBox:SetPoint("TOPLEFT", 0, -124)
+    linkBox:SetPoint("TOPRIGHT", -130, -124)
     linkBox:Hide()
 
-    local postLinksBtn = createButton(chamber.inner, "quiet", "Post to raid", 110, 20)
+    local postLinksBtn = createButton(tools, "quiet", "Post to raid", 122, 23)
     postLinksBtn:SetPoint("LEFT", linkBox, "RIGHT", 8, 0)
     postLinksBtn:Hide()
     postLinksBtn:SetScript("OnClick", function()
@@ -3572,13 +4909,164 @@ function UI.BuildReservesPanel(body)
     end)
 
     chamber.editBox, chamber.importBtn, chamber.importResult = editBox, importBtn, importResult
-    chamber.announceCheck, chamber.headerText = announceCheck, headerText
+    chamber.headerText = headerText
     chamber.linkBox, chamber.postLinksBtn = linkBox, postLinksBtn
+    chamber.exportBtn = createButton(chamber.inner, "quiet", "Export to website", 142, 23)
+    chamber.historyBtn = createButton(chamber.inner, "quiet", "History", 74, 23)
+    chamber.historyBtn:SetPoint("TOPRIGHT", -14, -37)
+    chamber.exportBtn:SetPoint("RIGHT", chamber.historyBtn, "LEFT", -6, 0)
+    chamber.lootBtn = createButton(chamber.inner, "primary", "", 104, 23)
+    chamber.lootBtn:SetPoint("RIGHT", chamber.exportBtn, "LEFT", -6, 0)
+    chamber.lootBtn:SetScript("OnClick", function()
+        local pug = SideQuest.PugLoot
+        local run = pug.Run()
+        if not run or run.mode ~= "sr" then
+            local ok, reason
+            if pug.SheetToUse() then ok, reason = pug.UseSheet() else ok, reason = pug.Start("sr") end
+            if not ok then
+                chamber.lootNote = reason
+                return UI.RefreshReserves()
+            end
+        end
+        UI.ShowTab("PUG Loot")
+    end)
+    local outgoing = CreateFrame("Frame", nil, tools)
+    chamber.outgoing = outgoing
+    outgoing:SetPoint("TOPLEFT", 0, -169)
+    outgoing:SetPoint("BOTTOMRIGHT")
+    local exportTitle = createSubHeading(outgoing, "Export to website")
+    exportTitle:SetPoint("TOPLEFT")
+    exportTitle:SetPoint("TOPRIGHT")
+    outgoing.status = makeFontString(outgoing, FONT_BODY, 12, C.ink, "LEFT")
+    outgoing.status:SetPoint("TOPLEFT", 0, -25)
+    outgoing.status:SetPoint("TOPRIGHT", -130, -25)
+    outgoing.toggle = createButton(outgoing, "quiet", "Pause sync", 122, 23)
+    outgoing.toggle:SetPoint("TOPRIGHT", 0, -20)
+    local copyHint = makeFontString(outgoing, FONT_BODY, 12, C.mist, "LEFT")
+    copyHint:SetPoint("TOPLEFT", 0, -55)
+    copyHint:SetText("Manual: copy below and paste into From addon on this sheet. Newer website edits block the update.")
+    outgoing.keep = createButton(outgoing, "quiet", "Keep mine", 122, 23)
+    outgoing.keep:SetPoint("RIGHT", outgoing.toggle, "LEFT", -6, 0)
+    outgoing.keep:SetScript("OnClick", function()
+        local _, message = SideQuest.SoftRes.KeepMine(SideQuest.SoftRes.ActiveSheet())
+        setStateText(importResult, message, false)
+    end)
+    outgoing.box = createLinkBox(outgoing, "")
+    outgoing.box:SetPoint("TOPLEFT", 0, -76)
+    outgoing.box:SetPoint("TOPRIGHT", 0, -76)
+    outgoing.box:SetHeight(23)
+    outgoing.toggle:SetScript("OnClick", function()
+        local sr, sheet = SideQuest.SoftRes, SideQuest.SoftRes.ActiveSheet()
+        if sheet.site then
+            local ok, message = sr.UseSite(sheet)
+            setStateText(importResult, message, not ok)
+            return
+        end
+        sr.SetSync(sheet, not sr.Syncing(sheet))
+    end)
+    chamber.exportBtn:SetScript("OnClick", function()
+        SideQuest.SoftRes.SetSync(SideQuest.SoftRes.ActiveSheet(), true)
+        chamber.editing, chamber.planning = true, false
+        chamber.options:Hide()
+        importResult:SetText("")
+        UI.RefreshReserves()
+        outgoing.box:SetFocus()
+        outgoing.box:HighlightText()
+    end)
+    chamber.upcoming = makeFontString(chamber.inner, FONT_BODY, 13, C.goldHi, "LEFT")
+    chamber.upcoming:SetPoint("TOPLEFT", 14, -70)
+    chamber.upcoming:SetPoint("TOPRIGHT", -392, -70)
+    chamber.upcoming:SetWordWrap(false)
+    chamber.postNext = createButton(chamber.inner, "primary", "Post next", 96, 23)
+    chamber.postNext:SetPoint("TOPRIGHT", -284, -65)
+    chamber.postNext:SetScript("OnClick", function() reserveUI.post() end)
 
-    local scroll, content = buildScroll(chamber.inner, -146)
+    local scroll, content = buildScroll(chamber.inner, -100)
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", 14, -100)
+    scroll:SetPoint("BOTTOMRIGHT", -284, 12)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content = scroll, content
+    scroll:HookScript("OnSizeChanged", function(_, width)
+        if width > 0 and width ~= chamber.listWidth and chamber.sheet and scroll:IsVisible() then
+            UI.RefreshReserves()
+        end
+    end)
+    local rail = CreateFrame("Frame", nil, chamber.inner)
+    chamber.rail = rail
+    rail:SetWidth(256)
+    rail:SetPoint("TOPRIGHT", 0, -65)
+    rail:SetPoint("BOTTOMRIGHT")
+    local divider = rail:CreateTexture(nil, "ARTWORK")
+    divider:SetWidth(1)
+    divider:SetPoint("TOPLEFT")
+    divider:SetPoint("BOTTOMLEFT", 0, 12)
+    divider:SetColorTexture(unpack(C.mist))
+    divider:SetAlpha(0.22)
+    chamber.rosterScroll, chamber.roster = buildScroll(rail, -4)
+    fitListWidth(chamber.rosterScroll, chamber.roster)
     chamber.mismatchRows, chamber.noReserveRows, chamber.reserveRows = {}, {}, {}
     panel.chamber = chamber
+    panel.manager = buildPickManager(panel, chamber)
+    panel.history = buildSheetHistory(panel, chamber)
+    chamber.historyBtn:SetScript("OnClick", function()
+        pending, replacement = nil, nil
+        chamber:Hide()
+        panel.history:Show()
+        panel.history:Open()
+    end)
+    chamber.optionsBtn = createButton(chamber.inner, "quiet", "Options", 74, 23)
+    chamber.optionsBtn:SetPoint("TOPRIGHT", -14, -10)
+    chamber.sheetBtn = createButton(chamber.inner, "quiet", "Sheet", 68, 23)
+    chamber.sheetBtn:SetPoint("RIGHT", chamber.optionsBtn, "LEFT", -6, 0)
+    chamber.planScroll, chamber.plan = buildScroll(chamber.inner, -70)
+    chamber.planBtn = createButton(chamber.inner, "quiet", "Plan run", 80, 23)
+    chamber.planBtn:SetPoint("RIGHT", chamber.sheetBtn, "LEFT", -6, 0)
+    chamber.manage = createButton(chamber.inner, "quiet", "Manage picks", 134, 23)
+    chamber.manage:SetPoint("RIGHT", chamber.planBtn, "LEFT", -6, 0)
+    chamber.options = CreateFrame("Frame", nil, chamber.inner)
+    chamber.options:SetPoint("TOPLEFT", 14, -70)
+    chamber.options:SetPoint("BOTTOMRIGHT", -14, 10)
+    for i, option in ipairs({
+        { "announceLoot", "Announce reservers when loot drops", false },
+        { "tooltips", "Show reserves on item tooltips", true },
+        { "groupOnly", "Only show group members in tooltips and drop announcements", false },
+        { "rollNames", "Name reservers when opening a roll", true },
+        { "rollPopup", "Show the roll window when your group's leader calls a roll", true },
+        { "lookup", "Reply to !sr and !softres with the sender's picks while whispers are on", true },
+    }) do
+        local box = createCheckbox(chamber.options, 17)
+        box:SetPoint("TOPLEFT", 0, -28 * (i - 1))
+        local label = makeFontString(chamber.options, FONT_BODY, 13, C.ink, "LEFT")
+        label:SetPoint("LEFT", box, "RIGHT", 6, 0)
+        label:SetText(option[2])
+        local value = SideQuestDB.softres[option[1]]
+        box:SetChecked(value == true or (value == nil and option[3]))
+        box:SetScript("OnClick", function() SideQuestDB.softres[option[1]] = not not box:GetChecked() end)
+    end
+    chamber.options:Hide()
+    chamber.sheetBtn:SetScript("OnClick", function()
+        chamber.editing, chamber.planning = not chamber.editing, false
+        chamber.options:Hide()
+        importResult:SetText("")
+        UI.RefreshReserves()
+    end)
+    chamber.optionsBtn:SetScript("OnClick", function()
+        chamber.editing, chamber.planning = false, false
+        chamber.options:SetShown(not chamber.options:IsShown())
+        UI.RefreshReserves()
+    end)
+    chamber.planBtn:SetScript("OnClick", function()
+        chamber.options:Hide()
+        chamber.editing, chamber.planning = false, not chamber.planning
+        UI.RefreshReserves()
+    end)
+    chamber.manage:SetScript("OnClick", function()
+        pending, replacement = nil, nil
+        chamber:Hide()
+        panel.manager:Show()
+        panel.manager:Refresh()
+    end)
 end
 
 function UI.RefreshReserves()
@@ -3590,19 +5078,68 @@ function UI.RefreshReserves()
     local SoftRes = SideQuest.SoftRes
     local sheet = SoftRes.ActiveSheet()
 
-    chamber.announceCheck:SetChecked(SideQuestDB.softres.announceLoot and true or false)
+    chamber.importBtn.label:SetText(sheet and "Import / Update" or "Import")
+    local waiting = #SoftRes.requests
+    chamber.manage.label:SetText(waiting > 0 and ("Manage picks (" .. waiting .. ")") or "Manage picks")
+    if panel.manager:IsShown() then
+        panel.manager:Refresh()
+        return
+    end
+    if panel.history:IsShown() then
+        panel.history:Refresh()
+        return
+    end
 
-    for _, r in ipairs(chamber.mismatchRows) do r:Hide() end
-    for _, r in ipairs(chamber.noReserveRows) do r:Hide() end
-    for _, r in ipairs(chamber.reserveRows) do r:Hide() end
-    if chamber.mismatchHeading then chamber.mismatchHeading:Hide() end
-    if chamber.noReserveHeading then chamber.noReserveHeading:Hide() end
-    if chamber.whisperAllBtn then chamber.whisperAllBtn:Hide() end
-    if chamber.reserveHeading then chamber.reserveHeading:Hide() end
-    if chamber.sectionEmptyText then chamber.sectionEmptyText:SetText("") end
-
+    if chamber.sheet ~= sheet then
+        chamber.sheet, chamber.planning, chamber.editing = sheet, false, false
+        chamber.rosterScroll:SetVerticalScroll(0)
+        chamber.options:Hide()
+        chamber.scroll:SetVerticalScroll(0)
+        chamber.planScroll:SetVerticalScroll(0)
+    end
+    local tools = not chamber.options:IsShown() and (not sheet or chamber.editing)
+    local browsing = sheet and not tools and not chamber.planning and not chamber.options:IsShown()
+    chamber.sheetBtn:SetShown(sheet ~= nil)
+    chamber.sheetBtn.label:SetText(tools and "Done" or "Sheet")
+    chamber.tools:SetShown(not not tools)
+    chamber.planBtn:SetShown(sheet ~= nil)
+    chamber.planBtn.label:SetText(chamber.planning and "Done" or "Plan run")
+    chamber.planScroll:SetShown(chamber.planning == true)
+    chamber.scroll:SetShown(not not browsing)
+    chamber.rail:SetShown(not not browsing)
+    chamber.optionsBtn.label:SetText(chamber.options:IsShown() and "Done" or "Options")
+    chamber.upcoming:Hide()
+    chamber.postNext:Hide()
+    chamber.meta:SetShown(not tools)
+    local linked = SoftRes.CanExport(sheet)
+    local syncing = sheet and SoftRes.Syncing(sheet)
+    chamber.exportBtn:SetShown(not tools and not not linked)
+    chamber.outgoing:SetShown(not not linked)
+    if tools and linked then
+        local out = chamber.outgoing
+        out.keep:SetShown(sheet.site ~= nil)
+        out.toggle.label:SetText(sheet.site and "Use website's" or syncing and "Pause sync" or "Resume sync")
+        out.status:SetPoint("TOPRIGHT", sheet.site and -258 or -130, -25)
+        out.status:SetText(sheet.site and "Picks changed on the website and here."
+            or syncing and "Sync is on. Companion sends your changes on /reload or logout."
+            or "Sync is paused. Resume it, or copy the update below.")
+        if out.sheet ~= sheet or out.revision ~= sheet.revision then
+            out.sheet, out.revision = sheet, sheet.revision
+            out.box:SetLinkText(SoftRes.WebsiteExport(sheet))
+        end
+    end
+    chamber.importResult:SetShown(not not tools)
+    chamber.startHeading:SetShown(not sheet)
+    chamber.newSheet:SetShown(not sheet)
+    chamber.newSheetHint:SetShown(not sheet)
+    chamber.newSheet:Refresh()
+    local run = SideQuest.PugLoot.Run()
+    chamber.lootBtn:SetShown(sheet ~= nil and not tools)
+    chamber.lootBtn.label:SetText(run and run.mode == "sr" and "Loot rolls" or "Start loot")
+    chamber.shareHeading:SetShown(sheet and (sheet.url or sheet.discord or SoftRes.Listening()) and true or false)
     if not sheet then
-        chamber.headerText:SetText("")
+        chamber.headerText:SetText("Soft reserves")
+        chamber.meta:SetText("")
         chamber.linkBox:Hide()
         chamber.postLinksBtn:Hide()
         if not chamber.emptyText then
@@ -3611,112 +5148,105 @@ function UI.RefreshReserves()
             chamber.emptyText:SetWidth(500)
             chamber.emptyText:SetWordWrap(true)
         end
-        setStateText(chamber.emptyText, "No soft reserve sheet yet -- paste the leader's SQS1: string above, "
-            .. "or /sq sr <string>.", true)
-        setScrollContentHeight(chamber.scroll, 44)
+        setStateText(chamber.emptyText, "No soft reserve sheet yet. Start one here, or make it on the website "
+            .. "and type /reload.", false)
         return
     elseif chamber.emptyText then
         chamber.emptyText:SetText("")
     end
 
-    chamber.headerText:SetText(formatSheetHeader(sheet))
+    chamber.headerText:SetText(sheet.title or sheet.raid or "Soft reserves")
+    local syncNote = syncing and "    /    Sync on reload" or (sheet.edited or sheet.routeEdited) and "    /    Local edits" or ""
+    if sheet.site then syncNote = "    /    Changed on the website too. Open Sheet." end
+    if sheet.create and not sheet.sent then syncNote = "    /    Type /reload to publish" end
+    chamber.meta:SetText(chamber.lootNote or formatSheetHeader(sheet) .. syncNote)
+    chamber.lootNote = nil
     local links = sheet.url or ""
     if sheet.discord then
         links = sheet.discord .. "  " .. links
     end
     chamber.linkBox:SetLinkText(links)
     chamber.linkBox:SetShown(links ~= "")
-    chamber.postLinksBtn:Show()
+    chamber.postLinksBtn:SetShown(links ~= "" or SoftRes.Listening())
 
-    local _, noReserve, notInRaid = SoftRes.RosterCheck(sheet)
-    local isLeader = SideQuest.IsGroupLeader()
+    if chamber.planning then return reserveUI.plan(chamber, sheet) end
+    if not browsing then return end
+    for _, header in ipairs(chamber.bossRows or {}) do header:Hide() end
+    for _, r in ipairs(chamber.mismatchRows) do r:Hide() end
+    for _, r in ipairs(chamber.noReserveRows) do r:Hide() end
+    for _, r in ipairs(chamber.reserveRows) do r:Hide() end
+    local matched, noReserve, notInRaid = SoftRes.RosterCheck(sheet)
+    local canMatch = SideQuest.PugRoster.CanRunLoot()
     local y = 0
-
-    -- "Not in raid / mistyped": entries that aren't a confirmed raid member.
     if not chamber.mismatchHeading then
-        chamber.mismatchHeading = createSubHeading(chamber.content, "Not in raid / mistyped")
-        chamber.mismatchHeading:SetWidth(520)
+        chamber.mismatchHeading = createSubHeading(chamber.roster, "Check names")
+        chamber.mismatchHeading:SetPoint("TOPLEFT")
+        chamber.mismatchHeading:SetPoint("TOPRIGHT")
     end
-    chamber.mismatchHeading:ClearAllPoints()
-    chamber.mismatchHeading:SetPoint("TOPLEFT", 0, -y)
-    chamber.mismatchHeading:Show()
-    y = y + 20
-    if #notInRaid == 0 then
-        if not chamber.sectionEmptyText then
-            chamber.sectionEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
-        end
-        chamber.sectionEmptyText:ClearAllPoints()
-        chamber.sectionEmptyText:SetPoint("TOPLEFT", 4, -y)
-        chamber.sectionEmptyText:SetText("Every entry matches a raid member.")
-        y = y + 18
-    end
+    chamber.mismatchHeading:SetShown(#notInRaid > 0)
+    if #notInRaid > 0 then y = 22 end
     for i, hit in ipairs(notInRaid) do
         local row = chamber.mismatchRows[i]
         if not row then
-            row = createMismatchRow(chamber.content)
+            row = createMismatchRow(chamber.roster)
             chamber.mismatchRows[i] = row
         end
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, -y)
-        y = y + 22
+        row:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 42
         row.nameText:SetText(hit.entry.character)
         if hit.suggestion then
-            row.suggestText:SetText("Looks like " .. displayName(hit.suggestion.character) .. "?")
-            row.useBtn:SetEnabled(isLeader)
+            row.suggestText:SetText(displayName(hit.suggestion.character) .. "?")
+            row.useBtn:SetEnabled(canMatch)
             row.useBtn:SetScript("OnClick", function()
                 SoftRes.ConfirmAlias(sheet.code, hit.entry.character, hit.suggestion.character)
                 UI.RefreshReserves()
             end)
         else
-            row.suggestText:SetText("No close match in the raid.")
+            row.suggestText:SetText("Not in the raid")
             row.useBtn:SetEnabled(false)
             row.useBtn:SetScript("OnClick", nil)
         end
         row:Show()
     end
-    y = y + 10
-
-    -- "No reserve": raid members with no entry on the sheet at all.
+    if y > 0 then y = y + 12 end
     if not chamber.noReserveHeading then
-        chamber.noReserveHeading = createSubHeading(chamber.content, "No reserve")
-        chamber.noReserveHeading:SetWidth(400)
-        chamber.whisperAllBtn = createButton(chamber.content, "quiet", "Whisper all missing", 150, 20)
+        chamber.noReserveHeading = createSubHeading(chamber.roster, "No reserve")
+        chamber.whisperAllBtn = createButton(chamber.roster, "quiet", "Whisper all", 92, 21)
+        chamber.noReserveEmptyText = makeFontString(chamber.roster, FONT_BODY, 12, C.mist, "LEFT")
     end
-    chamber.noReserveHeading:ClearAllPoints()
-    chamber.noReserveHeading:SetPoint("TOPLEFT", 0, -y)
-    chamber.noReserveHeading:Show()
-    chamber.whisperAllBtn:ClearAllPoints()
-    chamber.whisperAllBtn:SetPoint("TOPRIGHT", chamber.content, "TOPRIGHT", 0, -y)
-    chamber.whisperAllBtn:SetShown(#noReserve > 0)
+    local whisper = #noReserve > 0 and (sheet.url ~= nil or SoftRes.Listening())
+    chamber.noReserveHeading:SetPoint("TOPLEFT", 0, -y - 3)
+    chamber.noReserveHeading:SetPoint("TOPRIGHT", whisper and -100 or 0, -y - 3)
+    chamber.whisperAllBtn:SetPoint("TOPRIGHT", 0, -y)
+    chamber.whisperAllBtn:SetShown(whisper)
     chamber.whisperAllBtn:SetScript("OnClick", function()
         local text = SoftRes.WhisperText(sheet)
         for _, m in ipairs(noReserve) do
             SideQuest.SendWhisper(m.character, text)
         end
     end)
-    y = y + 20
-    if #noReserve == 0 then
-        if not chamber.noReserveEmptyText then
-            chamber.noReserveEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
-        end
-        chamber.noReserveEmptyText:ClearAllPoints()
-        chamber.noReserveEmptyText:SetPoint("TOPLEFT", 4, -y)
-        chamber.noReserveEmptyText:SetText("Everyone in the raid has a reserve.")
-        chamber.noReserveEmptyText:Show()
-        y = y + 18
-    elseif chamber.noReserveEmptyText then
-        chamber.noReserveEmptyText:Hide()
+    y = y + 28
+    chamber.noReserveHeading:SetShown(#noReserve > 0 or #notInRaid == 0)
+    chamber.noReserveEmptyText:SetShown(#noReserve == 0 and #notInRaid == 0)
+    if #noReserve == 0 and #notInRaid == 0 then
+        chamber.noReserveEmptyText:SetPoint("TOPLEFT", 0, -y)
+        chamber.noReserveEmptyText:SetText(#matched > 0 and "Everyone has a reserve." or "No raid members found.")
+        y = y + 22
     end
     for i, m in ipairs(noReserve) do
         local row = chamber.noReserveRows[i]
         if not row then
-            row = createNoReserveRow(chamber.content)
+            row = createNoReserveRow(chamber.roster)
             chamber.noReserveRows[i] = row
         end
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, -y)
-        y = y + 22
+        row:SetPoint("TOPRIGHT", 0, -y)
+        y = y + 38
         setNameRow(row.nameRow, m.character, m.class)
+        row.whisperBtn:SetShown(sheet.url ~= nil or SoftRes.Listening())
         row.whisperBtn:SetScript("OnClick", function()
             SideQuest.SendWhisper(m.character, SoftRes.WhisperText(sheet))
         end)
@@ -3724,48 +5254,96 @@ function UI.RefreshReserves()
     end
     y = y + 10
 
-    -- Full reserves list, one row per reserved item.
-    if not chamber.reserveHeading then
-        chamber.reserveHeading = createSubHeading(chamber.content, "Reserves")
-        chamber.reserveHeading:SetWidth(520)
+    setScrollContentHeight(chamber.rosterScroll, y)
+    y = 0
+    local groups, upcoming = SoftRes.BossGroups(sheet)
+    if upcoming then
+        local n = #upcoming.hits
+        local summary = n == 0 and "No reserves" or (n .. (n == 1 and " reserved item" or " reserved items"))
+        chamber.upcoming:SetText("Next: " .. upcoming.name .. "   /   " .. summary)
+        chamber.upcoming:Show()
+        chamber.postNext:SetShown(canMatch)
+    else
+        chamber.upcoming:SetText("Reserves by boss")
+        chamber.upcoming:Show()
     end
-    chamber.reserveHeading:ClearAllPoints()
-    chamber.reserveHeading:SetPoint("TOPLEFT", 0, -y)
-    chamber.reserveHeading:Show()
-    y = y + 20
-    local itemsWithReservers = SoftRes.ItemsWithReservers(sheet)
-    if #itemsWithReservers == 0 then
+    if #groups == 0 then
         if not chamber.reserveEmptyText then
             chamber.reserveEmptyText = makeFontString(chamber.content, FONT_BODY, 11, C.mist2, "LEFT")
         end
         chamber.reserveEmptyText:ClearAllPoints()
         chamber.reserveEmptyText:SetPoint("TOPLEFT", 4, -y)
-        chamber.reserveEmptyText:SetText("Nobody has reserved an item yet.")
+        chamber.reserveEmptyText:SetText(next(sheet.route.hidden) and "No picks shown. Use Plan run to include bosses."
+            or "Nobody has reserved an item yet.")
         chamber.reserveEmptyText:Show()
         y = y + 18
     elseif chamber.reserveEmptyText then
         chamber.reserveEmptyText:Hide()
     end
-    for i, hit in ipairs(itemsWithReservers) do
-        local row = chamber.reserveRows[i]
-        if not row then
-            row = createReserveRow(chamber.content)
-            chamber.reserveRows[i] = row
+    chamber.listWidth = chamber.content:GetWidth()
+    local stacked = chamber.listWidth < 440
+    local count = 0
+    for i, group in ipairs(groups) do
+        reserveUI.header(chamber, i, y, sheet, group)
+        y = y + 32
+        if not group.folded then
+            for _, hit in ipairs(group.hits) do
+                count = count + 1
+                local row = chamber.reserveRows[count]
+                if not row then
+                    row = reserveUI.itemButton(chamber.content, 1, 28)
+                    row.icon = row:CreateTexture(nil, "ARTWORK")
+                    row.icon:SetSize(20, 20)
+                    row.icon:SetPoint("LEFT", 4, 0)
+                    UI.ApplyPlaneSkin("item", row.icon)
+                    row.itemLabel = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+                    row.itemLabel:SetWordWrap(true)
+                    row.text = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+                    row.text:SetWordWrap(true)
+                    chamber.reserveRows[count] = row
+                end
+                if row.stacked ~= stacked then
+                    row.stacked = stacked
+                    row.itemLabel:ClearAllPoints()
+                    row.text:ClearAllPoints()
+                    if stacked then
+                        row.itemLabel:SetPoint("TOPLEFT", 32, -4)
+                        row.itemLabel:SetPoint("TOPRIGHT", -4, -4)
+                        row.text:SetPoint("TOPLEFT", row.itemLabel, "BOTTOMLEFT", 0, -3)
+                        row.text:SetPoint("TOPRIGHT", row.itemLabel, "BOTTOMRIGHT", 0, -3)
+                    else
+                        row.itemLabel:SetPoint("LEFT", 32, 0)
+                        row.itemLabel:SetPoint("RIGHT", row, "CENTER", -4, 0)
+                        row.text:SetPoint("LEFT", row, "CENTER", 8, 0)
+                        row.text:SetPoint("RIGHT", -4, 0)
+                    end
+                end
+                row.itemID, row.itemName = hit.item.id, hit.item.name
+                row.icon:SetTexture(C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(row.itemID) or 134400)
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", 0, -y)
+                row:SetPoint("TOPRIGHT", 0, -y)
+                local _, link = SideQuest.GetItemInfo(row.itemID)
+                if not link or not link:find("|Hitem:", 1, true) then
+                    local color = QUALITY_COLOR[hit.item.quality] or QUALITY_COLOR[1]
+                    link = "|cff" .. hexColor(color) .. (row.itemName or SideQuest.ItemName(row.itemID)) .. "|r"
+                end
+                local names = {}
+                if hit.hard then names[1] = "Hard reserved" end
+                for _, r in ipairs(hit.reservers) do
+                    names[#names + 1] = coloredCharacter(r.character, r.class, r.count)
+                end
+                row.itemLabel:SetText(link)
+                row.text:SetText(table.concat(names, ", "))
+                row:Show()
+                local itemHeight, nameHeight = row.itemLabel:GetStringHeight(), row.text:GetStringHeight()
+                local height = stacked and math.max(38, itemHeight + nameHeight + 11)
+                    or math.max(28, math.max(itemHeight, nameHeight) + 8)
+                row:SetHeight(height)
+                y = y + height
+            end
         end
-        row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", 0, -y)
-        y = y + 18
-        local _, itemLink = SideQuest.GetItemInfo(hit.item.id)
-        if not itemLink then
-            local qColor = QUALITY_COLOR[hit.item.quality] or QUALITY_COLOR[1]
-            itemLink = "|cff" .. hexColor(qColor) .. (hit.item.name or ("item " .. hit.item.id)) .. "|r"
-        end
-        local names = {}
-        for _, r in ipairs(hit.reservers) do
-            table.insert(names, coloredCharacter(r.character, r.class, r.count))
-        end
-        row.text:SetText(itemLink .. "  --  " .. table.concat(names, ", "))
-        row:Show()
+        y = y + 5
     end
 
     setScrollContentHeight(chamber.scroll, y)
@@ -3782,13 +5360,18 @@ function UI.BuildLedgerPanel(body)
     panel:Hide()
     UI.panels.Ledger = panel
 
-    local chamber = createChamber(panel, "SideQuestLedgerChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "Ledger")
-
-    local sheetBtn = createButton(chamber.inner, "primary", "Ask for my sheet", 140, 20)
-    sheetBtn:SetPoint("TOPLEFT", 14, -30)
+    local chamber = sectionChamber(panel, "SideQuestLedgerChamber")
+    local sheetBtn = createButton(chamber.inner, "primary", "Ask for my sheet", 140, 24)
+    sheetBtn:SetPoint("TOPLEFT", 14, -10)
+    local history = createButton(chamber.inner, "quiet", "Loot history", 110, 24)
+    history:SetPoint("LEFT", sheetBtn, "RIGHT", 8, 0)
+    history:SetScript("OnClick", function() UI.ShowLootHistory() end)
+    chamber.historyBtn = history
+    local status = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
+    status:SetPoint("LEFT", history, "RIGHT", 10, 0)
+    status:SetPoint("RIGHT", chamber.inner, "RIGHT", -14, 0)
+    status:SetWordWrap(false)
+    chamber.sheetStatus = status
     sheetBtn:SetScript("OnClick", function()
         chamber.sheetState = "loading"
         chamber.sheetAskedAt = now()
@@ -3812,18 +5395,19 @@ function UI.BuildLedgerPanel(body)
     header:SetHeight(14)
     local LCOLS = { name = 4, ep = 300, gp = 370, pr = 440, rank = 500 }
     chamber.ledgerCols = LCOLS
-    local function lh(text, x, justify)
-        local fs = makeFontString(header, FONT_BODY, 10, C.mist2, justify or "RIGHT")
+    local function lh(text, x, width)
+        local fs = makeFontString(header, FONT_BODY, 10, C.mist2, "RIGHT")
         fs:SetPoint("TOPLEFT", x, 0)
+        fs:SetWidth(width)
         fs:SetText(trackedCaps(text))
         return fs
     end
     local nameHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "LEFT")
     nameHdr:SetPoint("TOPLEFT", LCOLS.name, 0)
     nameHdr:SetText(trackedCaps("Name"))
-    lh("EP", LCOLS.ep)
-    lh("GP", LCOLS.gp)
-    lh("PR", LCOLS.pr)
+    lh("EP", LCOLS.ep, 60)
+    lh("GP", LCOLS.gp, 60)
+    lh("PR", LCOLS.pr, 50)
     local rankHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "LEFT")
     rankHdr:SetPoint("TOPLEFT", LCOLS.rank, 0)
     rankHdr:SetText(trackedCaps("Rank"))
@@ -3831,8 +5415,7 @@ function UI.BuildLedgerPanel(body)
     headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -3)
     headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -3)
 
-    -- button (-30..-50), header (-62..-76), rule at -79: the list starts below it
-    local scroll, content = buildScroll(chamber.inner, -84)
+    local scroll, content = buildScroll(chamber.inner, -68)
     chamber.scroll, chamber.content, chamber.rows, chamber.lootRows = scroll, content, {}, {}
     panel.chamber = chamber
 end
@@ -3844,6 +5427,7 @@ function UI.RefreshLedger()
     end
     local chamber = panel.chamber
     local me = SideQuest.NormalizeUnit("player")
+    local meKey = me and me:lower()
     local LCOLS = chamber.ledgerCols
     local rows = SideQuest.Standings.GetDisplayRows()
     for _, r in ipairs(chamber.rows) do
@@ -3855,7 +5439,6 @@ function UI.RefreshLedger()
             chamber.emptyText:SetPoint("TOPLEFT")
         end
         setStateText(chamber.emptyText, "No standings yet -- an officer imports them after the first raid.", true)
-        return
     elseif chamber.emptyText then
         chamber.emptyText:SetText("")
     end
@@ -3892,7 +5475,10 @@ function UI.RefreshLedger()
         ui.rankText:SetText(row.trial and "Trial" or "")
         local isMe = false
         for _, char in ipairs(row.characters or {}) do
-            if char == me then isMe = true end
+            if meKey and char:lower() == meKey then
+                isMe = true
+                break
+            end
         end
         ui.highlight:SetShown(isMe)
         ui:Show()
@@ -3904,7 +5490,7 @@ function UI.RefreshLedger()
     for _, r in ipairs(chamber.lootRows) do
         r:Hide()
     end
-    local lootTop = -22 * (#rows + 1)
+    local lootTop = -22 * (math.max(1, #rows) + 1)
     if not chamber.lootHeading then
         chamber.lootHeading = createSubHeading(chamber.content, "Your recent loot")
         chamber.lootHeading:SetWidth(540)
@@ -3915,14 +5501,23 @@ function UI.RefreshLedger()
     chamber.lootStateText:ClearAllPoints()
     chamber.lootStateText:SetPoint("TOPLEFT", 0, lootTop - 18)
 
+    local status = ""
     if chamber.sheetState == "loading" then
-        setStateText(chamber.lootStateText, "Asking an officer for your sheet...", false)
-    elseif chamber.sheetState == "timeout" or (sheet and sheet.found == false) then
-        setStateText(chamber.lootStateText, "No officer online to answer -- try again later.", true)
-    elseif #loot == 0 then
-        setStateText(chamber.lootStateText, "Ask for your sheet above to see it.", true)
-    else
+        status = "Asking an officer for your sheet..."
+    elseif chamber.sheetState == "timeout" then
+        status = "No reply yet. Try again later."
+    elseif sheet and sheet.found == false then
+        status = "The officer's data has no sheet for this character."
+    elseif sheet then
+        status = "Sheet received. See You for points history."
+    end
+    chamber.sheetStatus:SetText(status)
+    if #loot > 0 then
         chamber.lootStateText:SetText("")
+    elseif status ~= "" then
+        setStateText(chamber.lootStateText, sheet and sheet.found and "No recent awards." or status, false)
+    else
+        setStateText(chamber.lootStateText, "Ask for your sheet above to see your awards.", false)
     end
 
     for i, item in ipairs(loot) do
@@ -3936,6 +5531,7 @@ function UI.RefreshLedger()
             ui.icon = ui:CreateTexture(nil, "ARTWORK")
             ui.icon:SetSize(14, 14)
             ui.icon:SetPoint("CENTER", ui.swatch, "CENTER")
+            UI.ApplyPlaneSkin("item", ui.icon)
             ui.nameText = makeFontString(ui, FONT_BODY, 12, C.ink, "LEFT")
             ui.nameText:SetPoint("LEFT", ui.swatch, "RIGHT", 8, 0)
             chamber.lootRows[i] = ui
@@ -3951,7 +5547,7 @@ function UI.RefreshLedger()
         ui.nameText:SetText((item.item_name or "Item") .. "  GP " .. (item.gp or 0) .. "  (" .. (item.response or "ms") .. ")")
         ui:Show()
     end
-    setScrollContentHeight(chamber.scroll, (22 * (#rows + 1)) + 40 + 20 * #loot)
+    setScrollContentHeight(chamber.scroll, -lootTop + 42 + 20 * #loot)
 end
 
 --------------------------------------------------------------------------
@@ -3964,12 +5560,8 @@ function UI.BuildNewsPanel(body)
     panel:Hide()
     UI.panels.News = panel
 
-    local chamber = createChamber(panel, "SideQuestNewsChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "News")
-
-    local scroll, content = buildScroll(chamber.inner, -34)
+    local chamber = sectionChamber(panel, "SideQuestNewsChamber")
+    local scroll, content = buildScroll(chamber.inner, -12)
     chamber.scroll, chamber.content, chamber.rows, chamber.dayHeadings = scroll, content, {}, {}
     panel.chamber = chamber
 end
@@ -4077,39 +5669,47 @@ SideQuest.On("SQ_ANNOUNCEMENT_RECEIVED", function(item)
 end)
 
 --------------------------------------------------------------------------
--- RECRUITING tab: all-time stats, a drive picker, and for the selected
--- drive a funnel, a daily invite/join chart and a recruiter leaderboard
--- (contract GameImportRecruiting, SideQuest.Recruiting). The site already
--- leaves officers and the Guild Master out of every drive and the
--- all-time recruiters list, so there is nothing to filter here.
+-- RECRUITING tab: live standings for who's winning the current drive -- a
+-- drive picker with its prize, a ranked recruiter leaderboard (ties called
+-- out, every count its own aligned column) -- then this drive's activity
+-- (funnel, daily invites/joins) and lifetime stats below (contract
+-- GameImportRecruiting, SideQuest.Recruiting). The site already leaves
+-- officers and the Guild Master out of every drive and the all-time
+-- recruiters list, so there is nothing to filter here.
 --------------------------------------------------------------------------
 
 local RECRUITING_CONTENT_W = 756
 local RECRUITING_STATE_LABEL = { live = "Live", settling = "Settling", settled = "Settled" }
 local RECRUITING_STATE_COLOR = { live = C.online, settling = C.gold, settled = C.mist2 }
-local RECRUITING_TILES = {
-    { key = "drives", label = "Drives Run" },
-    { key = "invited", label = "Recruits Invited" },
+-- Plane palette tokens (API.COLORS) for the same three states -- used wherever a native colour above is
+-- painted straight onto a texture or a FontString outside makeFontString's own text-colour mapping.
+local RECRUITING_STATE_TOKEN = { live = "green", settling = "yellow", settled = "text2" }
+
+local RECRUITING_STATS = {
+    { key = "drives", label = "Drives" },
+    { key = "invited", label = "Invited" },
     { key = "joined", label = "Joined" },
     { key = "qualified", label = "Qualified" },
-    { key = "wonCopper", label = "Gold Won" },
+    { key = "wonCopper", label = "Won" },
 }
 -- Funnel steps and their bar colours, faintest (least-qualified) to gold (qualified).
 local RECRUITING_FUNNEL_STEPS = {
-    { key = "invited", label = "Invited", color = C.mist2 },
-    { key = "joined", label = "Joined", color = C.mist },
-    { key = "counting", label = "Counting", color = C.goldDeep },
-    { key = "qualified", label = "Qualified", color = C.gold },
+    { key = "invited", label = "Invited", color = C.mist2, token = "text3" },
+    { key = "joined", label = "Joined", color = C.mist, token = "text2" },
+    { key = "counting", label = "Pending", color = C.goldDeep, token = "blue" },
+    { key = "qualified", label = "Qualified", color = C.gold, token = "accent" },
 }
--- Leaderboard bar segments: qualified solid, counting lighter, joined-but-disqualified fainter,
--- invited-only faintest.
-local RECRUITING_LEADER_SEGMENT_COLORS = {
-    { C.gold[1], C.gold[2], C.gold[3], 1 },
-    { C.gold[1], C.gold[2], C.gold[3], 0.55 },
-    { C.mist[1], C.mist[2], C.mist[3], 0.35 },
-    { C.mist2[1], C.mist2[2], C.mist2[3], 0.18 },
-}
-local RECRUITING_BAR_W, RECRUITING_BAR_H = 280, 14
+-- Leaderboard/all-time bars: solid gold for a leader's qualified share, a faint track for the rest of their
+-- invites -- the exact qualified/counting/invited split reads from the aligned number columns beside it
+-- instead of a fourth, barely-visible bar segment.
+local RECRUITING_BAR_QUALIFIED = { C.gold[1], C.gold[2], C.gold[3], 1 }
+local RECRUITING_BAR_REST = { C.mist2[1], C.mist2[2], C.mist2[3], 0.4 }
+
+-- Ranked-list column geometry, shared by the drive leaderboard and the all-time list so both read as one
+-- aligned grid: place, name, bar, then fixed-width right-aligned numbers.
+local RECRUITING_RANK_W, RECRUITING_NAME_W = 22, 160
+local RECRUITING_BAR_X = RECRUITING_RANK_W + 6 + RECRUITING_NAME_W + 10
+local RECRUITING_COLUMN_W = 74
 
 --- Whether `name` is in `list` (a drive's winners/paid, both plain inviter-name arrays).
 local function listHas(list, name)
@@ -4121,47 +5721,89 @@ local function listHas(list, name)
     return false
 end
 
---- A stat tile: a big number over a tracked-caps label, a shade darker than the chamber behind it.
-local function createStatTile(parent)
-    local tile = CreateFrame("Frame", nil, parent)
-    local bg = tile:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(tile)
-    setColor(bg, C.night3)
-    local border = hairline(tile)
-    border:SetPoint("BOTTOMLEFT", tile, "BOTTOMLEFT")
-    border:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT")
-    local big = makeFontString(tile, FONT_DISPLAY, 18, C.gold, "CENTER")
-    big:SetPoint("TOP", 0, -12)
-    local label = makeFontString(tile, FONT_BODY, 10, C.mist2, "CENTER")
-    label:SetPoint("BOTTOM", 0, 8)
-    tile.big, tile.label = big, label
-    return tile
+--- `token`'s Plane palette colour (r, g, b) while the player has Plane active, else nil -- every call site
+-- falls back to its own native colour, so headless tests/previews (no SideQuestPlane) and players who never
+-- installed it never pay for the lookup.
+local function planeRGB(token)
+    if UI.PlaneActive and UI.PlaneActive() and _G.SideQuestPlane then
+        return _G.SideQuestPlane.Color(token)
+    end
 end
 
---- A drive's state as a small coloured chip (Live/Settling/Settled).
-local function createStateChip(parent)
-    local chip = CreateFrame("Frame", nil, parent)
-    chip:SetSize(64, 16)
-    local bg = chip:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(chip)
-    local label = makeFontString(chip, FONT_DISPLAY, 9, C.inkOnGold, "CENTER")
-    label:SetPoint("CENTER")
-    chip.bg, chip.label = bg, label
-    function chip:SetState(state)
-        setColor(bg, RECRUITING_STATE_COLOR[state] or C.mist2)
+--- Fills a texture with `native`, or `token`'s Plane colour (same alpha) while Plane is active: the fill-side
+-- equivalent of this file's textColor() for FontStrings, for the plain colour textures this tab draws by
+-- hand (bar tracks/segments, chip backgrounds, dividers, the state dot) instead of through a Skin.lua
+-- builder that already wires itself into UI.ApplyPlaneSkin.
+local function fillColor(region, native, token)
+    local r, g, b = planeRGB(token)
+    if r then
+        region:SetColorTexture(r, g, b, native[4] or 1)
+    else
+        setColor(region, native)
+    end
+end
+
+-- Rows arrive sorted by qualified count. Equal scores share a place;
+-- a tie at zero doesn't mean anyone is winning the prize.
+local function standing(list, i, prevRank)
+    local score = list[i].qualified or 0
+    local same = i > 1 and (list[i - 1].qualified or 0) == score
+    local tied = same or (list[i + 1] and (list[i + 1].qualified or 0) == score)
+    return same and prevRank or i, tied
+end
+
+--- A lifetime stat cell: a plain label over a big number, divided from its neighbour by a thin right-edge
+-- hairline instead of a bordered box -- a quieter, denser read for a row of five numbers.
+local function createStatCell(parent, isLast)
+    local cell = CreateFrame("Frame", nil, parent)
+    local label = makeFontString(cell, FONT_BODY, 11, C.mist2, "LEFT")
+    label:SetPoint("TOPLEFT", 0, 0)
+    local big = makeFontString(cell, FONT_DISPLAY, 15, C.gold, "LEFT")
+    big:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -4)
+    cell.big, cell.label = big, label
+    if not isLast then
+        local div = cell:CreateTexture(nil, "ARTWORK")
+        div:SetWidth(1)
+        div:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -10, -2)
+        div:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", -10, 2)
+        fillColor(div, { 1, 1, 1, 0.09 }, "line")
+    end
+    return cell
+end
+
+--- A drive's state as a small coloured dot plus word -- the same Gem-plus-word language the Guild list uses
+-- for online/offline, in place of a filled badge.
+local function createStateTag(parent)
+    local tag = CreateFrame("Frame", nil, parent)
+    tag:SetSize(72, 14)
+    local dot = tag:CreateTexture(nil, "ARTWORK")
+    dot:SetSize(8, 8)
+    dot:SetTexture(MEDIA_TEX .. "Gem")
+    dot:SetPoint("LEFT", 0, 0)
+    local label = makeFontString(tag, FONT_BODY, 10, C.mist2, "LEFT")
+    label:SetPoint("LEFT", dot, "RIGHT", 5, 0)
+    tag.dot, tag.label = dot, label
+    function tag:SetState(state)
+        local native = RECRUITING_STATE_COLOR[state] or C.mist2
+        local r, g, b = planeRGB(RECRUITING_STATE_TOKEN[state] or "text3")
+        if r then
+            dot:SetVertexColor(r, g, b, 1)
+            label:SetTextColor(r, g, b, 1)
+        else
+            dot:SetVertexColor(native[1], native[2], native[3], 1)
+            label:SetTextColor(native[1], native[2], native[3], 1)
+        end
         label:SetText(trackedCaps(RECRUITING_STATE_LABEL[state] or state or "?"))
     end
-    return chip
+    return tag
 end
 
---- A plain horizontal bar of `segCount` stacked segments over a night track, mouse-enabled for a hover tooltip.
+--- A plain horizontal bar of `segCount` stacked segments over a track, mouse-enabled for a hover tooltip.
 local function createBar(parent, width, height, segCount)
     local bar = CreateFrame("Frame", nil, parent)
     bar:SetSize(width, height)
-    bar:EnableMouse(true)
-    local track = bar:CreateTexture(nil, "BACKGROUND")
-    track:SetAllPoints(bar)
-    setColor(track, C.night3)
+    bar.track = bar:CreateTexture(nil, "BACKGROUND")
+    bar.track:SetAllPoints(bar)
     bar.segs = {}
     for i = 1, segCount do
         local seg = bar:CreateTexture(nil, "ARTWORK", nil, i)
@@ -4171,9 +5813,10 @@ local function createBar(parent, width, height, segCount)
     return bar
 end
 
---- Fills a bar's segments left to right; `parts` is an ordered list of { value = n, color = {r,g,b,a} },
--- `scale` converts a value into pixels.
+--- Fills a bar's segments left to right; `parts` is an ordered list of { value = n, color = {r,g,b,a},
+-- token = "planeName" }, `scale` converts a value into pixels.
 local function setBarParts(bar, parts, scale)
+    fillColor(bar.track, C.night3, "track")
     local x = 0
     for i, seg in ipairs(bar.segs) do
         local part = parts[i]
@@ -4182,7 +5825,7 @@ local function setBarParts(bar, parts, scale)
         if w > 0 then
             seg:SetWidth(w)
             seg:SetPoint("LEFT", bar, "LEFT", x, 0)
-            setColor(seg, part.color)
+            fillColor(seg, part.color, part.token)
             seg:Show()
         else
             seg:Hide()
@@ -4192,10 +5835,14 @@ local function setBarParts(bar, parts, scale)
 end
 
 local function showHoverTooltip(frame, text)
+    local wired = frame.hoverText
+    frame.hoverText = text
+    if wired then return end
+    frame:EnableMouse(true)
     frame:SetScript("OnEnter", function()
         if GameTooltip then
             GameTooltip:SetOwner(frame, "ANCHOR_TOP")
-            GameTooltip:SetText(text)
+            GameTooltip:SetText(frame.hoverText)
             GameTooltip:Show()
         end
     end)
@@ -4205,7 +5852,7 @@ local function showHoverTooltip(frame, text)
 end
 
 --- A row of colour-swatch + label legend items, left to right; `items` is an ordered list of
--- { color = {r,g,b,a}, text = "...", w = approxPixelWidth }.
+-- { color = {r,g,b,a}, token = "planeName", text = "...", w = approxPixelWidth }.
 local function createLegendRow(parent, items)
     local row = CreateFrame("Frame", nil, parent)
     row:SetHeight(10)
@@ -4214,7 +5861,7 @@ local function createLegendRow(parent, items)
         local sw = row:CreateTexture(nil, "ARTWORK")
         sw:SetSize(8, 8)
         sw:SetPoint("LEFT", x, 0)
-        setColor(sw, item.color)
+        fillColor(sw, item.color, item.token)
         local label = makeFontString(row, FONT_BODY, 9, C.mist2, "LEFT")
         label:SetPoint("LEFT", sw, "RIGHT", 4, 0)
         label:SetText(item.text)
@@ -4222,6 +5869,29 @@ local function createLegendRow(parent, items)
     end
     row:SetWidth(math.max(1, x - 14))
     return row
+end
+
+-- Pin numbers and headers to the right. Only the bar changes length
+-- when the window is resized.
+local function standingsField(row, column, size, color)
+    local label = makeFontString(row, FONT_BODY, size, color, "RIGHT")
+    label:SetPoint("RIGHT", row, "RIGHT", (column - 4) * RECRUITING_COLUMN_W, 0)
+    label:SetWidth(RECRUITING_COLUMN_W - 4)
+    label:SetWordWrap(false)
+    return label
+end
+
+local function createColumnHeader(parent, captions)
+    local header = CreateFrame("Frame", nil, parent)
+    header:SetSize(RECRUITING_CONTENT_W, 18)
+    for column, caption in ipairs(captions) do
+        standingsField(header, column, 11, C.mist2):SetText(caption)
+    end
+    local line = hairline(header)
+    line:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", 0, -2)
+    line:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, -2)
+    fillColor(line, { 1, 1, 1, 0.09 }, "line")
+    return header
 end
 
 --- Which 1-based day indices of an `n`-long daily array get a date label: every `step` days, always the first
@@ -4247,36 +5917,60 @@ local function dailyLabelIndices(n, step)
     return shown
 end
 
-local RECRUITING_DRIVE_CHIP_W, RECRUITING_DRIVE_CHIP_H, RECRUITING_DRIVE_CHIP_GAP = 182, 36, 8
+local RECRUITING_DRIVE_CHIP_W, RECRUITING_DRIVE_CHIP_H, RECRUITING_DRIVE_CHIP_GAP = 192, 42, 8
 
 --- A compact drive-pick chip: title, then its dates and state word (coloured by state) on one line below,
 -- laid out in a wrapping grid so the picker stays short and the recruiter leaderboard below it needs no
--- scrolling to reach.
+-- scrolling to reach. Lightens on hover when it isn't the selected drive, so clicking it reads as the
+-- interactive switch it is.
 local function createDriveChip(parent)
     local chip = CreateFrame("Button", nil, parent)
     chip:SetSize(RECRUITING_DRIVE_CHIP_W, RECRUITING_DRIVE_CHIP_H)
     local bg = chip:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(chip)
-    local title = makeFontString(chip, FONT_BODY, 11, C.ink, "LEFT")
+    local title = makeFontString(chip, FONT_BODY, 12, C.ink, "LEFT")
     title:SetPoint("TOPLEFT", 8, -5)
     title:SetWidth(RECRUITING_DRIVE_CHIP_W - 16)
-    local meta = makeFontString(chip, FONT_BODY, 9, C.mist2, "LEFT")
+    title:SetWordWrap(false)
+    local meta = makeFontString(chip, FONT_BODY, 10, C.mist2, "LEFT")
     meta:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
     chip.bg, chip.title, chip.meta = bg, title, meta
+    function chip:Paint(selected)
+        chip.selected = selected
+        fillColor(bg, selected and C.royal or C.night3, selected and "accentSoft" or "sunk")
+    end
+    chip:SetScript("OnEnter", function()
+        if not chip.selected then
+            fillColor(bg, C.night2, "hover")
+        end
+    end)
+    chip:SetScript("OnLeave", function()
+        chip:Paint(chip.selected)
+    end)
     return chip
 end
 
---- A leaderboard/all-time row: a name, a bar and its numbers, created lazily and reused across refreshes.
-local function createRecruiterRow(parent, segCount)
+local function createStandingRow(parent, lifetime)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetSize(RECRUITING_CONTENT_W, 22)
-    row.name = makeFontString(row, FONT_BODY, 11, C.ink, "LEFT")
-    row.name:SetPoint("TOPLEFT", 0, -3)
-    row.name:SetWidth(170)
-    row.bar = createBar(row, RECRUITING_BAR_W, RECRUITING_BAR_H, segCount)
-    row.bar:SetPoint("LEFT", row.name, "RIGHT", 8, 0)
-    row.numbers = makeFontString(row, FONT_BODY, 10, C.mist2, "LEFT")
-    row.numbers:SetPoint("LEFT", row.bar, "RIGHT", 8, 0)
+    row:SetHeight(26)
+    row.rank = makeFontString(row, FONT_DISPLAY, 11, C.mist2, "LEFT")
+    row.rank:SetPoint("LEFT")
+    row.rank:SetWidth(RECRUITING_RANK_W)
+    row.name = makeFontString(row, FONT_BODY, 12, C.ink, "LEFT")
+    row.name:SetPoint("LEFT", RECRUITING_RANK_W + 6, 0)
+    row.name:SetWidth(RECRUITING_NAME_W)
+    row.name:SetWordWrap(false)
+    row.bar = createBar(row, 1, 9, lifetime and 1 or 2)
+    row.bar:SetPoint("LEFT", row, "LEFT", RECRUITING_BAR_X, 0)
+    row.qualified = standingsField(row, 1, 12, C.ink)
+    if lifetime then
+        row.wins = standingsField(row, 2, 12, C.mist)
+        row.won = standingsField(row, 3, 12, C.gold)
+    else
+        row.counting = standingsField(row, 2, 12, C.mist)
+        row.invited = standingsField(row, 3, 12, C.mist)
+        row.status = standingsField(row, 4, 11, C.gold)
+    end
     return row
 end
 
@@ -4285,12 +5979,8 @@ function UI.BuildRecruitingPanel(body)
     panel:SetAllPoints(body)
     UI.panels.Recruiting = panel
 
-    local chamber = createChamber(panel, "SideQuestRecruitingChamber")
-    chamber:SetPoint("TOPLEFT", 12, -12)
-    chamber:SetPoint("BOTTOMRIGHT", -12, 12)
-    createRibbon(chamber, "Recruiting")
-
-    local scroll, content = buildScroll(chamber.inner, -34)
+    local chamber = sectionChamber(panel, "SideQuestRecruitingChamber")
+    local scroll, content = buildScroll(chamber.inner, -12)
     chamber.scroll, chamber.content = scroll, content
     panel.chamber = chamber
 
@@ -4300,31 +5990,33 @@ function UI.BuildRecruitingPanel(body)
     chamber.emptyText:SetWordWrap(true)
     chamber.emptyText:Hide()
 
-    -- all-time stat tiles
-    chamber.tiles = {}
-    local tileW = math.floor((RECRUITING_CONTENT_W - 4 * 8) / 5)
-    for i, def in ipairs(RECRUITING_TILES) do
-        local tile = createStatTile(content)
-        tile:SetSize(tileW, 52)
-        tile:SetPoint("TOPLEFT", (i - 1) * (tileW + 8), 0)
-        tile.label:SetText(trackedCaps(def.label))
-        chamber.tiles[def.key] = tile
-    end
-
     -- drive picker
     chamber.drivesHeading = createSubHeading(content, "Drives")
     chamber.drivesHeading:SetWidth(RECRUITING_CONTENT_W)
     chamber.driveRows = {}
 
-    -- selected drive: title/dates/chip, funnel, daily chart
-    chamber.selectedHeading = createSubHeading(content, "Selected Drive")
-    chamber.selectedHeading:SetWidth(RECRUITING_CONTENT_W)
-    chamber.driveTitle = makeFontString(content, FONT_BODY, 13, C.ink, "LEFT")
-    chamber.driveChip = createStateChip(content)
+    -- selected drive: title, state and prize on one line; its dates below
+    chamber.driveTitle = makeFontString(content, FONT_BODY, 14, C.ink, "LEFT")
+    chamber.driveTitle:SetWordWrap(false)
+    chamber.driveStateTag = createStateTag(content)
+    chamber.drivePrize = makeFontString(content, FONT_DISPLAY, 13, C.gold, "RIGHT")
+    chamber.drivePrize:SetWidth(220)
     chamber.driveMeta = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
 
-    chamber.funnelHeading = createSubHeading(content, "Funnel")
-    chamber.funnelHeading:SetWidth(RECRUITING_CONTENT_W)
+    -- this drive's ranked recruiters: the question this tab exists to answer
+    chamber.recruitersHeading = createSubHeading(content, "Recruiters")
+    chamber.recruitersHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.tieNote = makeFontString(content, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.tieNote:SetWidth(RECRUITING_CONTENT_W)
+    chamber.tieNote:SetWordWrap(true)
+    chamber.leaderHeader = createColumnHeader(content, { "Qualified", "Pending", "Invited", "Status" })
+    chamber.leaderRows = {}
+    chamber.leadersEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
+    chamber.leadersEmpty:SetWidth(RECRUITING_CONTENT_W)
+
+    -- this drive's activity: funnel, then the daily chart
+    chamber.activityHeading = createSubHeading(content, "Activity")
+    chamber.activityHeading:SetWidth(RECRUITING_CONTENT_W)
     local funnel = CreateFrame("Frame", nil, content)
     funnel:SetSize(RECRUITING_CONTENT_W, 70)
     funnel.cols = {}
@@ -4335,7 +6027,7 @@ function UI.BuildRecruitingPanel(body)
         col:SetPoint("TOPLEFT", (i - 1) * (funnelColW + 16), 0)
         local number = makeFontString(col, FONT_DISPLAY, 16, C.ink, "LEFT")
         number:SetPoint("TOPLEFT", 0, 0)
-        local bar = createBar(col, funnelColW, 16, 1)
+        local bar = createBar(col, funnelColW, 8, 1)
         bar:SetPoint("TOPLEFT", number, "BOTTOMLEFT", 0, -6)
         local label = makeFontString(col, FONT_BODY, 10, C.mist2, "LEFT")
         label:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
@@ -4348,14 +6040,10 @@ function UI.BuildRecruitingPanel(body)
     chamber.funnelNote:SetWidth(RECRUITING_CONTENT_W)
     chamber.funnelNote:SetWordWrap(true)
 
-    -- daily chart
-    chamber.dailyHeading = createSubHeading(content, "Daily Invites & Joins")
-    chamber.dailyHeading:SetWidth(RECRUITING_CONTENT_W)
     chamber.dailyLegend = createLegendRow(content, {
-        { color = C.mist2, text = "Invites", w = 40 },
-        { color = C.gold, text = "Joins", w = 30 },
+        { color = C.mist2, token = "text3", text = "Invites", w = 40 },
+        { color = C.gold, token = "accent", text = "Joins", w = 30 },
     })
-    chamber.dailyLegend:SetPoint("RIGHT", chamber.dailyHeading, "RIGHT", 0, 0)
     local dailyChart = CreateFrame("Frame", nil, content)
     dailyChart:SetSize(RECRUITING_CONTENT_W, 152)
     dailyChart.cols = {}
@@ -4365,22 +6053,19 @@ function UI.BuildRecruitingPanel(body)
     chamber.dailyEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
     chamber.dailyEmpty:SetWidth(RECRUITING_CONTENT_W)
 
-    -- this drive's recruiter leaderboard
-    chamber.leadersHeading = createSubHeading(content, "Drive Recruiters")
-    chamber.leadersHeading:SetWidth(RECRUITING_CONTENT_W)
-    chamber.leadersLegend = createLegendRow(content, {
-        { color = RECRUITING_LEADER_SEGMENT_COLORS[1], text = "Qualified", w = 55 },
-        { color = RECRUITING_LEADER_SEGMENT_COLORS[2], text = "Counting", w = 50 },
-        { color = RECRUITING_LEADER_SEGMENT_COLORS[3], text = "Joined, out", w = 65 },
-        { color = RECRUITING_LEADER_SEGMENT_COLORS[4], text = "Invited only", w = 70 },
-    })
-    chamber.leaderRows = {}
-    chamber.leadersEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
-    chamber.leadersEmpty:SetWidth(RECRUITING_CONTENT_W)
-
-    -- all-time top recruiters
-    chamber.allTimeHeading = createSubHeading(content, "All-Time Top Recruiters")
-    chamber.allTimeHeading:SetWidth(RECRUITING_CONTENT_W)
+    -- lifetime: the all-time stat strip, then all-time top recruiters ranked the same way
+    chamber.lifetimeHeading = createSubHeading(content, "Lifetime")
+    chamber.lifetimeHeading:SetWidth(RECRUITING_CONTENT_W)
+    chamber.tiles = {}
+    local cellW = math.floor(RECRUITING_CONTENT_W / #RECRUITING_STATS)
+    chamber.statCellW = cellW
+    for i, def in ipairs(RECRUITING_STATS) do
+        local cell = createStatCell(content, i == #RECRUITING_STATS)
+        cell:SetSize(cellW, 34)
+        cell.label:SetText(def.label)
+        chamber.tiles[def.key] = cell
+    end
+    chamber.allTimeHeader = createColumnHeader(content, { "Qualified", "Wins", "Gold won" })
     chamber.allTimeRows = {}
     chamber.allTimeEmpty = makeFontString(content, FONT_BODY, 11, C.mist2, "LEFT")
     chamber.allTimeEmpty:SetWidth(RECRUITING_CONTENT_W)
@@ -4388,6 +6073,31 @@ function UI.BuildRecruitingPanel(body)
     chamber.footnote = makeFontString(content, FONT_BODY_ITALIC, 10, C.mist2, "LEFT")
     chamber.footnote:SetWidth(RECRUITING_CONTENT_W)
     chamber.footnote:SetWordWrap(true)
+
+    local function resize(_, width)
+        width = math.floor(width)
+        if width <= 0 or width == chamber.width then return end
+        chamber.width = width
+        content:SetWidth(width)
+        for _, region in ipairs({ chamber.emptyText, chamber.drivesHeading, chamber.recruitersHeading,
+            chamber.tieNote, chamber.leaderHeader, chamber.leadersEmpty, chamber.activityHeading,
+            chamber.funnel, chamber.funnelNote, chamber.dailyChart, chamber.dailyEmpty, chamber.lifetimeHeading,
+            chamber.allTimeHeader, chamber.allTimeEmpty, chamber.footnote }) do
+            region:SetWidth(width)
+        end
+        local colW = math.floor((width - 48) / 4)
+        for i, col in ipairs(funnel.cols) do
+            col:SetWidth(colW)
+            col.bar:SetWidth(colW)
+            col:ClearAllPoints()
+            col:SetPoint("TOPLEFT", (i - 1) * (colW + 16), 0)
+        end
+        chamber.statCellW = math.floor(width / #RECRUITING_STATS)
+        for _, cell in pairs(chamber.tiles) do cell:SetWidth(chamber.statCellW) end
+        if panel:IsShown() then UI.RefreshRecruiting() end
+    end
+    scroll:HookScript("OnSizeChanged", resize)
+    resize(scroll, scroll:GetWidth())
 end
 
 function UI.RefreshRecruiting()
@@ -4397,27 +6107,30 @@ function UI.RefreshRecruiting()
     end
     local chamber = panel.chamber
     local Recruiting = SideQuest.Recruiting
+    local width = chamber.width or RECRUITING_CONTENT_W
+    local barWidth = math.max(1, width - RECRUITING_BAR_X - 4 * RECRUITING_COLUMN_W - 8)
 
     if not Recruiting.EverReceived() then
         for _, tile in pairs(chamber.tiles) do tile:Hide() end
         chamber.drivesHeading:Hide()
         for _, r in ipairs(chamber.driveRows) do r:Hide() end
-        chamber.selectedHeading:Hide()
         chamber.driveTitle:Hide()
-        chamber.driveChip:Hide()
+        chamber.driveStateTag:Hide()
+        chamber.drivePrize:Hide()
         chamber.driveMeta:Hide()
-        chamber.funnelHeading:Hide()
+        chamber.recruitersHeading:Hide()
+        chamber.tieNote:Hide()
+        chamber.leaderHeader:Hide()
+        for _, r in ipairs(chamber.leaderRows) do r:Hide() end
+        chamber.leadersEmpty:Hide()
+        chamber.activityHeading:Hide()
         chamber.funnel:Hide()
         chamber.funnelNote:Hide()
-        chamber.dailyHeading:Hide()
         chamber.dailyLegend:Hide()
         chamber.dailyChart:Hide()
         chamber.dailyEmpty:Hide()
-        chamber.leadersHeading:Hide()
-        chamber.leadersLegend:Hide()
-        for _, r in ipairs(chamber.leaderRows) do r:Hide() end
-        chamber.leadersEmpty:Hide()
-        chamber.allTimeHeading:Hide()
+        chamber.lifetimeHeading:Hide()
+        chamber.allTimeHeader:Hide()
         for _, r in ipairs(chamber.allTimeRows) do r:Hide() end
         chamber.allTimeEmpty:Hide()
         chamber.footnote:Hide()
@@ -4427,38 +6140,22 @@ function UI.RefreshRecruiting()
         return
     end
     chamber.emptyText:Hide()
-    for _, tile in pairs(chamber.tiles) do tile:Show() end
     chamber.drivesHeading:Show()
-    chamber.selectedHeading:Show()
     chamber.driveTitle:Show()
-    chamber.allTimeHeading:Show()
+    chamber.lifetimeHeading:Show()
+    chamber.allTimeHeader:Show()
     chamber.footnote:Show()
 
     local y = 0
-    local stats = Recruiting.AllTimeStats()
-    local tileValues = {
-        drives = tostring(stats.drives),
-        invited = tostring(stats.invited),
-        joined = string.format("%d (%d%%)", stats.joined, stats.joinedPct),
-        qualified = string.format("%d (%d%%)", stats.qualified, stats.qualifiedPct),
-        wonCopper = money(stats.wonCopper),
-    }
-    for _, def in ipairs(RECRUITING_TILES) do
-        chamber.tiles[def.key].big:SetText(tileValues[def.key])
-    end
-    y = y + 52 + 14
-
     chamber.drivesHeading:ClearAllPoints()
     chamber.drivesHeading:SetPoint("TOPLEFT", 0, -y)
     y = y + 20
 
     local drives = Recruiting.Drives()
     for _, r in ipairs(chamber.driveRows) do r:Hide() end
-    if not panel.selectedDriveId then
-        local default = Recruiting.DefaultDrive()
-        panel.selectedDriveId = default and default.event_id
-    end
-    local chipCols = math.max(1, math.floor((RECRUITING_CONTENT_W + RECRUITING_DRIVE_CHIP_GAP)
+    local selectedDrive = Recruiting.FindDrive(panel.selectedDriveId) or Recruiting.DefaultDrive()
+    panel.selectedDriveId = selectedDrive and selectedDrive.event_id
+    local chipCols = math.max(1, math.floor((width + RECRUITING_DRIVE_CHIP_GAP)
         / (RECRUITING_DRIVE_CHIP_W + RECRUITING_DRIVE_CHIP_GAP)))
     for i, drive in ipairs(drives) do
         local chip = chamber.driveRows[i]
@@ -4475,12 +6172,11 @@ function UI.RefreshRecruiting()
         chip:ClearAllPoints()
         chip:SetPoint("TOPLEFT", col * (RECRUITING_DRIVE_CHIP_W + RECRUITING_DRIVE_CHIP_GAP),
             -y - gridRow * (RECRUITING_DRIVE_CHIP_H + RECRUITING_DRIVE_CHIP_GAP))
-        setColor(chip.bg, (drive.event_id == panel.selectedDriveId) and C.royal or C.night3)
+        chip:Paint(drive.event_id == panel.selectedDriveId)
         chip.title:SetText(drive.title or "Recruitment drive")
-        local stateColor = RECRUITING_STATE_COLOR[drive.state] or C.mist2
-        chip.meta:SetTextColor(stateColor[1], stateColor[2], stateColor[3], 1)
+        textColor(chip.meta, RECRUITING_STATE_COLOR[drive.state] or C.mist2, chip.selected and "accentText" or "text2")
         chip.meta:SetText(date("%b %d", drive.starts_at or now()) .. " - " .. date("%b %d", drive.ends_at or now())
-            .. "  --  " .. (RECRUITING_STATE_LABEL[drive.state] or drive.state or "?"))
+            .. "   " .. (RECRUITING_STATE_LABEL[drive.state] or drive.state or "?"))
         chip:Show()
     end
     if #drives > 0 then
@@ -4489,62 +6185,89 @@ function UI.RefreshRecruiting()
     end
     y = y + 14
 
-    local selectedDrive = Recruiting.FindDrive(panel.selectedDriveId) or Recruiting.DefaultDrive()
-    chamber.selectedHeading:ClearAllPoints()
-    chamber.selectedHeading:SetPoint("TOPLEFT", 0, -y)
-    y = y + 20
-
     chamber.driveTitle:ClearAllPoints()
     chamber.driveTitle:SetPoint("TOPLEFT", 0, -y)
     if not selectedDrive then
         chamber.driveTitle:SetText("No drives have run yet.")
-        chamber.driveChip:Hide()
+        chamber.driveStateTag:Hide()
+        chamber.drivePrize:Hide()
         chamber.driveMeta:Hide()
-        chamber.leadersHeading:Hide()
-        chamber.leadersLegend:Hide()
+        chamber.recruitersHeading:Hide()
+        chamber.tieNote:Hide()
+        chamber.leaderHeader:Hide()
+        for _, r in ipairs(chamber.leaderRows) do r:Hide() end
         chamber.leadersEmpty:Hide()
-        chamber.funnelHeading:Hide()
+        chamber.activityHeading:Hide()
         chamber.funnel:Hide()
         chamber.funnelNote:Hide()
-        chamber.dailyHeading:Hide()
         chamber.dailyLegend:Hide()
         chamber.dailyChart:Hide()
         chamber.dailyEmpty:Hide()
         y = y + 20
     else
         chamber.driveTitle:SetText(selectedDrive.title or "Recruitment drive")
-        chamber.driveChip:ClearAllPoints()
-        chamber.driveChip:SetPoint("LEFT", chamber.driveTitle, "RIGHT", 10, 0)
-        chamber.driveChip:SetState(selectedDrive.state)
-        chamber.driveChip:Show()
-        y = y + 18
+        chamber.driveTitle:SetWidth(math.min(width - 240, chamber.driveTitle:GetStringWidth() + 4))
+        chamber.driveStateTag:ClearAllPoints()
+        chamber.driveStateTag:SetPoint("LEFT", chamber.driveTitle, "RIGHT", 10, -1)
+        chamber.driveStateTag:SetState(selectedDrive.state)
+        chamber.driveStateTag:Show()
+        chamber.drivePrize:ClearAllPoints()
+        chamber.drivePrize:SetPoint("TOPRIGHT", chamber.content, "TOPRIGHT", 0, -y)
+        local prize = money(selectedDrive.prize_copper or 0)
+        local ends = selectedDrive.ends_at
+        if selectedDrive.state == "live" and ends and ends > now() and chamber.driveTitle:GetText():find(prize, 1, true) then
+            local days = math.ceil((ends - now()) / 86400)
+            chamber.drivePrize:SetText(days == 1 and "Last day" or days .. " days left")
+        else
+            chamber.drivePrize:SetText("Prize " .. prize)
+        end
+        chamber.drivePrize:Show()
+        y = y + 20
         chamber.driveMeta:ClearAllPoints()
         chamber.driveMeta:SetPoint("TOPLEFT", 0, -y)
         chamber.driveMeta:SetText(date("%A %b %d", selectedDrive.starts_at or now()) .. " to "
-            .. date("%A %b %d", selectedDrive.ends_at or now()) .. "  --  prize " .. money(selectedDrive.prize_copper or 0))
+            .. date("%A %b %d", selectedDrive.ends_at or now()))
         chamber.driveMeta:Show()
-        y = y + 20
+        y = y + 24
 
-        -- who recruited how many, first: the question this tab exists to answer
-        chamber.leadersHeading:Show()
-        chamber.leadersHeading:ClearAllPoints()
-        chamber.leadersHeading:SetPoint("TOPLEFT", 0, -y)
+        -- who recruited how many, ranked, first: the question this tab exists to answer
+        chamber.recruitersHeading:Show()
+        chamber.recruitersHeading:ClearAllPoints()
+        chamber.recruitersHeading:SetPoint("TOPLEFT", 0, -y)
         y = y + 20
-        chamber.leadersLegend:ClearAllPoints()
-        chamber.leadersLegend:SetPoint("TOPLEFT", 0, -y)
         local leaders = selectedDrive.leaders or {}
         for _, r in ipairs(chamber.leaderRows) do r:Hide() end
         if #leaders == 0 then
-            chamber.leadersLegend:Hide()
+            chamber.tieNote:Hide()
+            chamber.leaderHeader:Hide()
             chamber.leadersEmpty:ClearAllPoints()
             chamber.leadersEmpty:SetPoint("TOPLEFT", 0, -y)
             chamber.leadersEmpty:SetText("No invites yet.")
             chamber.leadersEmpty:Show()
             y = y + 20
         else
-            chamber.leadersLegend:Show()
-            y = y + 14
             chamber.leadersEmpty:Hide()
+            local high = leaders[1].qualified or 0
+            local tiedCount = 1
+            while leaders[tiedCount + 1] and leaders[tiedCount + 1].qualified == high do
+                tiedCount = tiedCount + 1
+            end
+            if high > 0 and tiedCount > 1 then
+                chamber.tieNote:ClearAllPoints()
+                chamber.tieNote:SetPoint("TOPLEFT", 0, -y)
+                local outcome = selectedDrive.state == "settled" and " tied for first" or " share the lead"
+                local recruits = high == 1 and " qualified recruit each." or " qualified recruits each."
+                chamber.tieNote:SetText(tiedCount .. " recruiters" .. outcome .. " with " .. high .. recruits)
+                chamber.tieNote:Show()
+                y = y + 16
+            else
+                chamber.tieNote:Hide()
+            end
+            chamber.leaderHeader:ClearAllPoints()
+            chamber.leaderHeader:SetPoint("TOPLEFT", 0, -y)
+            chamber.leaderHeader:Show()
+            y = y + 22
+            local rank, tied
             local maxInvited = 1
             for _, l in ipairs(leaders) do
                 maxInvited = math.max(maxInvited, l.invited or 0)
@@ -4552,45 +6275,49 @@ function UI.RefreshRecruiting()
             for i, leader in ipairs(leaders) do
                 local row = chamber.leaderRows[i]
                 if not row then
-                    row = createRecruiterRow(chamber.content, 4)
+                    row = createStandingRow(chamber.content, false)
                     chamber.leaderRows[i] = row
                 end
                 row:ClearAllPoints()
                 row:SetPoint("TOPLEFT", 0, -y)
-                local isWinner = listHas(selectedDrive.winners, leader.inviter)
-                local name = leader.member_name or displayName(leader.inviter)
-                if isWinner then
-                    name = name .. (selectedDrive.state == "settled" and " (won)" or " (leading)")
-                end
-                local nameColor = isWinner and C.gold or C.ink
-                row.name:SetTextColor(nameColor[1], nameColor[2], nameColor[3], 1)
-                row.name:SetText(name)
+                local isWinner = high > 0 and listHas(selectedDrive.winners, leader.inviter)
+                row:SetWidth(width)
+                row.bar:SetWidth(barWidth)
+                rank, tied = standing(leaders, i, rank)
+                row.rank:SetText((tied and "T" or "") .. tostring(rank))
+                textColor(row.rank, isWinner and C.gold or C.mist2, isWinner and "accentText" or "text2")
+                textColor(row.name, isWinner and C.gold or C.ink, isWinner and "accentText" or "text")
+                row.name:SetText(leader.member_name or displayName(leader.inviter))
                 local parts = {
-                    { value = leader.qualified or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[1] },
-                    { value = leader.counting or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[2] },
-                    { value = math.max(0, (leader.joined or 0) - (leader.counting or 0) - (leader.qualified or 0)),
-                        color = RECRUITING_LEADER_SEGMENT_COLORS[3] },
-                    { value = math.max(0, (leader.invited or 0) - (leader.joined or 0)),
-                        color = RECRUITING_LEADER_SEGMENT_COLORS[4] },
+                    { value = leader.qualified or 0, color = RECRUITING_BAR_QUALIFIED, token = "accent" },
+                    { value = math.max(0, (leader.invited or 0) - (leader.qualified or 0)),
+                        color = RECRUITING_BAR_REST, token = "text3" },
                 }
-                setBarParts(row.bar, parts, RECRUITING_BAR_W / maxInvited)
-                showHoverTooltip(row.bar, string.format("%d qualified, %d counting, %d joined, %d invited",
-                    leader.qualified or 0, leader.counting or 0, leader.joined or 0, leader.invited or 0))
-                local extra = ""
-                if selectedDrive.state == "settled" and isWinner then
-                    extra = listHas(selectedDrive.paid, leader.inviter) and "  --  Paid" or "  --  Owed"
+                setBarParts(row.bar, parts, barWidth / maxInvited)
+                row.qualified:SetText(tostring(leader.qualified or 0))
+                row.counting:SetText(tostring(leader.counting or 0))
+                row.invited:SetText(tostring(leader.invited or 0))
+                local status = ""
+                if isWinner then
+                    if selectedDrive.state == "settled" then
+                        status = listHas(selectedDrive.paid, leader.inviter) and "Paid" or "Owed"
+                    else
+                        status = "Leading"
+                    end
                 end
-                row.numbers:SetText(string.format("%d qualified \194\183 %d counting \194\183 %d invited%s",
-                    leader.qualified or 0, leader.counting or 0, leader.invited or 0, extra))
+                row.status:SetText(status)
+                showHoverTooltip(row, string.format("%s%s\n%d qualified, %d pending, %d joined, %d invited",
+                    row.name:GetText(), tied and (" (tied at rank " .. rank .. ")") or "",
+                    leader.qualified or 0, leader.counting or 0, leader.joined or 0, leader.invited or 0))
                 row:Show()
-                y = y + 22
+                y = y + 26
             end
         end
         y = y + 14
 
-        chamber.funnelHeading:Show()
-        chamber.funnelHeading:ClearAllPoints()
-        chamber.funnelHeading:SetPoint("TOPLEFT", 0, -y)
+        chamber.activityHeading:Show()
+        chamber.activityHeading:ClearAllPoints()
+        chamber.activityHeading:SetPoint("TOPLEFT", 0, -y)
         y = y + 20
         local funnelData = Recruiting.DriveFunnel(selectedDrive)
         local maxVal = math.max(1, funnelData.invited)
@@ -4601,21 +6328,18 @@ function UI.RefreshRecruiting()
             local col = chamber.funnel.cols[i]
             local val = funnelData[step.key] or 0
             col.number:SetText(tostring(val))
-            setBarParts(col.bar, { { value = val, color = step.color } }, col.bar:GetWidth() / maxVal)
+            setBarParts(col.bar, { { value = val, color = step.color, token = step.token } },
+                col.bar:GetWidth() / maxVal)
             showHoverTooltip(col.bar, string.format("%s: %d", step.label, val))
         end
-        y = y + 70 + 6
+        y = y + 58
         chamber.funnelNote:ClearAllPoints()
         chamber.funnelNote:SetPoint("TOPLEFT", 0, -y)
-        chamber.funnelNote:SetText(string.format("%d disqualified (%d invited by an officer, so they can't count).",
+        chamber.funnelNote:SetText(string.format("Disqualified: %d. Officer invites: %d. Recruits qualify at level 10 after 7 days in the guild.",
             funnelData.disqualified, funnelData.officer))
         chamber.funnelNote:Show()
         y = y + 14 + 14
 
-        chamber.dailyHeading:Show()
-        chamber.dailyHeading:ClearAllPoints()
-        chamber.dailyHeading:SetPoint("TOPLEFT", 0, -y)
-        y = y + 20
         local invites, joins = selectedDrive.daily_invites or {}, selectedDrive.daily_joins or {}
         if #invites == 0 then
             chamber.dailyLegend:Hide()
@@ -4626,8 +6350,11 @@ function UI.RefreshRecruiting()
             chamber.dailyEmpty:Show()
             y = y + 20
         else
+            chamber.dailyLegend:ClearAllPoints()
+            chamber.dailyLegend:SetPoint("TOPLEFT", 0, -y)
             chamber.dailyLegend:Show()
             chamber.dailyEmpty:Hide()
+            y = y + 14
             chamber.dailyChart:ClearAllPoints()
             chamber.dailyChart:SetPoint("TOPLEFT", 0, -y)
             chamber.dailyChart:Show()
@@ -4637,7 +6364,7 @@ function UI.RefreshRecruiting()
             end
             chamber.dailyMaxTick:SetText(tostring(maxDaily))
             local TICK_H, barMaxH = 12, 96
-            local colW = RECRUITING_CONTENT_W / #invites
+            local colW = width / #invites
             local todayIndex = Recruiting.DriveTodayIndex(selectedDrive, now())
             local labeled = dailyLabelIndices(#invites, 5)
             for i = 1, #invites do
@@ -4647,7 +6374,7 @@ function UI.RefreshRecruiting()
                     col:EnableMouse(true)
                     local invBar = col:CreateTexture(nil, "ARTWORK")
                     local joinBar = col:CreateTexture(nil, "ARTWORK", nil, 1)
-                    local dayLbl = makeFontString(col, FONT_BODY, 8, C.mist2, "CENTER")
+                    local dayLbl = makeFontString(col, FONT_BODY, 10, C.mist2, "CENTER")
                     col.invBar, col.joinBar, col.dayLbl = invBar, joinBar, dayLbl
                     chamber.dailyChart.cols[i] = col
                 end
@@ -4668,15 +6395,17 @@ function UI.RefreshRecruiting()
                     local joinH = joinVal > 0 and math.max(1, math.floor(joinVal / maxDaily * barMaxH)) or 0
                     col.invBar:SetSize(colW - 4, invH)
                     col.invBar:SetPoint("BOTTOM", col, "BOTTOM", 0, 16)
-                    setColor(col.invBar, (i == todayIndex) and C.royal2 or C.mist2)
+                    fillColor(col.invBar, C.mist2, "text3")
                     col.invBar:Show()
                     col.joinBar:SetSize(math.max(1, (colW - 4) * 0.5), joinH)
                     col.joinBar:SetPoint("BOTTOM", col, "BOTTOM", 0, 16)
-                    setColor(col.joinBar, C.gold)
+                    fillColor(col.joinBar, C.gold, "accent")
                     col.joinBar:SetShown(joinH > 0)
                 end
                 col.dayLbl:ClearAllPoints()
-                col.dayLbl:SetPoint("BOTTOM", col, "BOTTOM", 0, 0)
+                local inset = math.max(0, 21 - colW / 2)
+                col.dayLbl:SetPoint("BOTTOM", col, "BOTTOM", i == 1 and inset or (i == #invites and -inset or 0), 0)
+                textColor(col.dayLbl, i == todayIndex and C.gold or C.mist2, i == todayIndex and "accentText" or "text2")
                 col.dayLbl:SetText(labeled[i]
                     and date("%b %d", (selectedDrive.starts_at or now()) + (i - 1) * 86400) or "")
                 showHoverTooltip(col, isFuture and date("%a %b %d (not yet)",
@@ -4692,10 +6421,41 @@ function UI.RefreshRecruiting()
         end
     end
 
-    chamber.allTimeHeading:ClearAllPoints()
-    chamber.allTimeHeading:SetPoint("TOPLEFT", 0, -y)
+    chamber.lifetimeHeading:ClearAllPoints()
+    chamber.lifetimeHeading:SetPoint("TOPLEFT", 0, -y)
     y = y + 20
+
+    local stats = Recruiting.AllTimeStats()
+    local tileValues = {
+        drives = { text = tostring(stats.drives),
+            hover = string.format("%d recruitment drive%s run, all time", stats.drives, stats.drives == 1 and "" or "s") },
+        invited = { text = tostring(stats.invited),
+            hover = string.format("%d recruits invited, all time", stats.invited) },
+        joined = { text = string.format("%d (%d%%)", stats.joined, stats.joinedPct),
+            hover = string.format("%d of %d invited joined (%d%%)", stats.joined, stats.invited, stats.joinedPct) },
+        qualified = { text = string.format("%d (%d%%)", stats.qualified, stats.qualifiedPct),
+            hover = string.format("%d of %d joined stayed to qualify (%d%%)", stats.qualified, stats.joined,
+                stats.qualifiedPct) },
+        wonCopper = { text = money(stats.wonCopper),
+            hover = string.format("%s won across every settled drive", money(stats.wonCopper)) },
+    }
+    for i, def in ipairs(RECRUITING_STATS) do
+        local cell = chamber.tiles[def.key]
+        cell:ClearAllPoints()
+        cell:SetPoint("TOPLEFT", (i - 1) * chamber.statCellW, -y)
+        cell.big:SetText(tileValues[def.key].text)
+        cell:Show()
+        showHoverTooltip(cell, tileValues[def.key].hover)
+    end
+    y = y + 34 + 14
+
     local recruiters = Recruiting.Recruiters()
+    chamber.allTimeHeader:SetShown(#recruiters > 0)
+    if #recruiters > 0 then
+        chamber.allTimeHeader:ClearAllPoints()
+        chamber.allTimeHeader:SetPoint("TOPLEFT", 0, -y)
+        y = y + 22
+    end
     for _, r in ipairs(chamber.allTimeRows) do r:Hide() end
     if #recruiters == 0 then
         chamber.allTimeEmpty:ClearAllPoints()
@@ -4705,6 +6465,7 @@ function UI.RefreshRecruiting()
         y = y + 20
     else
         chamber.allTimeEmpty:Hide()
+        local rank, tied
         local maxQualified = 1
         for _, r in ipairs(recruiters) do
             maxQualified = math.max(maxQualified, r.qualified or 0)
@@ -4712,26 +6473,28 @@ function UI.RefreshRecruiting()
         for i, r in ipairs(recruiters) do
             local row = chamber.allTimeRows[i]
             if not row then
-                row = createRecruiterRow(chamber.content, 1)
+                row = createStandingRow(chamber.content, true)
                 chamber.allTimeRows[i] = row
             end
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 0, -y)
-            row.name:SetTextColor(C.ink[1], C.ink[2], C.ink[3], 1)
+            row:SetWidth(width)
+            row.bar:SetWidth(barWidth)
+            rank, tied = standing(recruiters, i, rank)
+            row.rank:SetText((tied and "T" or "") .. tostring(rank))
+            textColor(row.rank, C.mist2, "text2")
+            textColor(row.name, C.ink, "text")
             row.name:SetText(r.name or "?")
-            setBarParts(row.bar, { { value = r.qualified or 0, color = RECRUITING_LEADER_SEGMENT_COLORS[1] } },
-                RECRUITING_BAR_W / maxQualified)
-            showHoverTooltip(row.bar, string.format("%d qualified of %d joined, %d invited", r.qualified or 0,
-                r.joined or 0, r.invited or 0))
+            setBarParts(row.bar, { { value = r.qualified or 0, color = RECRUITING_BAR_QUALIFIED, token = "accent" } },
+                barWidth / maxQualified)
+            row.qualified:SetText(tostring(r.qualified or 0))
             local wins = r.wins or 0
-            if wins > 0 then
-                row.numbers:SetText(string.format("%d qualified \194\183 %d win%s \194\183 %s", r.qualified or 0,
-                    wins, wins == 1 and "" or "s", money(r.won_copper or 0)))
-            else
-                row.numbers:SetText(string.format("%d qualified", r.qualified or 0))
-            end
+            row.wins:SetText(tostring(wins))
+            row.won:SetText(wins > 0 and money(r.won_copper or 0) or "")
+            showHoverTooltip(row, string.format("%s\n%d qualified of %d joined, %d invited", r.name or "?",
+                r.qualified or 0, r.joined or 0, r.invited or 0))
             row:Show()
-            y = y + 22
+            y = y + 26
         end
     end
     y = y + 14
@@ -4742,8 +6505,7 @@ function UI.RefreshRecruiting()
     local freshness = (SideQuestDB.recruitingAt or 0) > 0
         and (" Last synced " .. date("%b %d, %H:%M", SideQuestDB.recruitingAt) .. ".") or ""
     chamber.footnote:SetText("Officers and the Guild Master can't win, so they're left out. "
-        .. officerRecruits .. " recruit" .. (officerRecruits == 1 and "" or "s")
-        .. " were invited by officers." .. freshness)
+        .. "Officers invited " .. officerRecruits .. " recruit" .. (officerRecruits == 1 and "" or "s") .. "." .. freshness)
     y = y + 28
 
     setScrollContentHeight(chamber.scroll, y)
@@ -4759,40 +6521,8 @@ function UI.BuildConsolePanel(body)
     panel:Hide()
     UI.panels[OFFICER_TAB] = panel
 
-    -- Native top tabs standing on the sub-view chamber's top edge, the way
-    -- Forever's profession frames carry theirs. The selected tab names the
-    -- view, so Console chambers carry no ribbon of their own.
-    local CONSOLE_TAB_TOP = 30
-    local CONSOLE_TAB_INSET, CONSOLE_TAB_GAP = 26, 3
     panel.subButtons = {}
-    local ordered = {}
-    local prev
-    for _, name in ipairs(CONSOLE_SUBTABS) do
-        local btn = UI.CreatePanelTab(panel, name, true)
-        if prev then
-            btn:SetPoint("LEFT", prev, "RIGHT", CONSOLE_TAB_GAP, 0)
-        else
-            btn:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", CONSOLE_TAB_INSET, -CONSOLE_TAB_TOP)
-        end
-        prev = btn
-        UI.SetPanelTabSelected(btn, false)
-        btn:SetScript("OnClick", function()
-            UI.ShowConsoleSub(name)
-        end)
-        if name == "Debug" then
-            btn:Hide() -- shown only for the Guild Master, see UI.RefreshOfficerVisibility
-        end
-        panel.subButtons[name] = btn
-        ordered[#ordered + 1] = btn
-    end
-    -- Nine tabs don't fit the window at their full padding: narrow them to the panel's width, again whenever the
-    -- window is resized or the Guild Master's Debug tab comes or goes.
-    function panel.FitSubTabs()
-        UI.FitTabRow(ordered, (panel:GetWidth() or 0) - 2 * CONSOLE_TAB_INSET, CONSOLE_TAB_GAP)
-    end
-    panel:HookScript("OnShow", panel.FitSubTabs)
-    panel:HookScript("OnSizeChanged", panel.FitSubTabs)
-    panel.tabTop = CONSOLE_TAB_TOP
+    panel.tabTop = 30
 
     panel.subPanels = {}
     UI.BuildConsoleRaidNight(panel)
@@ -4808,6 +6538,14 @@ end
 
 function UI.ShowConsoleSub(name)
     local panel = UI.panels[OFFICER_TAB]
+    if not SideQuest.DisplayIsOfficer() then
+        UI.ShowTab("You")
+        return
+    end
+    if not panel.subPanels[name] or (name == "Debug" and not SideQuest.DisplayIsGuildMaster()) then
+        name = "Roster"
+    end
+    selectPage(OFFICER_TAB, name)
     for subName, sub in pairs(panel.subPanels) do
         if subName == name then
             sub:Show()
@@ -4815,9 +6553,6 @@ function UI.ShowConsoleSub(name)
         else
             sub:Hide()
         end
-    end
-    for subName, btn in pairs(panel.subButtons) do
-        UI.SetPanelTabSelected(btn, subName == name)
     end
     panel.activeSub = name
     if name == "Raid Night" then
@@ -4832,18 +6567,13 @@ function UI.ShowConsoleSub(name)
         UI.RefreshConsolePayouts()
     elseif name == "Bank" then
         UI.RefreshConsoleBank()
+    elseif name == "Announce" then
+        UI.RefreshConsoleAnnounce()
     elseif name == "Sync" then
         UI.RefreshConsoleSync()
     elseif name == "Debug" then
         UI.RefreshConsoleDebug()
     end
-end
-
-function UI.RefreshConsole()
-    if not SideQuest.DisplayIsOfficer() then
-        return
-    end
-    UI.ShowConsoleSub(UI.panels[OFFICER_TAB].activeSub or "Raid Night")
 end
 
 local function makeConsoleSub(panel, key)
@@ -4885,73 +6615,55 @@ function UI.BuildConsoleRaidNight(panel)
     -- session; the course's Start raid/End raid steps below still award
     -- their EP but never toggle recording.
     local recordBtn = createButton(chamber.inner, "primary", "Start recording", 170, 24)
-    recordBtn:SetPoint("TOPLEFT", 14, -30)
+    recordBtn:SetPoint("TOPLEFT", 14, -12)
     recordBtn:SetScript("OnClick", function()
         UI.OnClickRecordButton()
     end)
     local recordStatusText = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
     recordStatusText:SetPoint("LEFT", recordBtn, "RIGHT", 10, 0)
-    recordStatusText:SetWidth(380)
+    recordStatusText:SetPoint("RIGHT", chamber.inner, "RIGHT", -24, 0)
     if recordStatusText.SetWordWrap then recordStatusText:SetWordWrap(true) end
     chamber.recordBtn, chamber.recordStatusText, chamber.recordConfirmArmed = recordBtn, recordStatusText, false
 
-    local scroll, content = buildScroll(chamber.inner, -62)
+    local scroll, content = buildScroll(chamber.inner, -50)
+    fitListWidth(scroll, content)
     chamber.scroll, chamber.content = scroll, content
 
     local whoHeading = createSubHeading(content, "Who can record")
     whoHeading:SetPoint("TOPLEFT", 0, 0)
-    whoHeading:SetWidth(520)
+    whoHeading:SetPoint("TOPRIGHT")
     local whoList = CreateFrame("Frame", nil, content)
     whoList:SetPoint("TOPLEFT", whoHeading, "BOTTOMLEFT", 0, -6)
     whoList:SetPoint("TOPRIGHT", whoHeading, "BOTTOMRIGHT", 0, -6)
     chamber.whoHeading, chamber.whoList, chamber.whoRows = whoHeading, whoList, {}
 
-    -- Pull recap: SideQuest Companion's post-pull recap (UI/PullRecap.lua), one line summarizing whatever
-    -- it has, with a button to the recap window where the leader ticks lines to post.
-    local recapHeading = createSubHeading(content, "Pull recap")
-    recapHeading:SetPoint("TOPLEFT", whoList, "BOTTOMLEFT", 0, -10)
-    recapHeading:SetWidth(520)
-    local recapRow = CreateFrame("Frame", nil, content)
-    recapRow:SetSize(520, 24)
-    recapRow:SetPoint("TOPLEFT", recapHeading, "BOTTOMLEFT", 0, -6)
-    local recapText = makeFontString(recapRow, FONT_BODY, 12, C.mist, "LEFT")
-    recapText:SetPoint("LEFT", 0, 0)
-    recapText:SetWidth(380)
-    if recapText.SetWordWrap then recapText:SetWordWrap(true) end
-    local recapBtn = createButton(recapRow, "quiet", "Open recap", 110, 22)
-    recapBtn:SetPoint("RIGHT", 0, 0)
-    recapBtn:SetScript("OnClick", function()
-        SideQuest.Fire("SQ_OPEN_RECAP")
-    end)
-    chamber.recapHeading, chamber.recapRow, chamber.recapText, chamber.recapBtn =
-        recapHeading, recapRow, recapText, recapBtn
-
-    local courseHeading = createSubHeading(content, "Tonight's course")
-    courseHeading:SetPoint("TOPLEFT", recapRow, "BOTTOMLEFT", 0, -10)
-    courseHeading:SetWidth(520)
+    local courseHeading = createSubHeading(content, "Raid checklist")
+    courseHeading:SetPoint("TOPLEFT", whoList, "BOTTOMLEFT", 0, -10)
+    courseHeading:SetPoint("TOPRIGHT", whoList, "BOTTOMRIGHT", 0, -10)
     local list = CreateFrame("Frame", nil, content)
     list:SetPoint("TOPLEFT", courseHeading, "BOTTOMLEFT", 0, -6)
     list:SetPoint("TOPRIGHT", courseHeading, "BOTTOMRIGHT", 0, -6)
     chamber.stepRows = {}
 
     local steps = {
-        { key = "prep", label = "Prep -- ask the raid to report readiness", action = function()
+        { key = "prep", label = "Check food, flasks and repairs", button = "Check prep", action = function()
             SideQuest.Prep.RequestCheck({})
             SideQuest.Recorder.MarkPrepDone()
         end },
-        { key = "invite", label = "Invite -- bring in everyone signed", action = function()
+        { key = "invite", label = "Invite players signed up for the next event", button = "Invite", action = function()
             local evt = SideQuest.Events.Upcoming()[1]
-            if evt then SideQuest.Events.InviteSigned(evt.id) end
+            if not evt then return end
+            SideQuest.Events.InviteSigned(evt.id)
             SideQuest.Recorder.MarkInviteDone()
         end },
-        { key = "start", label = "Start raid -- on-time EP", action = function()
+        { key = "start", label = "Award on-time EP", button = "Start raid", action = function()
             SideQuest.Recorder.StartRaid()
         end },
-        { key = "boss", label = "Boss -- encounters record automatically", action = nil },
-        { key = "loot", label = "Loot -- open bidding from the Loot sub-view", action = function()
+        { key = "boss", label = "Boss encounters record automatically" },
+        { key = "loot", label = "Review drops and bids", button = "Loot Council", action = function()
             UI.ShowConsoleSub("Loot")
         end },
-        { key = "end", label = "End raid -- full-night EP", action = function()
+        { key = "end", label = "Award full-night EP", button = "End raid", action = function()
             SideQuest.Recorder.EndRaid()
         end },
     }
@@ -4960,8 +6672,9 @@ function UI.BuildConsoleRaidNight(panel)
 
     for i, step in ipairs(steps) do
         local row = CreateFrame("Frame", nil, list)
-        row:SetSize(500, 24)
+        row:SetHeight(24)
         row:SetPoint("TOPLEFT", 0, -26 * (i - 1))
+        row:SetPoint("TOPRIGHT", 0, -26 * (i - 1))
         -- one number, on a chamfered metal plate tinted per state (never
         -- doubled with the label).
         local numPlate = row:CreateTexture(nil, "BACKGROUND")
@@ -4975,20 +6688,18 @@ function UI.BuildConsoleRaidNight(panel)
         num:SetText(tostring(i))
         local label = makeFontString(row, FONT_BODY, 13, C.ink, "LEFT")
         label:SetPoint("LEFT", numPlate, "RIGHT", 10, 0)
-        label:SetWidth(280)
+        label:SetPoint("RIGHT", row, "RIGHT", -204, 0)
+        label:SetWordWrap(false)
         label:SetText(step.label)
         -- state + time, each its own right-aligned column.
         local timeText = makeFontString(row, FONT_BODY, 11, C.mist2, "RIGHT")
         timeText:SetPoint("RIGHT", 0, 0)
         timeText:SetWidth(70)
-        local btn = step.action and createButton(row, "primary", "Mark done", 90, 22) or nil
+        local btn = step.action and createButton(row, "primary", step.button, 110, 22) or nil
         if btn then
             btn:SetPoint("RIGHT", timeText, "LEFT", -8, 0)
             btn:SetScript("OnClick", function()
                 if step.action then step.action() end
-                if step.key == "loot" then
-                    step.doneAt = now()
-                end
                 UI.RefreshConsoleRaidNight()
             end)
         end
@@ -5128,11 +6839,8 @@ function UI.RefreshConsoleRaidNight()
     end
     chamber.whoList:SetHeight(18 * #whoLines)
 
-    chamber.recapText:SetText(SideQuest.PullRecap.Summary())
-
     -- course steps: Prep/Invite/Start raid/End raid read from the real
-    -- recording state, not from a click alone; Boss and Loot are handled
-    -- below the generic loop.
+    -- recording state. Loot Council stays accessible for every drop.
     local recording = Recorder.current ~= nil
     chamber.steps[1].doneAt = Recorder.prepDoneAt
     chamber.steps[2].doneAt = Recorder.inviteDoneAt
@@ -5152,7 +6860,7 @@ function UI.RefreshConsoleRaidNight()
         local row = chamber.stepRows[i]
         if step.doneAt then
             row.timeText:SetText(date("%H:%M", step.doneAt))
-            row.label:SetTextColor(C.mist2[1], C.mist2[2], C.mist2[3], 1)
+            textColor(row.label, C.mist2, "text2")
             row.numPlate:SetVertexColor(C.stone[1], C.stone[2], C.stone[3], 1)
             row.num:Hide() -- the seal stands in for the number once a step is done
             if row.btn then
@@ -5168,17 +6876,24 @@ function UI.RefreshConsoleRaidNight()
             end
         elseif i == current then
             row.timeText:SetText("In progress")
-            row.label:SetTextColor(C.gold[1], C.gold[2], C.gold[3], 1)
+            textColor(row.label, C.gold, "accentText")
             row.numPlate:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1)
             row.num:Show()
         else
             row.timeText:SetText("")
-            row.label:SetTextColor(C.ink[1], C.ink[2], C.ink[3], 1)
+            textColor(row.label, C.ink, "text")
             row.numPlate:SetVertexColor(C.goldDeep[1], C.goldDeep[2], C.goldDeep[3], 1)
             row.num:Show()
         end
-        if row.btn and not step.doneAt and (step.key == "start" or step.key == "end") then
-            row.btn:SetEnabled(recording, "Start recording first")
+        if row.btn and not step.doneAt then
+            row.btn:SetText(step.button)
+            if step.key == "start" or step.key == "end" then
+                row.btn:SetEnabled(recording, "Start recording first")
+            elseif step.key == "invite" then
+                row.btn:SetEnabled(SideQuest.Events.Upcoming()[1] ~= nil, "No upcoming event")
+            else
+                row.btn:Enable()
+            end
         end
         if step.key == "boss" then
             row.timeText:SetText(Recorder.EncounterCountThisSession() .. " recorded")
@@ -5256,8 +6971,8 @@ function UI.RefreshConsoleRaidNight()
         row:Show()
     end
     chamber.awardHeading.label:SetText(trackedCaps("Auto-award log (" .. #awards .. ")"))
-    -- who-can-record, pull recap, course, presence and standby above the award log, then one line per award
-    setScrollContentHeight(chamber.scroll, 384 + 18 * #whoLines + 18 * shown)
+    -- Who can record, checklist, presence and standby above the award log.
+    setScrollContentHeight(chamber.scroll, 330 + 18 * #whoLines + 18 * shown)
 end
 
 -- Council award: officers pick the winner, item, its kind (contract:
@@ -5292,7 +7007,7 @@ local function refreshCouncilAward(chamber)
 
     local gp
     if info and chamber.councilKind then
-        if chamber.councilKind == "chase" then
+        if chamber.councilKind == "chase" and info.gp then
             gp = SideQuest.Rules.ComputeGP(info.equipLoc, "council", { isChase = true })
         elseif chamber.councilKind == "legendary" then
             gp = SideQuest.Rules.ComputeGP(info.equipLoc, "council", { isLegendary = true })
@@ -5303,7 +7018,10 @@ local function refreshCouncilAward(chamber)
     end
     chamber.councilGpText:SetText(gp and ("GP " .. gp) or "")
 
-    local valid = itemId ~= nil and winner ~= "" and chamber.councilKind ~= nil
+    local bid = SideQuest.Loot.activeBid
+    local valid = SideQuest.Loot.CanManage() and gp ~= nil
+        and (not bid or (bid.owner == SideQuest.NormalizeUnit("player") and itemId == parseItemId(bid.itemLink)))
+        and itemId ~= nil and itemId > 0 and winner ~= "" and chamber.councilKind ~= nil
         and (chamber.councilKind ~= "tier" or chamber.councilSlot ~= nil)
         and reason ~= "" and #reason <= 200
     chamber.councilAwardBtn:SetEnabled(valid,
@@ -5311,89 +7029,27 @@ local function refreshCouncilAward(chamber)
     chamber.councilValid = valid
 end
 
--- Loot sub-view: the item up for bid (icon, quality-colour name, slot, GP
--- cost), each response ranked per contract order with PR/EP columns and
--- a per-row Award button, plus Close bidding and the time left.
+-- The board and the manual award form share a chamber, but votes never
+-- write to the ledger. Only the officer awarding the drop does that.
 function UI.BuildConsoleLoot(panel)
     local sub = makeConsoleSub(panel, "Loot")
     local chamber = createChamber(sub, "SideQuestConsoleLootChamber")
     chamber:SetAllPoints(sub)
+    local form = CreateFrame("Frame", nil, chamber.inner)
+    form:SetAllPoints(chamber.inner)
+    chamber.form = form
+    local councilHeading = createSubHeading(form, "Council award")
+    councilHeading:SetPoint("BOTTOMLEFT", 14, 116)
+    councilHeading:SetWidth(550)
 
-    local openLootBtn = createButton(chamber.inner, "primary", "Open bidding (loot window)", 180, 22)
-    openLootBtn:SetPoint("TOPLEFT", 14, -30)
-    openLootBtn:SetScript("OnClick", function()
-        for _, item in ipairs(SideQuest.Loot.GetLootWindowItems()) do
-            SideQuest.Loot.OpenBid(item.link)
-        end
-    end)
-    local closeBtn = createButton(chamber.inner, "primary", "Close bidding", 130, 22)
-    closeBtn:SetPoint("LEFT", openLootBtn, "RIGHT", 8, 0)
-    closeBtn:SetScript("OnClick", function()
-        SideQuest.Loot.CloseBid()
-        UI.RefreshBidRanking()
-    end)
-
-    -- the item up for bid: icon (quality-colour swatch), name in its
-    -- quality colour, slot + GP cost, and the time left -- the loot
-    -- window itself only shows a raw link, never what's about to be awarded.
-    local iconSwatch = chamber.inner:CreateTexture(nil, "OVERLAY")
-    iconSwatch:SetSize(34, 34)
-    iconSwatch:SetPoint("TOPLEFT", openLootBtn, "BOTTOMLEFT", 0, -10)
-    iconSwatch:SetTexture(MEDIA_TEX .. "IconFrame")
-    local icon = chamber.inner:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(30, 30)
-    icon:SetPoint("CENTER", iconSwatch, "CENTER")
-    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    local itemText = makeFontString(chamber.inner, FONT_DISPLAY, 13, C.ink, "LEFT")
-    itemText:SetPoint("TOPLEFT", iconSwatch, "TOPRIGHT", 10, -2)
-    local slotGpText = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
-    slotGpText:SetPoint("TOPLEFT", itemText, "BOTTOMLEFT", 0, -4)
-    local timeLeftText = makeFontString(chamber.inner, FONT_BODY, 11, C.mist2, "LEFT")
-    timeLeftText:SetPoint("TOPLEFT", slotGpText, "BOTTOMLEFT", 0, -2)
-
-    local header = CreateFrame("Frame", nil, chamber.inner)
-    header:SetPoint("TOPLEFT", timeLeftText, "BOTTOMLEFT", 0, -10)
-    header:SetSize(530, 14)
-    local COLS = { rank = 0, name = 40, pr = 330, ep = 400, award = 470 }
-    chamber.bidCols = COLS
-    local rankHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "LEFT")
-    rankHdr:SetPoint("LEFT", COLS.rank, 0)
-    rankHdr:SetText(trackedCaps("Rank"))
-    local nameHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "LEFT")
-    nameHdr:SetPoint("LEFT", COLS.name, 0)
-    nameHdr:SetText(trackedCaps("Character  --  response"))
-    local prHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "RIGHT")
-    prHdr:SetPoint("LEFT", COLS.pr, 0)
-    prHdr:SetWidth(60)
-    prHdr:SetText(trackedCaps("PR"))
-    local epHdr = makeFontString(header, FONT_BODY, 10, C.mist2, "RIGHT")
-    epHdr:SetPoint("LEFT", COLS.ep, 0)
-    epHdr:SetWidth(60)
-    epHdr:SetText(trackedCaps("EP"))
-
-    local scroll, content = buildScroll(chamber.inner, -140)
-    -- reserve the chamber's bottom strip for the council-award form below
-    scroll:SetPoint("BOTTOMRIGHT", -24, 172)
-    chamber.scroll, chamber.content, chamber.bidRows = scroll, content, {}
-    chamber.iconSwatch, chamber.icon, chamber.itemText, chamber.slotGpText, chamber.timeLeftText =
-        iconSwatch, icon, itemText, slotGpText, timeLeftText
-
-    -- Council award: a self-contained form (not tied to the ranked bid
-    -- table, since council responses are never auto-ranked) pinned to the
-    -- chamber's bottom strip so it never collides with however tall the
-    -- bid list grows.
-    local councilHeading = createSubHeading(chamber.inner, "Council award")
-    councilHeading:SetPoint("BOTTOMLEFT", chamber.inner, "BOTTOMLEFT", 14, 148)
-    councilHeading:SetWidth(700)
-
-    local councilItemBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
+    local councilItemBox = CreateFrame("EditBox", nil, form, "InputBoxTemplate")
     councilItemBox:SetSize(150, 20)
     councilItemBox:SetPoint("TOPLEFT", councilHeading, "BOTTOMLEFT", 0, -8)
     councilItemBox:SetAutoFocus(false)
     skinEditBox(councilItemBox, "Item name, link or ID")
     acceptItemLinks(councilItemBox)
 
-    local councilWinnerBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
+    local councilWinnerBox = CreateFrame("EditBox", nil, form, "InputBoxTemplate")
     councilWinnerBox:SetSize(140, 20)
     councilWinnerBox:SetPoint("LEFT", councilItemBox, "RIGHT", 8, 0)
     councilWinnerBox:SetAutoFocus(false)
@@ -5403,7 +7059,7 @@ function UI.BuildConsoleLoot(panel)
     local councilKindButtons = {}
     local prevKindBtn
     for _, kind in ipairs(COUNCIL_KINDS) do
-        local btn = createButton(chamber.inner, "quiet", kind[2], 70, 20)
+        local btn = createButton(form, "quiet", kind[2], 70, 20)
         if prevKindBtn then
             btn:SetPoint("LEFT", prevKindBtn, "RIGHT", 4, 0)
         else
@@ -5416,7 +7072,7 @@ function UI.BuildConsoleLoot(panel)
     local councilSlotButtons = {}
     local prevSlotBtn
     for _, slot in ipairs(COUNCIL_TIER_SLOTS) do
-        local btn = createButton(chamber.inner, "quiet", slot[2], 62, 18)
+        local btn = createButton(form, "quiet", slot[2], 62, 18)
         if prevSlotBtn then
             btn:SetPoint("LEFT", prevSlotBtn, "RIGHT", 4, 0)
         else
@@ -5426,26 +7082,28 @@ function UI.BuildConsoleLoot(panel)
         prevSlotBtn = btn
     end
 
-    local councilReasonBox = CreateFrame("EditBox", nil, chamber.inner, "InputBoxTemplate")
+    local councilReasonBox = CreateFrame("EditBox", nil, form, "InputBoxTemplate")
     councilReasonBox:SetSize(280, 20)
     councilReasonBox:SetPoint("TOPLEFT", councilItemBox, "BOTTOMLEFT", 0, -36)
     councilReasonBox:SetAutoFocus(false)
     councilReasonBox:SetMaxLetters(200)
     skinEditBox(councilReasonBox, "Reason (required, posted to #loot-log)")
 
-    local councilGpText = makeFontString(chamber.inner, FONT_BODY, 11, C.mist, "LEFT")
+    local councilGpText = makeFontString(form, FONT_BODY, 12, C.gold, "LEFT")
+    councilGpText:SetWidth(66)
     councilGpText:SetPoint("LEFT", councilReasonBox, "RIGHT", 10, 0)
 
-    local councilAwardBtn = createButton(chamber.inner, "primary", "Award by council", 150, 22)
+    local councilAwardBtn = createButton(form, "primary", "Award by council", 150, 22)
     councilAwardBtn:SetPoint("LEFT", councilGpText, "RIGHT", 10, 0)
 
     chamber.councilItemBox, chamber.councilWinnerBox, chamber.councilReasonBox = councilItemBox, councilWinnerBox, councilReasonBox
     chamber.councilGpText, chamber.councilAwardBtn = councilGpText, councilAwardBtn
     chamber.councilKindButtons, chamber.councilSlotButtons = councilKindButtons, councilSlotButtons
 
-    councilItemBox:SetScript("OnTextChanged", function() refreshCouncilAward(chamber) end)
-    councilWinnerBox:SetScript("OnTextChanged", function() refreshCouncilAward(chamber) end)
-    councilReasonBox:SetScript("OnTextChanged", function() refreshCouncilAward(chamber) end)
+    local function onCouncilEdit() refreshCouncilAward(chamber) end
+    councilItemBox:HookScript("OnTextChanged", onCouncilEdit)
+    councilWinnerBox:HookScript("OnTextChanged", onCouncilEdit)
+    councilReasonBox:HookScript("OnTextChanged", onCouncilEdit)
     for _, kind in ipairs(COUNCIL_KINDS) do
         councilKindButtons[kind[1]]:SetScript("OnClick", function()
             chamber.councilKind = kind[1]
@@ -5462,7 +7120,8 @@ function UI.BuildConsoleLoot(panel)
         end)
     end
     councilAwardBtn:SetScript("OnClick", function()
-        if not chamber.councilValid then
+        refreshCouncilAward(chamber)
+        if not chamber.councilValid or chamber.bid ~= SideQuest.Loot.activeBid then
             return
         end
         local itemId = parseItemInput(councilItemBox)
@@ -5479,9 +7138,11 @@ function UI.BuildConsoleLoot(panel)
             gpOpts.isTierToken = true
             gpOpts.tierSlotInvType = chamber.councilSlot
         end
+        local sessionId = chamber.bid and chamber.bid.sessionId
+        if not chamber.bid and SideQuest.Recorder.current then sessionId = SideQuest.Recorder.current.id end
         local lootId = SideQuest.Loot.AwardLoot(
             { item_id = itemId, item_name = info.name, quality = info.quality, inv_type = info.equipLoc },
-            winner, "council", nil, nil, gpOpts)
+            winner, "council", sessionId, chamber.bid and chamber.bid.encounterRowId, gpOpts)
         if lootId then
             councilItemBox:SetText("")
             councilWinnerBox:SetText("")
@@ -5489,109 +7150,37 @@ function UI.BuildConsoleLoot(panel)
             chamber.councilKind = nil
             chamber.councilSlot = nil
             refreshCouncilAward(chamber)
+            if chamber.bid then SideQuest.Loot.CloseBid() end
         end
     end)
 
     panel.lootChamber = chamber
+    UI.BuildLootBoard(chamber, acceptItemLinks, parseItemInput, submitOnEnter)
     refreshCouncilAward(chamber)
 end
 
-function UI.RefreshBidRanking(bid)
+function UI.RefreshBidRanking()
     local panel = UI.panels and UI.panels[OFFICER_TAB]
-    if not panel or not panel.lootChamber then
-        return
-    end
-    local chamber = panel.lootChamber
-    refreshCouncilAward(chamber)
-    bid = bid or SideQuest.Loot.activeBid
-    for _, r in ipairs(chamber.bidRows) do
-        r:Hide()
-    end
-    if not bid then
-        chamber.iconSwatch:SetVertexColor(C.mist2[1], C.mist2[2], C.mist2[3], 0.6)
-        if chamber.icon.SetTexture then chamber.icon:SetTexture(nil) end
-        setStateText(chamber.itemText, "No item up for bid.", true)
-        chamber.slotGpText:SetText("")
-        chamber.timeLeftText:SetText("")
-        if not chamber.emptyText then
-            chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 12, C.mist2, "LEFT")
-            chamber.emptyText:SetPoint("TOPLEFT")
-        end
-        setStateText(chamber.emptyText, "No responses yet.", true)
-        return
-    elseif chamber.emptyText then
-        chamber.emptyText:SetText("")
-    end
-
-    -- the item itself: icon/name in quality colour, slot + GP, time left
-    local info = UI.ResolveItemInfo(bid.itemLink)
-    local qColor = QUALITY_COLOR[info.quality] or QUALITY_COLOR[1]
-    chamber.iconSwatch:SetVertexColor(qColor[1], qColor[2], qColor[3], 1)
-    if info.icon and chamber.icon.SetTexture then
-        chamber.icon:SetTexture(info.icon)
-    end
-    chamber.itemText:SetTextColor(qColor[1], qColor[2], qColor[3], 1)
-    chamber.itemText:SetText(info.name)
-    chamber.slotGpText:SetText((info.slotWord or "Slot unknown") .. (info.gp and ("  --  GP " .. info.gp) or ""))
-    local remaining = math.max(0, (bid.startedAt or now()) + (bid.timeout or 30) - now())
-    chamber.timeLeftText:SetText(remaining .. "s remaining")
-
-    local prByChar, epByChar = {}, {}
-    for _, row in ipairs(SideQuest.Standings.GetDisplayRows()) do
-        for _, char in ipairs(row.characters or {}) do
-            prByChar[char], epByChar[char] = row.pr or 0, row.ep or 0
-        end
-    end
-    local bids = {}
-    for character, response in pairs(bid.responses or {}) do
-        table.insert(bids, { character = character, response = response, pr = prByChar[character] or 0, ep = epByChar[character] or 0 })
-    end
-    local ranked = SideQuest.Loot.RankBids(bids, now())
-    local COLS = chamber.bidCols
-    for i, entry in ipairs(ranked) do
-        local row = chamber.bidRows[i]
-        if not row then
-            row = CreateFrame("Frame", nil, chamber.content)
-            row:SetSize(760, 22)
-            row.rankText = makeFontString(row, FONT_DISPLAY, 13, C.gold, "LEFT")
-            row.rankText:SetPoint("LEFT", COLS.rank, 0)
-            row.nameRow = createNameRow(row, 12)
-            row.nameRow:SetPoint("LEFT", COLS.name, 0)
-            row.responseText = makeFontString(row, FONT_BODY, 12, C.mist, "LEFT")
-            row.prText = makeFontString(row, FONT_BODY, 12, C.gold, "RIGHT")
-            row.prText:SetPoint("LEFT", COLS.pr, 0)
-            row.prText:SetWidth(60)
-            row.epText = makeFontString(row, FONT_BODY, 12, C.mist, "RIGHT")
-            row.epText:SetPoint("LEFT", COLS.ep, 0)
-            row.epText:SetWidth(60)
-            row.awardBtn = createButton(row, "primary", "Award", 80, 20)
-            row.awardBtn:SetPoint("LEFT", COLS.award, 0)
-            chamber.bidRows[i] = row
-        end
-        row:SetPoint("TOPLEFT", 0, -22 * (i - 1))
-        row.rankText:SetText(tostring(i))
-        setNameRow(row.nameRow, entry.character, nil)
-        row.responseText:ClearAllPoints()
-        row.responseText:SetPoint("LEFT", row.nameRow, "RIGHT", 8, 0)
-        row.responseText:SetText("(" .. entry.response .. ")")
-        row.prText:SetText(string.format("%.3f", entry.pr or 0))
-        row.epText:SetText(string.format("%.0f", entry.ep or 0))
-        row.awardBtn:SetScript("OnClick", function()
-            SideQuest.Loot.AwardLoot(
-                { item_id = UI.ParseItemId(bid.itemLink), item_name = info.name, quality = info.quality, inv_type = info.equipLoc },
-                entry.character, entry.response)
-            SideQuest.Loot.CloseBid()
-            UI.RefreshBidRanking()
-        end)
-        row:Show()
-    end
-    setScrollContentHeight(chamber.scroll, 22 * #ranked)
+    if not panel or not panel.lootChamber then return end
+    UI.RefreshLootBoard(panel.lootChamber, SideQuest.Loot.activeBid)
+    refreshCouncilAward(panel.lootChamber)
 end
 
 SideQuest.On("SQ_BID_OPENED", function(bid)
-    UI.ShowTab(OFFICER_TAB)
-    UI.ShowConsoleSub("Loot")
-    UI.RefreshBidRanking(bid)
+    SideQuest.WhenOutOfCombat(function()
+        if SideQuest.Loot.activeBid ~= bid or not SideQuest.DisplayIsOfficer() then return end
+        UI.Show()
+        if UI.panels and UI.panels[OFFICER_TAB] then
+            UI.ShowConsoleSub("Loot")
+        end
+    end)
+end)
+
+SideQuest.On("SQ_BID_CHANGED", function()
+    local panel = UI.panels and UI.panels[OFFICER_TAB]
+    if panel and panel.activeSub == "Loot" and UI.activeTab == OFFICER_TAB then
+        UI.RefreshBidRanking()
+    end
 end)
 
 -- Roster management sub-view: inactivity, rank suggestions, notes, main/alt
@@ -6513,7 +8102,6 @@ end
 
 function UI.ShowExportBox(str)
     local chamber = UI.panels[OFFICER_TAB].syncChamber
-    UI.ShowTab(OFFICER_TAB)
     UI.ShowConsoleSub("Sync")
     chamber.editBox:SetText(str)
     chamber.editBox:HighlightText()
@@ -6522,7 +8110,6 @@ end
 
 function UI.ShowImportBox()
     local chamber = UI.panels[OFFICER_TAB].syncChamber
-    UI.ShowTab(OFFICER_TAB)
     UI.ShowConsoleSub("Sync")
     chamber.editBox:SetText("")
     chamber.editBox:SetFocus()
@@ -6533,7 +8120,7 @@ end
 --------------------------------------------------------------------------
 
 SideQuest.On("SQ_PROMPT_RECORD", function()
-    SideQuest.Print("You're in a raid instance. Click Start recording on the Console's Raid Night tab, or type /sq record, to start recording tonight.")
+    SideQuest.Print("You're in a raid instance. Open Raids > Raid Night and click Start recording, or type /sq record.")
 end)
 
 SideQuest.On("SQ_SHOW_EXPORT", function(str)
@@ -6550,14 +8137,34 @@ SideQuest.On("SQ_OPEN_MAIN_WINDOW", function()
     UI.Toggle()
 end)
 
-SideQuest.On("SQ_OPEN_SOFTRES", function()
+-- Group invites and placement are off during combat.
+local function refreshEventActions()
+    if UI.activeTab == "Events" and UI.main and UI.main:IsShown() then UI.RefreshEvents() end
+end
+SideQuest.On("PLAYER_REGEN_DISABLED", refreshEventActions)
+SideQuest.On("PLAYER_REGEN_ENABLED", refreshEventActions)
+
+SideQuest.On("SQ_OPEN_SOFTRES", function(raidID)
     UI.Show()
+    if not UI.main or not UI.main:IsShown() then return end
     UI.ShowTab("Reserves")
+    if raidID then
+        local panel = UI.panels.Reserves
+        panel.manager:Hide()
+        panel.history:Hide()
+        panel.chamber:Show()
+        UI.RefreshReserves()
+        panel.chamber:ShowRaidLink(raidID)
+    end
 end)
 
 SideQuest.On("SQ_VIEW_AS_CHANGED", function()
     UI.RefreshViewAs()
 end)
+
+-- Guild permissions can arrive after the player has already opened the window.
+SideQuest.On("GUILD_ROSTER_UPDATE", UI.RefreshOfficerVisibility)
+SideQuest.On("PLAYER_GUILD_UPDATE", UI.RefreshOfficerVisibility)
 
 SideQuest.On("SQ_STANDINGS_UPDATED", function()
     if UI.activeTab == "You" then UI.RefreshYou() end
@@ -6566,12 +8173,18 @@ end)
 
 SideQuest.On("SQ_EVENTS_UPDATED", function()
     if UI.activeTab == "You" then UI.RefreshYou() end
-    if UI.activeTab == "Raids" then UI.RefreshRaids() end
+    if UI.activeTab == "Events" then UI.RefreshEvents() end
+    if UI.activeTab == OFFICER_TAB and UI.panels[OFFICER_TAB].activeSub == "Raid Night" then
+        UI.RefreshConsoleRaidNight()
+    end
 end)
 
-SideQuest.On("SQ_SOFTRES_IMPORTED", function()
+local function refreshOpenReserves()
     if UI.activeTab == "Reserves" then UI.RefreshReserves() end
-end)
+end
+SideQuest.On("SQ_SOFTRES_CHANGED", refreshOpenReserves)
+SideQuest.On("PARTY_LOOT_METHOD_CHANGED", refreshOpenReserves)
+SideQuest.On("GROUP_ROSTER_UPDATE", refreshOpenReserves)
 
 SideQuest.On("SQ_SOFTRES_ALIAS_CONFIRMED", function()
     if UI.activeTab == "Reserves" then UI.RefreshReserves() end
@@ -6583,6 +8196,9 @@ end)
 
 SideQuest.On("SQ_IMPORT_APPLIED", function()
     UI.RefreshOfficerVisibility()
+    if UI.activeTab == "You" then UI.RefreshYou() end
+    if UI.activeTab == "Ledger" then UI.RefreshLedger() end
+    if UI.activeTab == "Market" then UI.RefreshMarket() end
     UI.RefreshFreshness()
 end)
 
@@ -6590,6 +8206,14 @@ SideQuest.On("SQ_GUILD_UPDATED", function()
     if UI.activeTab == "You" then UI.RefreshYou() end
     if UI.activeTab == "Guild" then UI.RefreshGuild() end
     UI.RefreshFreshness()
+end)
+
+-- A roster sweep can finish after the site import already rendered the You
+-- tab (members load before the client's own roster sweep catches up, or
+-- vice versa); re-render on whichever arrives last so the name/class/rank
+-- and Guild Now online list never stay stuck on stale or empty data.
+SideQuest.On("SQ_ROSTER_UPDATED", function()
+    if UI.activeTab == "You" then UI.RefreshYou() end
 end)
 
 SideQuest.On("SQ_NEWS_UPDATED", function()

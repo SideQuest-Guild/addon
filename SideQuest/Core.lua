@@ -52,8 +52,9 @@ local function defaultDB()
         -- date/time); `saved` once SideQuest itself added or updated it there with the site's settings.
         calendarLinks = {},
         -- GuildLog.lua: every invite/join/quit/remove row this client has ever captured (kind, actor, target, at),
-        -- used only to dedupe a repeat QueryGuildEventLog capture against; pruned past 60 days.
+        -- used for deduplication and membership dates; pruned past 60 days.
         guildLogHistory = {},
+        recognition = { members = {}, lastPost = 0 }, -- officer chat only; not exported with the roster
         -- directory.md: every member's shared record, keyed by normalized "Name-Realm".
         directory = {},
         -- directory.md: this character's own sell/buy/requests and bag/bank stock, independent of
@@ -75,6 +76,7 @@ local function defaultDB()
             officerRankIndex = nil, -- lowest guild rank that counts as officer; 0 is the Guild Master, like GetGuildInfo
             standingsBroadcastThrottle = 2, -- seconds between standings chunk sends
             reduceMotion = false, -- skip window-open/tab-crossfade/wax-seal/toast animation
+            theme = "default", -- opt in to SideQuestPlane in Settings
             share = { prof = true, char = true, cd = true, market = true, stock = true }, -- directory.md
             -- CombatLogging.lua: auto-start the Advanced Combat Log for pull reviews.
             autoCombatLog = true, -- in raids

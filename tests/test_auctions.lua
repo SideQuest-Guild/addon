@@ -65,7 +65,7 @@ return function(h)
         assertTrue(callback ~= nil, "SideQuest registered a tooltip post-call for items")
 
         SideQuestDB.prices[14048] = { p = 12000, q = 35, at = WowStub.time - 7200 }
-        local tooltip = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip, { id = 14048 })
         local sawPriceLine = false
         for _, line in ipairs(tooltip.lines) do
@@ -75,7 +75,7 @@ return function(h)
         end
         assertTrue(sawPriceLine, "priced item shows the AH line with price, listing count and age")
 
-        local tooltip2 = CreateFrame("GameTooltip", nil, UIParent)
+        local tooltip2 = CreateFrame("GameTooltip", "GameTooltip", UIParent)
         callback(tooltip2, { id = 99999 })
         for _, line in ipairs(tooltip2.lines) do
             assertTrue(not line:find("^Auction house:"), "unpriced item shows no Auction house line")
@@ -118,12 +118,8 @@ return function(h)
         setupPlayer()
         SideQuestDB.prices[14048] = { p = 15000, q = 10, at = WowStub.time }
         SideQuestDB.prices[12360] = { p = 800, q = 3, at = WowStub.time }
-        SideQuestDB.directory = {
-            ["Demo1-Whitemane"] = { seen_at = 1000, market = { v = "x", at = 1000, d = {
-                sell = { { item_id = 14048, price = 12000, qty = 5 } },
-                buy = { { item_id = 12360, price = 500 } },
-            } } },
-        }
+        SideQuest.Market.SetSell(14048, 12000, 5, false)
+        SideQuest.Market.SetBuy(12360, 500)
         SideQuest.UI.Show()
         SideQuest.UI.ShowTab("Market")
         SideQuest.UI.ShowMarketSub("Mine")

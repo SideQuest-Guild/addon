@@ -169,7 +169,7 @@ SideQuest.Sheet.lastAnswer = {
     },
 }
 
--- next raid event, mid-course, with sign-ups (role-balanced, for the Raids tab's role counts)
+-- next raid event, mid-course, with sign-ups (role-balanced, for the Events tab's role counts)
 SideQuestDB.events = {
     { id = "2b3c4d5e-6f70-4a1b-9c2d-3e4f5a6b7c8e", title = "Demo Raid Night: Hyjal Summit", kind = "raid", starts_at = WowStub.time + 2 * 3600, size = 20, signups = {
         { character = "Demo2", class = "WARRIOR", role = "tank", status = "signed", group = 1 },
@@ -180,7 +180,7 @@ SideQuestDB.events = {
         { character = "Demo7", class = "HUNTER", role = "dps", status = "signed", group = 2 },
         { character = "Demo8", class = "WARLOCK", role = "dps", status = "tentative", group = nil },
     } },
-    -- a non-role event (social/other): going/maybe/can't RSVP, no class or role (for the Raids tab's
+    -- a non-role event (social/other): going/maybe/can't RSVP, no class or role (for the Events tab's
     -- non-role rendering: no "Signed: Tank/Healer/DPS" line, no Invite/Place groups for officers)
     { id = "3c4d5e6f-7081-4a1b-9c2d-3e4f5a6b7c8f", title = "The Adventure Begins - Discord hang out", kind = "other", starts_at = WowStub.time + 26 * 3600, signups = {
         { character = "Demo2", status = "signed" },
@@ -189,7 +189,7 @@ SideQuestDB.events = {
         { character = "Demo5", status = "absent" },
     } },
 }
--- the site's recent past events, as answer counts (the Raids tab's "Past events" list)
+-- the site's recent past events, as answer counts (the Events tab's "Past events" list)
 SideQuestDB.pastEvents = {
     { id = "4d5e6f70-8192-4a1b-9c2d-3e4f5a6b7c90", title = "Movie Night", kind = "social",
         starts_at = WowStub.time - 30 * 3600, going = 6, maybe = 2, cant = 1 },
@@ -288,6 +288,8 @@ SideQuestDB.directory = {
         } }),
     },
 }
+
+SideQuestDB.market = SideQuestDB.directory["Demo1-Whitemane"].market.d
 
 -- Game import "prices" (contract "Game import"): guild AH prices, shown
 -- next to a member's own price on the Market tab's Browse and Mine rows.
@@ -812,7 +814,8 @@ end
 local LAYER_RANK = { BACKGROUND = 1, BORDER = 2, ARTWORK = 3, OVERLAY = 4, HIGHLIGHT = 5 }
 
 local function drawKey(obj, index)
-    local layer = rawget(obj, "__layer")
+    -- The stub stores edit text on the frame itself. Draw it above its field well, like the client.
+    local layer = obj.__kind == "EditBox" and "ARTWORK" or rawget(obj, "__layer")
     return {
         level = obj:GetFrameLevel(),
         layer = layer and (LAYER_RANK[layer] or 3) or 0, -- a frame's own box sits under its regions
@@ -968,10 +971,22 @@ local function emitView(name, root, width, height, scale)
     local fontsUsed = {}
     tintFiltersUsed = {}
     local rootRect = resolveRect(root)
+    -- The stub doesn't dispatch size changes for anchor-sized scroll frames.
+    -- Feed the actual viewport to fluid lists before resolving their rows.
+    local visible = visibleDescendants(root)
+    for _, obj in ipairs(visible) do
+        if obj.__kind == "ScrollFrame" then
+            local resize = obj:GetScript("OnSizeChanged")
+            if resize then
+                local viewport = resolveRect(obj)
+                resize(obj, viewport.width, viewport.height)
+            end
+        end
+    end
     -- the game draws nothing with an invalid rect, so neither does the
     -- preview; each one is reported and fails the run
     local descendants = {}
-    for _, obj in ipairs(visibleDescendants(root)) do
+    for _, obj in ipairs(visible) do
         local cause = not NON_VISUAL_KINDS[obj.__kind] and resolveRect(obj).invalid
         if cause then
             local src = cause.__src or "?"
@@ -1131,10 +1146,32 @@ local function emitView(name, root, width, height, scale)
                 -- every control's label is checkable here even though the
                 -- template's own button-face chrome still isn't reproduced.
                 local btnText = obj.GetText and obj.GetText()
+                if obj.__kind == "Button" and obj.label and obj.label.GetText and obj.label:GetText() == btnText then
+                    btnText = nil -- Skin buttons already draw their label as a FontString.
+                end
                 if btnText and btnText ~= "" then
                     fontsUsed["SQ Body"] = true
-                    style = style .. "display:flex;align-items:center;justify-content:center;" ..
-                        "font-family:'SQ Body';font-size:11px;color:#c4cddd;overflow:hidden;white-space:nowrap;"
+                    style = style .. "display:flex;align-items:center;font-family:'SQ Body';overflow:hidden;white-space:nowrap;"
+                    if obj.__kind == "EditBox" then
+                        local inset = lastCallArgs(obj, "SetTextInsets") or {}
+                        style = style .. string.format("padding-left:%dpx;padding-right:%dpx;font-size:13px;color:#f2efe9;",
+                            inset[1] or 0, inset[2] or 0)
+                        -- A bare copy field has no dark InputBoxTemplate. Use its own ink, type and alignment.
+                        if not obj.__template then
+                            local color = lastCallArgs(obj, "SetTextColor")
+                            local font = lastCallArgs(obj, "SetFont")
+                            local justify = lastCallArgs(obj, "SetJustifyH")
+                            local multi = lastCallArgs(obj, "SetMultiLine")
+                            if color then
+                                style = style .. string.format("color:rgb(%d,%d,%d);", color[1]*255, color[2]*255, color[3]*255)
+                            end
+                            if font then style = style .. "font-size:" .. font[2] .. "px;" end
+                            if justify and justify[1] == "CENTER" then style = style .. "justify-content:center;" end
+                            if multi and multi[1] then style = style .. "white-space:pre-wrap;" end
+                        end
+                    else
+                        style = style .. "justify-content:center;font-size:11px;color:#c4cddd;"
+                    end
                     table.insert(body, string.format('<div class="r frame" style="%s">%s</div>', style, esc(btnText)))
                 else
                     table.insert(body, string.format('<div class="r frame" style="%s"></div>', style))
@@ -1203,16 +1240,25 @@ end
 
 local UI = SideQuest.UI
 UI.Show() -- out of combat, builds + shows
--- In game the Console panel takes its width from its anchors; the stub only knows explicit sizes, so give it the
--- width it has inside the 860-wide window, letting its tab row fit the way it does in game.
-UI.panels.Console:SetWidth(816)
-UI.panels.Console.FitSubTabs()
+UI.main.FitMainTabs()
 
 -- an open bid, responses ranked per contract order (ms raider/trial > os > alt)
 SideQuest.Loot.activeBid = {
     itemLink = "item:30896:Demo Glory of the Defender", startedAt = WowStub.time - 10, timeout = 30,
+    id = "demo-bid", owner = "Demo1-Whitemane",
+    details = { ["Demo2-Whitemane"] = { note = "Finishes my four-piece set", equipped = { 5501 } } },
+    votes = { ["Demo1-Whitemane"] = "Demo2-Whitemane", ["Demo3-Whitemane"] = "Demo2-Whitemane" },
     responses = { ["Demo2-Whitemane"] = "ms", ["Demo4-Whitemane"] = "ms", ["Demo6-Whitemane"] = "os", ["Demo9-Whitemane"] = "alt" },
 }
+
+WowStub.items[30896].ilvl = 72
+WowStub.items[5501] = { itemId = 5501, name = "Demo Sentinel Chestguard", ilvl = 61, equipLoc = "INVTYPE_CHEST" }
+WowStub.units.player.gear = { [5] = 5501 }
+SideQuest.Loot.queue = { { itemLink = "item:5501", timeout = 30 } }
+SideQuestDB.onDemand.sheets["2"] = { loot = {
+    { id = "demo-1", character = "Demo2-Whitemane", at = WowStub.time - 86400, item_id = 5501,
+      item_name = "Demo Sentinel Chestguard", quality = 3, gp = 100, response = "ms" },
+} }
 
 -- Debug sub-view demo data (GM-only; WowStub.rankIndex defaults to 0).
 SideQuestDB.debug = {
@@ -1256,11 +1302,27 @@ local VIEWS = {
         UI.ShowTab("Crafters")
         UI.ShowCraftersSub("Cooldowns")
     end },
+    { name = "market-all", setup = function()
+        UI.ShowTab("Market")
+        UI.ShowMarketSub("Browse")
+    end },
     { name = "market-browse", setup = function()
         UI.ShowTab("Market")
         UI.ShowMarketSub("Browse")
-        UI.panels.Market.browseChamber.lookupItemId = 14048
-        UI.RefreshMarketBrowse()
+        local browse = UI.panels.Market.browseChamber
+        browse.lookupBox:SetText("Bolt of Runecloth")
+        browse.lookupBtn:GetScript("OnClick")()
+    end },
+    { name = "market-matches", setup = function()
+        local browse = UI.panels.Market.browseChamber
+        browse.lookupBox:SetText("cloth")
+        browse.lookupBtn:GetScript("OnClick")()
+    end },
+    { name = "market-stock", setup = function()
+        local saved = SideQuestDB.directory
+        SideQuestDB.directory = { ["Demo8-Whitemane"] = saved["Demo8-Whitemane"] }
+        UI.panels.Market.browseChamber.clearBtn:GetScript("OnClick")()
+        SideQuestDB.directory = saved
     end },
     { name = "market-mine", setup = function()
         UI.ShowTab("Market")
@@ -1269,15 +1331,66 @@ local VIEWS = {
     { name = "market", setup = function()
         UI.ShowTab("Market")
         UI.ShowMarketSub("Browse")
-        UI.panels.Market.browseChamber.lookupItemId = 14048
-        UI.RefreshMarketBrowse()
+        local browse = UI.panels.Market.browseChamber
+        browse.lookupBox:SetText("Bolt of Runecloth")
+        browse.lookupBtn:GetScript("OnClick")()
     end },
-    { name = "raids", setup = function() UI.ShowTab("Raids") end },
-    { name = "reserves", setup = function() UI.ShowTab("Reserves") end },
+    { name = "raids", setup = function() UI.ShowTab("Events") end },
+    { name = "reserves", setup = function() UI.ShowTab("Raids") end },
+    { name = "pug-setup", setup = function() UI.ShowTab("PUG Loot") end },
+    { name = "pug-loot", setup = function()
+        local bid = SideQuest.Loot.activeBid
+        SideQuest.Loot.activeBid = nil
+        local pug = SideQuest.PugLoot
+        WowStub.items[278202] = { name = "Dreampiercer", quality = 4, link = "|cffa335ee|Hitem:278202|h[Dreampiercer]|h|r" }
+        assert(pug.Start("plus"))
+        WowStub.hasInspectData = true
+        WowStub.talents[-1] = { points = { 8, 3, 40 } }
+        SideQuest.Fire("INSPECT_READY", "Player-1-PREV0002")
+        WowStub.hasInspectData, WowStub.talents[-1] = false, nil
+        assert(pug.Open(278202))
+        SideQuest.Fire("CHAT_MSG_SYSTEM", "Demo2 rolls 87 (1-100)")
+        SideQuest.Fire("CHAT_MSG_SYSTEM", "Demo3 rolls 94 (1-99)")
+        pug.Close()
+        UI.ShowTab("PUG Loot")
+        SideQuest.Loot.activeBid = bid
+    end },
+    { name = "pug-sales", setup = function()
+        local bid = SideQuest.Loot.activeBid
+        SideQuest.Loot.activeBid = nil
+        assert(SideQuest.PugLoot.Start("sales"))
+        assert(SideQuest.PugLoot.SaveSale(278202, "de", "28g7s"))
+        assert(SideQuest.PugLoot.SaveSale(100, "ah", ""))
+        UI.ShowTab("PUG Loot")
+        SideQuest.Loot.activeBid = bid
+    end },
+    { name = "pug-split", setup = function()
+        UI.panels["PUG Loot"].history:GetScript("OnClick")()
+    end },
+    { name = "pug-rules", setup = function()
+        local bid = SideQuest.Loot.activeBid
+        SideQuest.Loot.activeBid = nil
+        assert(SideQuest.PugLoot.Start("boost"))
+        UI.ShowTab("PUG Loot")
+        UI.panels["PUG Loot"].settings:GetScript("OnClick")()
+        SideQuest.Loot.activeBid = bid
+    end },
     { name = "ledger", setup = function() UI.ShowTab("Ledger") end },
     { name = "news", setup = function() UI.ShowTab("News") end },
     { name = "console-raid-night", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Raid Night") end },
     { name = "console-loot", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Loot") end },
+    { name = "loot-queue", setup = function()
+        UI.panels.Console.lootChamber.queueBtn:GetScript("OnClick")()
+    end },
+    { name = "loot-council", setup = function()
+        local chamber = UI.panels.Console.lootChamber
+        chamber.queueBtn:GetScript("OnClick")()
+        chamber.council:GetScript("OnClick")()
+        for _, box in ipairs({ chamber.councilItemBox, chamber.councilWinnerBox }) do
+            box:GetScript("OnTextChanged")(box)
+        end
+        chamber.councilKindButtons.chase:GetScript("OnClick")()
+    end },
     { name = "console-roster", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Roster") end },
     { name = "console-recruits", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Recruits") end },
     { name = "console-payouts", setup = function() UI.ShowTab("Console"); UI.ShowConsoleSub("Payouts") end },
@@ -1337,17 +1450,18 @@ local VIEWS = {
                 daily_invites = summerInvites, daily_joins = joinArray(summerInvites) },
             -- a full 31-day drive (the contract's cap), live with today partway through, to exercise both the
             -- chart's full width and the "days after today render empty" rule
-            { event_id = "drv-autumn", title = "Autumn Drive", starts_at = WowStub.time - 15 * 86400,
+            { event_id = "drv-autumn", title = "Recruitment Drive: 10g prize", starts_at = WowStub.time - 15 * 86400,
                 ends_at = WowStub.time + 15 * 86400, settles_at = WowStub.time + 22 * 86400,
                 prize_copper = 100000, state = "live",
-                totals = { invited = 9, joined = 5, counting = 4, qualified = 1, disqualified = 1, officer = 1 },
+                totals = { invited = 11, joined = 8, counting = 5, qualified = 3, disqualified = 0, officer = 0 },
                 leaders = {
-                    { inviter = "Demo7-Whitemane", invited = 5, joined = 3, counting = 2, qualified = 1,
-                        disqualified = 0 },
-                    { inviter = "Demo8-Whitemane", invited = 4, joined = 2, counting = 2, qualified = 0,
-                        disqualified = 1 },
+                    { inviter = "Demo7-Whitemane", member_name = "Demo Recruiter Seven", invited = 4, joined = 3, counting = 2, qualified = 1 },
+                    { inviter = "Demo6-Whitemane", invited = 3, joined = 2, counting = 1, qualified = 1 },
+                    { inviter = "Demo5-Whitemane", invited = 2, joined = 1, counting = 0, qualified = 1 },
+                    { inviter = "Demo4-Whitemane", invited = 1, joined = 1, counting = 1, qualified = 0 },
+                    { inviter = "Demo8-Whitemane", invited = 1, joined = 1, counting = 1, qualified = 0 },
                 },
-                winners = { "Demo7-Whitemane" }, paid = {},
+                winners = { "Demo7-Whitemane", "Demo6-Whitemane", "Demo5-Whitemane" }, paid = {},
                 daily_invites = liveInvites, daily_joins = joinArray(liveInvites) },
         }
         SideQuestDB.recruiting = {
@@ -1417,8 +1531,8 @@ local VIEWS = {
                     },
                 } },
         }
-        UI.ShowTab("Raids")
-        UI.RefreshRaids()
+        UI.ShowTab("Events")
+        UI.RefreshEvents()
     end },
 }
 
@@ -1501,17 +1615,24 @@ for _, view in ipairs(VIEWS) do
     end
     emit(view.name, UI.main, 860, 560, 1)
     emit(view.name .. "-064", UI.main, 860, 560, 0.64)
+    if view.name == "pug-loot" or view.name == "pug-rules" or view.name == "pug-split" then
+        SideQuest.PugLoot.Cancel()
+        SideQuest.PugLoot.End()
+    end
 end
 -- "raids-drive" swapped the events and the tab; the views below render as after "console-debug" again
 SideQuestDB.events = seededEvents
-UI.RefreshRaids()
+UI.RefreshEvents()
 UI.ShowTab("Console")
 UI.ShowConsoleSub("Debug")
 
 -- bid popup (own top-level frame, not a main-window tab)
 UI.ShowBidPopup("item:30896:Demo Glory of the Defender", 30)
-emit("bidpopup", UI.bidPopup, 320, 220, 1)
-emit("bidpopup-064", UI.bidPopup, 320, 220, 0.64)
+emit("bidpopup", UI.bidPopup, 404, 304, 1)
+emit("bidpopup-064", UI.bidPopup, 404, 304, 0.64)
+UI.ShowLootHistory()
+emit("loot-history", UI.lootHistory, 600, 520, 1)
+emit("loot-history-064", UI.lootHistory, 600, 520, 0.64)
 
 -- announcement toast
 SideQuest.Fire("SQ_ANNOUNCEMENT_RECEIVED", { officer = "Demo1-Whitemane", text = "Demo announcement: flasks for Friday please" })
@@ -1543,7 +1664,7 @@ SideQuest.Whisper("Demo2-Whitemane")
 emit("whisper", UI.whisperFrame, 380, 112, 1)
 emit("whisper-064", UI.whisperFrame, 380, 112, 0.64)
 
--- the recruiting popup: whispers after your own recruiting post, each with Invite/Skip
+-- Recruiting commands stay in the popup, with a separate line for each whisper.
 WowStub.canGuildInvite = true
 SideQuest.RecruitInvite.OnPost("<SideQuest> is recruiting all levels, /w me for an invite!", "Demo1-Whitemane",
     "Player-1-DEMO0001")
@@ -1551,8 +1672,14 @@ SideQuest.RecruitInvite.OnWhisper("inv pls", "DemoRecruit1-Whitemane", "")
 SideQuest.RecruitInvite.OnWhisper("hi, are you still recruiting? I'm a level 12 hunter, happy to raid later on",
     "DemoRecruit2-Whitemane", "")
 SideQuest.RecruitInvite.OnWhisper("invite please", "DemoRecruit3-Whitemane", "")
-emit("recruitpopup", UI.recruitPopup, 380, 248, 1)
-emit("recruitpopup-064", UI.recruitPopup, 380, 248, 0.64)
+local recruits = UI.recruitPopup
+emit("recruitpopup", recruits, recruits:GetWidth(), recruits:GetHeight(), 1)
+emit("recruitpopup-064", recruits, recruits:GetWidth(), recruits:GetHeight(), 0.64)
+for i = 4, 6 do
+    SideQuest.RecruitInvite.OnWhisper("Can I join?", "DemoRecruit" .. i .. "-Whitemane", "")
+end
+emit("recruitpopup-full", recruits, recruits:GetWidth(), recruits:GetHeight(), 1)
+recruits:Hide()
 
 -- the pull recap: SideQuest Companion's post-pull recap, lines tickable to post to raid chat
 SideQuestCompanionPullRecap = {
@@ -1572,6 +1699,9 @@ SideQuestCompanionPullRecap = {
         { kind = "low_hps", name = "Demo12", text = "Demo12: 210 HPS, needs 380 (their share of the raid's healing)" },
     },
 }
+UI.ShowTab("Pulls")
+emit("pulls", UI.main, 860, 560, 1)
+emit("pulls-064", UI.main, 860, 560, 0.64)
 UI.ShowPullRecap()
 emit("pullrecap", UI.pullRecap, 460, 460, 1)
 emit("pullrecap-064", UI.pullRecap, 460, 460, 0.64)

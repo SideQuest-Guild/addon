@@ -112,6 +112,7 @@ return function(h)
 
     h.test("view as: officer preview hides the GM-only Debug view", function()
         h.resetAddon()
+        WowStub.isOfficer = true
         SideQuest.UI.main = nil
         SideQuest.UI.Show()
         SideQuest.UI.ShowTab("Console")

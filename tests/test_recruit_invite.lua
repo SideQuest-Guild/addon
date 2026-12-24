@@ -1,6 +1,5 @@
 -- tests/test_recruit_invite.lua
--- After your own recruiting post, whispers from non-members show in a popup with an Invite button
--- (RecruitInvite.lua, UI/RecruitPopup.lua). Nobody is invited without a click.
+-- Recruiting must not touch Blizzard's chat input, even to prefill a command the player would send later.
 
 return function(h)
     local MY_GUID = "Player-1-RINV0001"
@@ -34,25 +33,57 @@ return function(h)
         return SideQuest.UI.recruitPopup ~= nil and SideQuest.UI.recruitPopup:IsShown()
     end
 
-    h.test("recruit invite: a whisper after your post shows an Invite button and invites only on click", function()
+    h.test("recruit invite: selecting a command leaves chat and the queue untouched until Done", function()
         setup()
+        WowStub.chatBox = "unfinished draft"
         post("<SideQuest> is recruiting all levels, /w me for an invite!")
-        whisper("inv pls", "Newbie-Fresh")
-
+        whisper("inv pls", "Poobuus-Poobuus")
         h.assertTrue(popupShown(), "popup shown for the whisper")
-        h.assertEq(#WowStub.guildInvites, 0, "nobody invited before the click")
         local row = SideQuest.UI.recruitPopup.rows[1]
-        h.assertEq(row.nameText:GetText(), "Newbie-Fresh", "row names the whisperer")
-        h.assertTrue(row.msgText:GetText():find("inv pls", 1, true) ~= nil, "row shows what they said")
+        local box = row.command
+        h.assertEq(box:GetText(), "/ginvite Poobuus-Poobuus", "keep both parts of a Forever name")
+        h.assertEq(row.msgText:GetText(), "inv pls")
+        local selected
+        box.HighlightText = function(self) selected = self:GetText() end
+        box:GetScript("OnMouseDown")(box)
+        box:GetScript("OnMouseUp")(box)
+        box.HighlightText = nil
+        h.assertEq(selected, "/ginvite Poobuus-Poobuus")
+        box:GetScript("OnEnterPressed")(box)
+        box:GetScript("OnEscapePressed")(box)
+        h.assertEq(WowStub.chatBox, "unfinished draft", "never prefill Blizzard chat")
+        h.assertEq(#WowStub.guildInvites, 0, "no protected call")
+        h.assertTrue(popupShown(), "can retry a cancelled invite")
+        whisper("still here", "Poobuus-Poobuus")
+        h.assertEq(row.msgText:GetText(), "still here")
+        row.doneBtn:GetScript("OnClick")(row.doneBtn)
+        h.assertTrue(not popupShown(), "explicit Done closes the last row")
+        whisper("thanks!", "Poobuus-Poobuus")
+        h.assertTrue(not popupShown(), "Done lasts for the session")
+        SideQuest.RecruitInvite.ResetState()
+        post("SideQuest recruiting")
+        whisper("hey", "Poobuus-Poobuus")
+        h.assertTrue(popupShown(), "Done isn't permanent")
+    end)
 
-        h.assertEq(row.inviteBtn:GetAttribute("macrotext"), "/ginvite Newbie-Fresh", "the button's macro")
-        row.inviteBtn:Click() -- the secure /ginvite (stub: C_GuildInfo.Invite from addon code is forbidden)
-        h.assertEq(#WowStub.guildInvites, 1, "one invite sent")
-        h.assertEq(WowStub.guildInvites[1], "Newbie-Fresh", "invited the whisperer")
-        h.assertTrue(not popupShown(), "popup closes once nobody is left")
-
-        whisper("thanks!", "Newbie-Fresh")
-        h.assertTrue(not popupShown(), "someone already invited isn't offered again")
+    h.test("recruit invite: overflow reuses rows without carrying the wrong command or focus", function()
+        setup()
+        post("SideQuest recruiting")
+        for i = 1, 6 do
+            whisper("hello\n|Ticon:999|t", "Newbie-" .. i)
+        end
+        local popup = SideQuest.UI.recruitPopup
+        h.assertTrue(popup.moreText:GetText():find("+1 waiting", 1, true) ~= nil)
+        local first = popup.rows[1]
+        h.assertEq(first.msgText:GetText(), "hello ||Ticon:999||t")
+        local cleared = false
+        first.command.ClearFocus = function() cleared = true end
+        first.doneBtn:GetScript("OnClick")(first.doneBtn)
+        first.command.ClearFocus = nil
+        h.assertTrue(cleared, "do not keep a selection on a different player")
+        h.assertEq(first.command:GetText(), "/ginvite Newbie-2")
+        h.assertEq(popup.rows[5].command:GetText(), "/ginvite Newbie-6")
+        h.assertEq(WowStub.chatBox, nil)
     end)
 
     h.test("recruit invite: whispers without your recruiting post, or after the window, are ignored", function()
@@ -131,22 +162,5 @@ return function(h)
         WowStub.inCombat = false
         WowStub.FireEvent("PLAYER_REGEN_ENABLED")
         h.assertTrue(popupShown(), "popup once combat ends")
-    end)
-
-    h.test("recruit invite: the popup hides as combat starts, keeps its queue, and comes back after", function()
-        setup()
-        post("SideQuest recruiting")
-        whisper("inv", "Newbie-Fresh")
-        h.assertTrue(popupShown())
-        -- PLAYER_REGEN_DISABLED fires just before the lockdown; the protected popup can still be hidden then.
-        WowStub.FireEvent("PLAYER_REGEN_DISABLED")
-        WowStub.inCombat = true
-        h.assertTrue(not popupShown(), "no protected popup left up in combat")
-        h.assertEq(#SideQuest.RecruitInvite.Queue(), 1, "hiding for combat isn't closing: the whisperer waits")
-        whisper("hello?", "Newbie-Two") -- mid-fight: no SetAttribute until it ends
-        WowStub.inCombat = false
-        WowStub.FireEvent("PLAYER_REGEN_ENABLED")
-        h.assertTrue(popupShown(), "back once combat ends")
-        h.assertEq(SideQuest.UI.recruitPopup.rows[2].inviteBtn:GetAttribute("macrotext"), "/ginvite Newbie-Two")
     end)
 end
