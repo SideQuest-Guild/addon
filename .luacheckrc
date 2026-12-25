@@ -60,7 +60,7 @@ read_globals = {
     "SetRaidSubgroup", "SwapRaidSubgroup", "GetItemInfo", "IsRaidLeader", "IsPartyLeader", "GameTooltip",
     "C_Texture", "NineSliceUtil", "CreateColor", "ColorMixin",
     "C_Reputation", "TooltipDataProcessor", "hooksecurefunc", "ChatEdit_InsertLink",
-    "GetCurrentKeyBoardFocus", "IsModifiedClick",
+    "GetCurrentKeyBoardFocus", "IsModifiedClick", "HandleModifiedItemClick", "MenuUtil",
     -- directory: professions/character/cooldowns/stock
     "C_SkillInfo", "C_SpecializationInfo", "C_Spell", "C_SpellBook", "C_QuestLog",
     "C_Container", "GetAverageItemLevel",
@@ -106,7 +106,8 @@ files["tests/wowstub.lua"] = {
         "LoggingCombat", "GetCVar", "SetCVar",
         "C_Item", "ConvertToRaid", "InviteUnit", "Enum", "C_ChatInfo",
         "C_Timer", "CreateFrame", "UIParent", "DEFAULT_CHAT_FRAME",
-        "GetCurrentKeyBoardFocus", "IsModifiedClick", "hooksecurefunc",
+        "GetCurrentKeyBoardFocus", "IsModifiedClick", "HandleModifiedItemClick", "IsAltKeyDown", "IsShiftKeyDown",
+        "IsControlKeyDown", "hooksecurefunc",
         "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "C_TradeSkillUI",
         "IsInGuild", "GuildControlGetNumRanks", "GuildControlGetRankName", "CanGuildInvite",
         "GetProfessions", "GetProfessionInfo", "GetNumGuildTradeSkill", "GetGuildTradeSkillInfo",
@@ -173,7 +174,7 @@ files["tests/test_guild_item_level_import.lua"] = {
 }
 
 files["tests/test_plane_theme.lua"] = {
-    globals = { "WowStub", "SideQuestDB" },
+    globals = { "WowStub", "SideQuestDB", "MenuUtil" },
 }
 
 files["tests/test_guild_battlenet_fallback.lua"] = {
