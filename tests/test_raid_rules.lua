@@ -78,7 +78,8 @@ return function(h)
         h.assertEq(payload.rules.hr_kinds[1], "patterns")
         h.assertTrue(payload.boss_plan ~= nil)
         h.assertTrue(S.PicksKey(payload) ~= S.PicksKey({ entries = payload.entries, boss_plan = payload.boss_plan }))
-        h.assertEq(S.RulesText(sheet), "Hard reserved: all patterns & recipes. Late joiners: 2 SR.")
+        h.assertEq(S.RulesText(sheet), "Late joiners: 2 SR.")
+        h.assertEq(S.HardLines(sheet)[1], "HARD RESERVED: all patterns & recipes")
         S.ToggleKind(sheet, "patterns")
         for _ = 1, 3 do S.NextLateRule(sheet) end
         h.assertEq(S.RulesText(sheet), "")
@@ -110,6 +111,15 @@ return function(h)
         SQ.Loot.GiveMasterLoot = function(slot, index) gave[#gave + 1] = slot .. ":" .. index; return true end
         f.giveCheap:GetScript("OnClick")(f.giveCheap)
         h.assertEq(table.concat(gave, " "), "4:2 3:2")
+        -- Kept for the group on purpose: still the ones to hand over, and the reason goes along.
+        S.CycleKind(S.ActiveSheet(), "cheap")
+        S.SetWhy(S.ActiveSheet(), "hr", "repair bot")
+        h.assertEq(#P.CheapSlots(), 2)
+        P.Run().cheapTo = nil
+        assert(P.SetCheapTo("Red-Fox"))
+        h.assertEq(WowStub.chatLog[#WowStub.chatLog].msg, "Greens and blues go to Red-Fox (repair bot).")
+        S.CycleKind(S.ActiveSheet(), "cheap")
+        h.assertEq(#P.CheapSlots(), 2, "for disenchant too")
         assert(P.SetCheapTo("Blue-Moon"))
         local ok, reason = P.GiveCheap()
         h.assertTrue(not ok and reason:find("can't be given", 1, true) ~= nil)
@@ -138,10 +148,10 @@ return function(h)
         local first = sent()[1].msg
         h.assertTrue(first:find(sheet.url .. " or whisper me !sr [item link]", 1, true) ~= nil, first)
         h.assertTrue(#first <= 255)
-        h.assertTrue(sent()[2].msg:find("Hard reserved: all patterns", 1, true) ~= nil)
+        h.assertTrue(sent()[2].msg:find("HARD RESERVED: all patterns", 1, true) ~= nil)
 
         -- A long link moves the invite to its own line instead of losing it.
-        sheet.url = sheet.url .. ("x"):rep(20)
+        sheet.url = sheet.url .. ("x"):rep(50)
         WowStub.chatLog = {}
         assert(P.PostRules())
         h.assertTrue(sent()[1].msg:find(sheet.url, 1, true) ~= nil)

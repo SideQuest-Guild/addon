@@ -25,6 +25,7 @@ Comm.lua
 Data.lua
 SoftRes.lua
 LootReserve.lua
+ReserveChat.lua
 Directory.lua
 Recorder.lua
 CombatLogging.lua

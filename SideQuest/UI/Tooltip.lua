@@ -90,7 +90,7 @@ local function onItemTooltip(tooltip, data)
         if sheet and SideQuestDB.softres.tooltips ~= false then
             local reservers = SoftRes.VisibleReservers(sheet, itemId)
             if SoftRes.IsHard(sheet, itemId) then
-                tooltip:AddLine("Hard reserved", tipColor())
+                tooltip:AddLine(SoftRes.HardLabel(sheet, itemId), tipColor())
             elseif #reservers > 0 then
                 tooltip:AddLine("Soft reserved: " .. joinCapped(reservers, function(r)
                     return shortName(r.character) .. (r.count > 1 and (" x" .. r.count) or "")

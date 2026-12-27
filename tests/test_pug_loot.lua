@@ -261,6 +261,38 @@ return function(h)
         end
     end)
 
+    h.test("PUG: a win uses up one of that player's reserves, and the last one standing is named as such", function()
+        setup()
+        sheet("usedup")
+        local sr = SQ.SoftRes
+        assert(P.Start("sr"))
+        local function award(who, value)
+            assert(P.Open(100))
+            for _, name in ipairs({ "Blue Moon", "Legs Behindhead" }) do roll(name, name:gsub(" ", "-") == who and value or 1) end
+            WowStub.Advance(60)
+            P.Close()
+            WowStub.chatLog = {}
+            assert(P.Award(who))
+            return WowStub.chatLog[1].msg
+        end
+        local function left()
+            local out = {}
+            for i, c in ipairs(sr.Claims(sr.ActiveSheet(), 100)) do out[i] = c.character .. c.count end
+            return table.concat(out, ",")
+        end
+        h.assertEq(left(), "Alias2,Legs-Behindhead1")
+        h.assertTrue(award("Blue-Moon", 90):find("won by Blue-Moon · 90", 1, true) ~= nil)
+        h.assertEq(left(), "Alias1,Legs-Behindhead1", "the alias's double had two chances, one is gone")
+        h.assertTrue(award("Legs-Behindhead", 80):find("won by Legs-Behindhead · 80", 1, true) ~= nil)
+        h.assertEq(left(), "Alias1")
+        h.assertTrue(award("Blue-Moon", 5):find("won by Blue-Moon · only reserver", 1, true) ~= nil)
+        h.assertEq(left(), "")
+        h.assertEq(#sr.Reservers(sr.ActiveSheet(), 100), 2, "the sheet's own record is untouched")
+        assert(P.Open(100))
+        h.assertTrue(P.Run().round.msos, "nobody has a claim left: open to all")
+        h.assertEq(sr.Reservers(sr.ActiveSheet(), 102)[1].count, 1)
+    end)
+
     h.test("PUG: filtered SRs still restrict rolls, lookup whispers only return the sender's picks", function()
         setup()
         sheet("lookup")

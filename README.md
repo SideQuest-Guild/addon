@@ -142,6 +142,10 @@ If nobody reserved a drop, the call says so. Posting does not advance the route.
 none. With none, they roll MS > OS on items nobody reserved. Players already on the sheet keep their picks. **HR
 patterns**, **HR crystals**, **HR mounts** and **HR BoE epics** hard reserve every drop of that type, even ones the
 raid's loot table doesn't list. An item someone already reserved still goes to a roll. **Post rules** tells the group.
+**Lock picks** stops players from taking back a pick they made in game. You still can.
+
+Everything hard reserved is called out by name. **Post instructions**, **Post to raid** and **Post rules** send a
+`HARD RESERVED` and a `FOR DISENCHANT` line for the rest of the run, and **Post next** and **Post SRs** start with that boss's hard reserves.
 
 Hover a reserve to inspect it, click to open the item or Shift-click to link it in chat. **Options**
 controls tooltip details, group filtering, names in roll calls, the roll window and personal `!sr` replies.
@@ -152,16 +156,50 @@ its original rules. The next roll uses the new picks.
 
 ### Pick in game
 
-**Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`) and click **Open picks to raid**. Everyone in the
-group picks from the raid's loot list, and each pick goes straight onto your sheet if it fits the SR limit and isn't
-hard reserved. **Hard res** beside an item takes it off the list for everyone. **Close picks** stops changes. Picks
+**Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`), choose the raid at the top and set up the run:
+
+- **SRs each** and **Doubles allowed** set the limits. A sheet that's already on the website takes them from there.
+- Click **Reservable** beside an item once for **Hard reserved**, twice for **Disenchant**. The list on the left jumps
+  to a boss and counts its HRs.
+- **Rules and reasons** does the same for every pattern, crystal, mount, BoE epic, or green and blue. Say why in a few
+  words, like "repair bot and flasks", and the reason is posted with them.
+- **Usable only** stops players from reserving armor and weapons their class can't use.
+- **Lock picks** stops players from taking a pick back. **Hide names** shows players only their own picks in game.
+- The timer closes picks by itself after 3 to 15 minutes.
+
+Then click **Open picks to raid**. That starts a sheet if there isn't one, and tells the raid the limits, how to
+reserve and what's hard reserved. Each pick goes straight onto your sheet if it fits. **Close picks** stops changes. Picks
 stay open through a `/reload`, and close when you switch sheets, leave the group or hand over the lead.
+
+**In chat:** while picks are open, players without either addon can whisper the leader or the master looter, or type in
+party or raid chat. Whoever gets the whisper passes it to the one with the sheet, and the player gets an answer.
+
+| Type | What it does |
+|---|---|
+| `!reserve [item]`, `!res`, `!sr` | Reserves it. Link it, type part of its name, or add `x2` for two. |
+| `!cancel [item]`, `!cancel 2` | Takes back that pick, or your last two. |
+| `!myreserves`, `!myres`, `!sr` | Lists your picks and how many you have left. |
+| `!reserves [item]` | Says who reserved it. |
+| `!opt out`, `!opt in` | You don't want a reserve, or you do after all. |
+
+After a pick, the reply says who else wants the item. If the leader runs LootReserve and you whisper a SideQuest master looter, it tells you to whisper the leader instead.
+
+**Winning uses a reserve up.** In a SoftRes run, someone who wins an item isn't called for a second copy unless they
+reserved it twice. The sheet still shows every pick. When only one player reserved a drop, the award says `only reserver`.
+
+**Extra reserves for one player:** in **Manage picks**, click their name or type it under **Player for SR**, then
+**Extra SR**. With **Lock picks** on, **Unlock** there lets that one player change their picks.
+
+**Raid loot:** the raid button at the top of **Pick items** shows any raid's drops by boss, even with no sheet and
+nobody picking. **Loot** beside the raid of a new sheet opens the same list.
 
 **Players:** the window opens by itself when your leader opens picks. Click **Reserve** or **Remove**, or **No
 reserves for me** so the leader stops waiting. To stop it opening by itself, use **Reserves → Options**.
 
 **[LootReserve](https://www.curseforge.com/wow/addons/lootreserve) works too, both ways.** Players who have that addon
-instead of SideQuest get your open picks in LootReserve's own window. If the leader runs LootReserve, you can still
+instead of SideQuest get your open picks in LootReserve's own window. You don't need it yourself: if it's collecting
+picks on your computer, the first thing you change, post or open in SideQuest moves them over, with the limits and the
+time left, and its players keep picking. If another leader runs LootReserve, you can still
 pick in SideQuest, and the raid's picks are saved as a sheet, so tooltips, drop calls and PUG Loot use them. Those
 picks are changed in LootReserve until its session ends.
 
@@ -170,8 +208,8 @@ or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. F
 its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon. Click **Post instructions** to turn
 on whispers and tell the group how to reserve. A group member can whisper `!sr Dreampiercer`, `!sr 278202`
 or an item link. Click **Approve** or **Deny**. The player hears that you got it, then your answer, and a denial can include your reason.
-If they typed a name, click **Find item** and choose the match first. Nobody can change a pick
-by whisper alone. If Gargul is loaded, it answers `!sr` too until you turn that off in its settings. **Whispers off** stops new requests. Leaving the group or switching sheets clears the inbox.
+If they typed a name, click **Find item** and choose the match first. Until you open
+picks to the raid, nobody can change a pick by whisper alone. If Gargul is loaded, it answers `!sr` too until you turn that off in its settings. **Whispers off** stops new requests. Leaving the group or switching sheets clears the inbox.
 
 You can also Shift-click an item, enter its ID or search by name. Click **Find**, then **Add HR** for
 the raid or **Add SR** for the player you named. Filter by player to see all their picks together. Click
@@ -410,7 +448,7 @@ it, Delete). Your guild rank needs the right to add guild events.
 | `/sq` | everyone | Opens or closes the window. |
 | `/sq standby` | everyone | Asks to be on standby tonight. Officers in the raid add themselves. |
 | `/sq sr` | everyone | Opens **Raids → Reserves**. |
-| `/sq sr pick` | everyone | Opens **Pick items**. |
+| `/sq sr pick` | everyone | Opens **Pick items**, or a raid's loot when nobody has picks open. |
 | `/sq sr <SQS1: string>` | everyone | Imports a pasted soft reserve sheet and opens Reserves. |
 | `/sq record` | officers | Starts or stops recording the raid you're in, same as the Raid Night tab's button. |
 | `/sq recap` | everyone | Opens the pull recap window from SideQuest Companion, with lines you can tick and post to raid chat. |

@@ -155,6 +155,89 @@ return function(h)
         h.assertEq(SideQuestDB.softres.open, nil)
     end)
 
+    test("opening picks tells the raid, and a timer closes them, also after a /reload", function()
+        local sr, lr = start(1)
+        local s = sheet(sr)
+        WowStub.pendingTimers, WowStub.chatLog = {}, {}
+        local function run()
+            for _ = 1, 5 do
+                local due = WowStub.pendingTimers
+                WowStub.pendingTimers = {}
+                for _, t in ipairs(due) do if t.delay < 60 then t.callback() else table.insert(WowStub.pendingTimers, t) end end
+            end
+        end
+        local function long()
+            for _, t in ipairs(WowStub.pendingTimers) do if t.delay >= 60 then return t end end
+        end
+        assert(lr.SetOpen(true, 300))
+        run()
+        h.assertEq(WowStub.chatLog[1].channel, "RAID_WARNING")
+        h.assertEq(WowStub.chatLog[1].msg, "Soft reserves are open for Hyjal Summit: 2 each, one per item. Closes in 5:00.")
+        h.assertEq(WowStub.chatLog[2].channel, "RAID")
+        h.assertTrue(WowStub.chatLog[2].msg:find("whisper me !reserve [item]", 1, true) ~= nil)
+        h.assertTrue(WowStub.chatLog[4].msg:find("HARD RESERVED: ", 1, true) == 1)
+        for _, m in ipairs(WowStub.chatLog) do h.assertTrue(#m.msg <= 255) end
+        local info = find(sent(), 4)
+        h.assertEq(info.p[6] .. "/" .. info.p[7], "300.00/300", "LootReserve shows the same clock")
+        local stale = long()
+        h.assertEq(stale.delay, 300)
+        lr.Reset() -- /reload
+        WowStub.pendingTimers = {}
+        WowStub.Advance(100)
+        WowStub.FireEvent("PLAYER_ENTERING_WORLD")
+        run()
+        h.assertEq(lr.Remaining(), 200)
+        h.assertEq(find(sent(), 4).p[6], "200.00")
+        local again = long()
+        h.assertEq(again.delay, 200)
+        stale.callback()
+        h.assertTrue(lr.IsOpen(), "the timer from before the reload is dead")
+        WowStub.chatLog = {}
+        again.callback()
+        run()
+        h.assertTrue(not lr.IsOpen())
+        h.assertEq(WowStub.chatLog[1].msg, "Soft reserves are closed for Hyjal Summit. No more picks or changes. 3 players have reserves left over.")
+        h.assertEq(WowStub.chatLog[1].channel, "RAID_WARNING")
+        WowStub.chatLog = {}
+        h.assertTrue(find(sent(), 5) ~= nil)
+        assert(lr.SetOpen(true))
+        h.assertTrue(WowStub.chatLog[1].msg:find("Soft reserves are open again for Hyjal Summit: ", 1, true) == 1)
+        h.assertEq(lr.Remaining(), nil)
+        h.assertEq(find(sent(), 4).p[7], "0")
+        h.assertEq(s.code, sr.ActiveSheet().code)
+        WowStub.pendingTimers = nil
+    end)
+
+    test("hidden names: each player only ever gets their own picks", function()
+        local sr, lr = start(1)
+        local s = sheet(sr)
+        assert(sr.ChangePick(s, { id = 278217 }, ZED))
+        sr.ToggleBlind(s)
+        assert(lr.SetOpen(true))
+        local function told(messages)
+            for _, m in ipairs(messages) do
+                h.assertTrue(m.op == 20 or m.channel == "WHISPER", "opcode " .. m.op .. " went to everyone")
+                local all = table.concat(m.p, "|")
+                if m.target == "Legs Behindhead" then h.assertTrue(not all:find("278217=", 1, true) and not all:find("Zed", 1, true)) end
+                if m.target == "Zed Zeta" then h.assertTrue(not all:find("Legs", 1, true)) end
+            end
+            return messages
+        end
+        local opened = told(sent())
+        h.assertEq(find(opened, 4, "Legs Behindhead").p[11], "1")
+        h.assertEq(find(opened, 4, "Legs Behindhead").p[8], "")
+        h.assertEq(find(opened, 4, "Zed Zeta").p[8], "278217=1")
+        hear("Legs Behindhead", 7, 278202)
+        local out = told(sent())
+        h.assertEq(find(out, 9, "Legs Behindhead").p[2], "Legs Behindhead")
+        h.assertEq(find(out, 9, "Zed Zeta"), nil)
+        hear("Legs Behindhead", 10, 278202)
+        h.assertEq(find(told(sent()), 9, "Legs Behindhead").p[2], "")
+        h.assertEq(#lr.View().names(278217), 1, "the leader sees them all")
+        sr.ToggleBlind(s)
+        h.assertEq(find(sent(), 4).channel, "RAID", "shown again to everyone")
+    end)
+
     test("a late group member gets the whole session", function()
         local sr, lr = start(1)
         sheet(sr)
@@ -235,6 +318,204 @@ return function(h)
         h.assertEq(#sent(), 0)
     end)
 
+    test("Raid loot: any raid's items by boss, with nobody picking and no sheet", function()
+        local _, lr = start(2)
+        SideQuest.UI.main = nil
+        WowStub.inCombat = false
+        h.assertEq(lr.View(), nil)
+        local first = SideQuest.Data.RAID_DROPS["Onyxia's Lair"][1].items[1]
+        WowStub.items[first] = { name = "Dragon Tooth", quality = 4 }
+        SideQuest.Fire("SQ_RESERVES_OPENED")
+        local page = SideQuest.UI.panels.Reserves.picker
+        local function listed(id)
+            for _, r in ipairs(page.rows) do if r:IsShown() and r.item:IsShown() and r.item.itemID == id then return r end end
+        end
+        page:Open("Onyxia's Lair")
+        h.assertEq(page.choose.label:GetText(), "Onyxia's Lair")
+        h.assertEq(page.rows[1].heading:GetText(), "Onyxia")
+        h.assertTrue(listed(first) and not listed(first).pick:IsShown() and not listed(first).last:IsShown(), "nothing to click")
+        h.assertTrue(not page.open:IsShown() and not page.pass:IsShown())
+        page.choose:GetScript("OnClick")(page.choose)
+        h.assertEq(page.choose.label:GetText(), "Barrow Deeps")
+        h.assertTrue(not listed(first) and listed(SideQuest.Data.RAID_DROPS["Barrow Deeps"][1].items[1]))
+    end)
+
+    test("an Onyxia sheet reaches LootReserve players with its raid", function()
+        local sr, lr = start(1)
+        sheet(sr, { raid = "Onyxia's Lair", hard_reserves = {} })
+        assert(lr.SetOpen(true))
+        h.assertEq(find(sent(), 4).p[5], "60030")
+    end)
+
+    -- LootReserve loaded here, with a session of ours in it, the way its Server.lua keeps one.
+    local function theirs(sr, lr)
+        local server = { said = {} }
+        server.CurrentSession = { StartTime = 50, AcceptingReserves = true, Duration = 120.4,
+            Settings = { LootCategories = { 60020 }, MaxReservesPerPlayer = 2, Multireserve = 2, Lock = true, Equip = false, Blind = false },
+            Members = { ["Legs Behindhead"] = { ReservedItems = { 278202 }, ReservesDelta = 1 },
+                ["Zed Zeta"] = { ReservedItems = {}, ReservesDelta = 0 } },
+            ItemConditions = { [278208] = { Hidden = true } } }
+        local listener
+        function server:ResetSession()
+            if self.CurrentSession.AcceptingReserves then return end -- "You need to stop loot reserves first"
+            self.CurrentSession = nil
+            listener()
+            return true
+        end
+        _G.LootReserve = { Server = server, RegisterListener = function(_, _, _, fn) listener = fn end }
+        WowStub.FireEvent("PLAYER_ENTERING_WORLD")
+        listener()
+        WowStub.chatLog = {}
+        sent()
+        h.assertTrue(sr.ActiveSheet().live and lr.Theirs() ~= nil)
+        return server
+    end
+    local function without(fn)
+        return function()
+            local ok, err = pcall(fn)
+            _G.LootReserve = nil
+            if not ok then error(err, 0) end
+        end
+    end
+
+    test("LootReserve has the picks: the first change here takes them over, with everything it knew", without(function()
+        local sr, lr = start(1)
+        local server = theirs(sr, lr)
+        local s = sr.ActiveSheet()
+        server.RequestedRoll = {}
+        h.assertTrue(not sr.ChangePick(s, { id = 278202 }, LEGS, true), "not in the middle of its roll")
+        h.assertTrue(server.CurrentSession ~= nil and server.CurrentSession.AcceptingReserves)
+        server.RequestedRoll = nil
+        WowStub.pendingTimers = {}
+        assert(sr.ChangePick(s, { id = 278217 }, LEGS))
+        h.assertEq(server.CurrentSession, nil)
+        h.assertEq(sr.ActiveSheet(), s)
+        h.assertEq(table.concat(sr.EntryFor(s, LEGS).items, ","), "278202,278217")
+        h.assertTrue(not s.live and s.keep and s.hard_reserves[278208] and lr.IsOpen())
+        h.assertEq(sr.PickLimit(s, nil, LEGS), 3, "the extra reserve came along")
+        h.assertEq(lr.Remaining(), 121)
+        h.assertEq(#WowStub.chatLog, 0, "the raid hears nothing new")
+        h.assertEq(find(sent(), 4).p[4], "Warren Buffetts=2,2;Legs Behindhead=2,3;Zed Zeta=2,2", "its players carry on with us")
+        hear("Zed Zeta", 7, 278202)
+        h.assertEq(sr.EntryFor(s, ZED).items[1], 278202)
+        WowStub.pendingTimers = nil
+        lr.SetOpen(false)
+        hear("Warren Buffetts", 6)
+        h.assertEq(#sr.ActiveSheet().entries, 2, "no later session throws this sheet away")
+    end))
+
+    test("LootReserve has the picks: Whispers, Post instructions and Open picks all work", without(function()
+        local sr, lr = start(1)
+        SideQuest.UI.main = nil
+        WowStub.inCombat = false
+        local server = theirs(sr, lr)
+        SideQuest.UI.Show()
+        SideQuest.UI.ShowTab("Reserves")
+        local page = SideQuest.UI.panels.Reserves.manager
+        page:Show()
+        page:Refresh()
+        WowStub.pendingTimers = {}
+        page.post:GetScript("OnClick")(page.post)
+        h.assertEq(server.CurrentSession, nil)
+        h.assertTrue(WowStub.chatLog[1].msg:find("Soft reserves are open for Hyjal Summit: 2 each", 1, true) == 1, WowStub.chatLog[1].msg)
+        h.assertEq(page.status:GetText(), "Posted instructions to your group.")
+        page:Refresh()
+        h.assertEq(page.listen.label:GetText(), "Whispers on")
+        WowStub.pendingTimers = nil
+
+        server = theirs(sr, lr)
+        assert(lr.SetOpen(true))
+        h.assertTrue(server.CurrentSession == nil and lr.IsOpen())
+    end))
+
+    test("someone else's picks can't be taken", function()
+        local sr, lr = start(1)
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 2
+        hear("Legs Behindhead", 4, true, 50, true, "Legs Behindhead=2,2", "60020", "0.00", 0, "", "", true, false, 1, "", 3, 3)
+        h.assertEq(lr.View().host, LEGS)
+        local ok, message = sr.ChangePick(sr.ActiveSheet(), { id = 278202 }, ZED)
+        h.assertTrue(not ok)
+        h.assertEq(message, "Legs Behindhead is taking these picks. Ask them to change one.")
+        WowStub.lootMethod, WowStub.masterRaidIndex = nil, nil
+    end)
+
+    test("usable only: a mage can't reserve plate, a warrior can", function()
+        local sr, lr = start(1)
+        local s = sheet(sr)
+        sr.ToggleUsable(s)
+        WowStub.items[278202] = { name = "Plate Legs", quality = 4, classID = 4, subclassID = 4 }
+        assert(lr.SetOpen(true))
+        h.assertEq(find(sent(), 4).p[10], "1", "LootReserve filters its own list the same way")
+        hear("Zed Zeta", 7, 278202)
+        h.assertEq(sent()[1].p[2], "17")
+        hear("Legs Behindhead", 7, 278202)
+        h.assertEq(sr.EntryFor(s, LEGS).items[1], 278202)
+        assert(sr.ChangePick(s, { id = 278202 }, ZED), nil, "the leader can still give it to them")
+    end)
+
+    test("hosting from the loot page: set it up, mark an item HR, open", function()
+        local sr, lr = start(1)
+        SideQuest.UI.main = nil
+        WowStub.inCombat = false
+        for _, boss in ipairs(SideQuest.Data.RAID_DROPS["Hyjal Summit"]) do
+            for _, id in ipairs(boss.items) do WowStub.items[id] = { name = "Drop " .. id, quality = 4 } end
+        end
+        SideQuestDB.softres.hosting = nil
+        SideQuest.Fire("SQ_RESERVES_OPENED")
+        local page = SideQuest.UI.panels.Reserves.picker
+        local function click(b) b:GetScript("OnClick")(b) end
+        page:Open("Hyjal Summit")
+        h.assertEq(sr.ActiveSheet(), nil)
+        h.assertTrue(page.host:IsShown() and page.open:IsShown())
+        click(page.host.more)
+        click(page.host.double)
+        click(page.host.keep)
+        click(page.host.timer)
+        h.assertEq(page.host.count:GetText() .. page.host.double.label:GetText() .. page.host.timer.label:GetText(),
+            "3One per itemTimer: 3 min")
+        local rail = {}
+        for _, b in ipairs(page.bosses) do if b:IsShown() then rail[b.name:GetText()] = b end end
+        local group = SideQuest.Data.RAID_DROPS["Hyjal Summit"][2]
+        click(rail[group.name])
+        h.assertEq(page.rows[1].heading:GetText(), group.name)
+        h.assertTrue(not page.rows[#group.items + 2] or not page.rows[#group.items + 2]:IsShown(), "that boss only")
+        click(page.rows[2].hr)
+        local s = sr.ActiveSheet()
+        click(page.rows[2].hr)
+        h.assertEq(page.rows[2].hr.label:GetText(), "Disenchant")
+        h.assertTrue(s.de[group.items[1]] and s.hard_reserves[group.items[1]])
+        click(page.rows[2].hr)
+        h.assertTrue(not s.de[group.items[1]] and not s.hard_reserves[group.items[1]])
+        h.assertEq(page.rows[2].hr.label:GetText(), "Reservable")
+        click(page.rows[2].hr)
+        h.assertTrue(s.hard_reserves[group.items[1]], "the first mark starts the sheet")
+        h.assertTrue(s.reserves == 3 and not s.allow_double and s.keep)
+        h.assertTrue(not lr.IsOpen())
+        click(rail["Rules and reasons"])
+        h.assertTrue(page.rules:IsShown() and not page.scroll:IsShown())
+        local cheap = page.rules.kinds[5]
+        click(cheap)
+        click(cheap)
+        h.assertEq(cheap.label:GetText(), "Disenchant")
+        page.rules.why.de:SetText("shards for the repair bot")
+        page.rules.why.de:GetScript("OnEditFocusLost")(page.rules.why.de)
+        h.assertEq(s.why.de, "shards for the repair bot")
+        click(page.host.less)
+        h.assertEq(s.reserves .. s.create.reserves, "22")
+        WowStub.pendingTimers = {}
+        click(page.open)
+        h.assertEq(lr.Remaining(), 180)
+        h.assertEq(page.open.label:GetText(), "Close picks (3:00)")
+        h.assertEq(#sr.Sheets(), 1)
+        s.create = nil
+        page:Refresh()
+        click(page.host.more)
+        h.assertEq(s.reserves, 2, "the website has this sheet: its limit stands")
+        h.assertTrue(lr.noteBad)
+        WowStub.pendingTimers = nil
+        SideQuestDB.softres.hosting = nil
+    end)
+
     test("Pick items: reserve, hard reserve and remove from the window", function()
         local sr, lr = start(1)
         SideQuest.UI.main = nil
@@ -254,14 +535,16 @@ return function(h)
             for _, r in ipairs(page.rows) do if r:IsShown() and r.item:IsShown() and r.item.itemID == id then return r end end
         end
         local function click(b) b:GetScript("OnClick")(b) end
-        h.assertEq(rowFor(278208).who:GetText(), "Hard reserved")
+        h.assertTrue(rowFor(278208).who:GetText():find("Hard reserved", 1, true) ~= nil)
         h.assertTrue(not rowFor(278208).pick:IsShown())
         click(rowFor(278202).pick)
         h.assertEq(sr.EntryFor(s, LEAD).items[1], 278202)
         h.assertEq(rowFor(278202).last.label:GetText(), "Remove")
         h.assertEq(page.rows[1].heading:GetText(), "Your picks")
-        click(rowFor(278217).last)
+        h.assertEq(rowFor(278217).hr.label:GetText(), "Reservable")
+        click(rowFor(278217).hr)
         h.assertTrue(s.hard_reserves[278217])
+        h.assertEq(rowFor(278217).hr.label:GetText(), "Hard reserved")
         click(rowFor(278202).last)
         h.assertEq(sr.EntryFor(s, LEAD), nil)
         h.assertEq(page.open.label:GetText(), "Open picks to raid")

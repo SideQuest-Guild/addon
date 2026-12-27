@@ -1337,6 +1337,58 @@ local VIEWS = {
     end },
     { name = "raids", setup = function() UI.ShowTab("Events") end },
     { name = "reserves", setup = function() UI.ShowTab("Raids") end },
+    { name = "reserves-loot", setup = function()
+        for i, boss in ipairs(SideQuest.Data.RAID_DROPS["Onyxia's Lair"]) do
+            for j, id in ipairs(boss.items) do
+                WowStub.items[id] = { name = "Demo Drop " .. i .. "-" .. j, quality = 4, equipLoc = "INVTYPE_CHEST" }
+            end
+        end
+        UI.ShowTab("Raids")
+        UI.panels.Reserves.picker:Open("Onyxia's Lair")
+    end },
+    { name = "reserves-host", setup = function()
+        _G.INVTYPE_LEGS, _G.INVTYPE_CHEST, _G.INVTYPE_HEAD = "Legs", "Chest", "Head"
+        local kinds = { { "Leather", "INVTYPE_LEGS", 2 }, { "Cloth", "INVTYPE_CHEST", 1 }, { "Mail", "INVTYPE_HEAD", 3 } }
+        for i, boss in ipairs(SideQuest.Data.RAID_DROPS["Hyjal Summit"]) do
+            for j, id in ipairs(boss.items) do
+                local k = kinds[(i + j) % 3 + 1]
+                WowStub.items[id] = WowStub.items[id] or { name = "Demo Drop " .. i .. "-" .. j, quality = 4, itemType = "Armor",
+                    itemSubType = k[1], equipLoc = k[2], classID = 4, subclassID = k[3] }
+            end
+        end
+        local page = UI.panels.Reserves.picker
+        page:Open("Hyjal Summit")
+        page.boss = "Bandalar"
+        page:Refresh()
+    end },
+    { name = "reserves-rules", setup = function()
+        local sr, page = SideQuest.SoftRes, UI.panels.Reserves.picker
+        local sheet = sr.ActiveSheet()
+        page:Open("Hyjal Summit")
+        page.boss = "Rules and reasons"
+        sr.ToggleKind(sheet, "patterns")
+        sr.CycleKind(sheet, "cheap")
+        sr.CycleKind(sheet, "cheap")
+        sr.SetWhy(sheet, "de", "shards for the repair bot")
+        page:Refresh()
+    end },
+    { name = "reserves-extra", setup = function()
+        local sr, sheet = SideQuest.SoftRes, SideQuest.SoftRes.ActiveSheet()
+        local page, who = UI.panels.Reserves.manager, SideQuest.PugRoster.Members()[1].character
+        if not sheet.keep then sr.ToggleKeep(sheet) end
+        sr.AddExtra(sheet, who, 1)
+        UI.panels.Reserves.picker:Hide()
+        page:Show()
+        page:Refresh() -- a new sheet clears the fields
+        page.player:SetText(who)
+        page:Refresh()
+    end },
+    { name = "reserves-plan", setup = function()
+        UI.panels.Reserves.manager:Hide()
+        UI.panels.Reserves.chamber:Show()
+        UI.panels.Reserves.chamber.planning = true
+        UI.RefreshReserves()
+    end },
     { name = "pug-setup", setup = function() UI.ShowTab("PUG Loot") end },
     { name = "pug-loot", setup = function()
         local bid = SideQuest.Loot.activeBid

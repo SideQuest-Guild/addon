@@ -14,8 +14,8 @@ local OP = { Version = 1, Hello = 3, SessionInfo = 4, SessionStop = 5, SessionRe
     ReserveResult = 8, ReserveInfo = 9, CancelReserve = 10, CancelResult = 11, OptOut = 15, OptIn = 16,
     OptResult = 17, OptInfo = 18, Totals = 20 }
 local PLAIN = 3 -- opcodes up to here are sent uncompressed
-local RESERVE = { ok = 0, closed = 3, member = 4, item = 5, already = 6, limit = 7 }
-local CANCEL = { ok = 0, closed = 3, member = 4, none = 6, forced = 7 }
+local RESERVE = { ok = 0, closed = 3, item = 5, already = 6, limit = 7, kept = 9, usable = 17 }
+local CANCEL = { ok = 0, closed = 3, none = 6, forced = 7, kept = 8 }
 local REFUSED = { [1] = "You're not in the raid.", [2] = "No reserves are open.", [3] = "Picks are closed right now.",
     [4] = "You're not on the list for this raid.", [5] = "That item can't be reserved.", [6] = "You already have that one.",
     [7] = "You've used all your reserves.", [8] = "You can't reserve that item.", [9] = "Your picks are locked in.",
@@ -24,7 +24,7 @@ local REFUSED = { [1] = "You're not in the raid.", [2] = "No reserves are open."
     [14] = "Your faction can't reserve that item.", [15] = "That item has all the reserves it can take.",
     [16] = "That item has all the reserves it can take.", [17] = "You can't use that item." }
 -- LootReserve's own raid numbers (its Data.lua, Forever section).
-local CATEGORY = { ["Barrow Deeps"] = 60010, ["Hyjal Summit"] = 60020, ["Onyxia"] = 60030 }
+local CATEGORY = { ["Barrow Deeps"] = 60010, ["Hyjal Summit"] = 60020, ["Onyxia's Lair"] = 60030 }
 local RAID = {}
 for raid, id in pairs(CATEGORY) do RAID[id] = raid end
 
@@ -60,6 +60,13 @@ local function list(text, sep) return text ~= "" and text and split(text, sep) o
 --------------------------------------------------------------------------
 -- Transport: LootReserve's message format inside AceComm's framing.
 --------------------------------------------------------------------------
+
+local function memberOf(sender)
+    local character = SQ.NormalizeName(sender)
+    for _, member in ipairs(SQ.PugRoster.Members()) do
+        if member.character == character then return member end
+    end
+end
 
 local queue, draining, nextPrefix = {}, false, 0
 
@@ -163,20 +170,28 @@ local function hostSheet()
     return sheet and sheet.code == host.code and sheet or nil
 end
 
-local function left(sheet, entry)
-    return math.max(0, sr.PickLimit(sheet, entry) - (entry and #entry.items or 0))
+local function left(sheet, entry, character)
+    return math.max(0, sr.PickLimit(sheet, entry, character) - (entry and #entry.items or 0))
+end
+
+-- What LootReserve shows as left: "#" when every pick is made and none can be taken back.
+local function shown(sheet, entry, character)
+    local n = left(sheet, entry, character)
+    return n == 0 and entry and sr.IsKept(sheet, character) and "#" or n
 end
 
 -- Everything a pick can change: each item's reservers (repeated for a double), what each member has left, and the
 -- rules (limit, hard reserves). Comparing two of these tells what to send.
 local function snapshot(sheet)
-    local s = { items = {}, left = {}, max = {}, members = {}, total = 0, missing = 0 }
+    local s = { items = {}, online = {}, left = {}, shown = {}, max = {}, members = {}, total = 0, missing = 0 }
     local entries, names = sr.EntriesByMember(sheet), {}
     for _, member in ipairs(SQ.PugRoster.Members()) do
         local entry = entries[member.character]
         s.members[#s.members + 1] = member.character
-        s.left[member.character] = left(sheet, entry)
-        s.max[member.character] = sr.PickLimit(sheet, entry)
+        s.online[member.character] = member.online
+        s.left[member.character] = left(sheet, entry, member.character)
+        s.shown[member.character] = shown(sheet, entry, member.character)
+        s.max[member.character] = sr.PickLimit(sheet, entry, member.character)
         s.total = s.total + 1
         if s.left[member.character] > 0 and not host.out[member.character] then s.missing = s.missing + 1 end
         if entry then names[entry] = member.character end
@@ -187,7 +202,7 @@ local function snapshot(sheet)
             table.insert(s.items[id], names[entry] or entry.character)
         end
     end
-    local rules = { tostring(sheet.allow_double), sheet.reserves or 2 }
+    local rules = { tostring(sheet.allow_double), sheet.reserves or 2, tostring(sheet.blind), tostring(sheet.usable) }
     s.conditions = {}
     local known = raidItems[sheet.raid] or {}
     for id in pairs(known) do
@@ -201,27 +216,41 @@ local function snapshot(sheet)
     return s
 end
 
+--- Seconds until our open picks close by themselves, or nil without a timer.
+function LR.Remaining()
+    return host and host.ends and math.max(0, host.ends - GetServerTime()) or nil
+end
+
 local function sendInfo(target, starting)
     local sheet = hostSheet()
     if not sheet then return end
     local s = host.sent
+    if sheet.blind and not target then
+        -- Hidden picks: everyone gets a message with only their own.
+        for _, character in ipairs(s.members) do
+            if character ~= me() and s.online[character] then sendInfo(character, starting) end
+        end
+        return
+    end
     local info, opt, index, items = {}, {}, {}, {}
     for _, character in ipairs(s.members) do
         if not target or character == target then
             local name = wire(character)
-            info[#info + 1] = string.format("%s=%d,%d", name, s.left[character], s.max[character])
+            info[#info + 1] = string.format("%s=%s,%d", name, s.shown[character], s.max[character])
             opt[#opt + 1] = name .. "=" .. (host.out[character] and 1 or 0)
             index[character] = #info
         end
     end
     for id, names in pairs(s.items) do
         local who = {}
-        for i, character in ipairs(names) do who[i] = index[character] or wire(character) end
-        items[#items + 1] = id .. "=" .. table.concat(who, ",")
+        for _, character in ipairs(names) do
+            if not sheet.blind or character == target then who[#who + 1] = index[character] or wire(character) end
+        end
+        if #who > 0 then items[#items + 1] = id .. "=" .. table.concat(who, ",") end
     end
     send(target and address(target), OP.SessionInfo, starting == true, host.start, host.accepting,
-        table.concat(info, ";"), CATEGORY[sheet.raid] or "", "0.00", 0, table.concat(items, ";"),
-        table.concat(s.conditions, ";"), false, false, sheet.allow_double and (sheet.reserves or 2) or 1,
+        table.concat(info, ";"), CATEGORY[sheet.raid] or "", string.format("%.2f", LR.Remaining() or 0), host.length or 0,
+        table.concat(items, ";"), table.concat(s.conditions, ";"), sheet.usable == true, sheet.blind == true, sheet.allow_double and (sheet.reserves or 2) or 1,
         table.concat(opt, ";"), s.total, s.missing)
 end
 
@@ -237,7 +266,21 @@ local function sync(asked)
     if not sheet then return end
     local before, s = host.sent, snapshot(sheet)
     host.sent = s
-    if before.rules ~= s.rules then
+    -- Members whose limit or lock changed: a pick's own answer doesn't carry that.
+    local changedFor, picked = {}, {}
+    for _, id in ipairs(LR.Union(before.items, s.items)) do
+        local was, is = before.items[id], s.items[id]
+        for _, character in ipairs(s.members) do
+            picked[character] = picked[character] or count(is, character) ~= count(was, character)
+        end
+    end
+    for _, character in ipairs(s.members) do
+        if character ~= me() and before.max[character] and (before.max[character] ~= s.max[character]
+            or not picked[character] and before.shown[character] ~= s.shown[character]) then
+            changedFor[#changedFor + 1] = character
+        end
+    end
+    if before.rules ~= s.rules or #changedFor > 5 then
         -- The whole session again, which reopens LootReserve's window: once for a row of clicks.
         if host.resend then return end
         host.resend = true
@@ -255,16 +298,23 @@ local function sync(asked)
             for _, character in ipairs(s.members) do
                 local diff = count(is, character) - count(was, character)
                 local own = character == asked
+                if diff ~= 0 and sheet.blind and character ~= me() and s.online[character] then
+                    local mine = {}
+                    for i = 1, count(is, character) do mine[i] = wire(character) end
+                    send(address(character), OP.ReserveInfo, id, table.concat(mine, ","), s.total, s.missing)
+                end
                 if character ~= me() and diff > 0 then
-                    send(address(character), OP.ReserveResult, id, RESERVE.ok, s.left[character], not own)
+                    send(address(character), OP.ReserveResult, id, RESERVE.ok, s.shown[character], not own)
                 elseif character ~= me() and diff < 0 then
                     send(address(character), OP.CancelResult, id, own and CANCEL.ok or CANCEL.forced,
-                        s.left[character], -diff, false)
+                        s.shown[character], -diff, false)
                 end
             end
-            local names = {}
-            for i, character in ipairs(is or {}) do names[i] = wire(character) end
-            send(nil, OP.ReserveInfo, id, table.concat(names, ","), s.total, s.missing)
+            if not sheet.blind then
+                local names = {}
+                for i, character in ipairs(is or {}) do names[i] = wire(character) end
+                send(nil, OP.ReserveInfo, id, table.concat(names, ","), s.total, s.missing)
+            end
         end
     end
     -- Someone new in the group needs the whole session.
@@ -273,6 +323,7 @@ local function sync(asked)
     for _, character in ipairs(s.members) do
         if not had[character] and character ~= me() then sendInfo(character, true) end
     end
+    for _, character in ipairs(changedFor) do sendInfo(character) end
     if #before.members ~= #s.members or before.missing ~= s.missing then send(nil, OP.Totals, s.total, s.missing) end
 end
 
@@ -289,8 +340,8 @@ function LR.Union(a, b)
 end
 
 local function remember()
-    SideQuestDB.softres.open = host and { code = host.code, start = host.start, accepting = host.accepting, out = host.out }
-        or nil
+    SideQuestDB.softres.open = host and { code = host.code, start = host.start, accepting = host.accepting, out = host.out,
+        ends = host.ends, length = host.length } or nil
 end
 
 local function closeHost(quiet)
@@ -304,38 +355,61 @@ end
 --- True while our own picks are open.
 function LR.IsOpen() return host ~= nil and host.accepting and hostSheet() ~= nil end
 
---- Opens or closes picks on the active sheet for the whole group.
-function LR.SetOpen(on)
+-- Closes picks when their time is up, also after a /reload in between.
+local function startTimer()
+    local mine, ends = host, host.ends
+    if not ends or not host.accepting then return end
+    C_Timer.After(math.max(0, ends - GetServerTime()), function()
+        if host == mine and mine.accepting and mine.ends == ends then LR.SetOpen(false) end
+    end)
+end
+
+--- Opens or closes picks on the active sheet for the whole group, and says so in chat. `seconds` closes them again.
+function LR.SetOpen(on, seconds, quiet)
     if not on then
         if not LR.IsOpen() then return false, "Picks aren't open." end
-        host.accepting = false
+        host.accepting, host.ends, host.length = false, nil, nil
         remember()
         send(nil, OP.SessionStop)
+        local waiting = host.sent and host.sent.missing or 0
+        local raid = hostSheet().raid
+        sr.Post({ "Soft reserves are closed" .. (raid and " for " .. raid or "") .. ". No more picks or changes." .. (waiting > 0 and " " .. waiting .. (waiting == 1 and " player has" or " players have")
+            .. " reserves left over." or "") }, true)
         changed()
         return true, "Picks are closed. Open them again any time."
     end
-    local sheet = sr.ActiveSheet()
-    if not sheet then return false, "Start or import a sheet first." end
     if not IsInGroup() or not SQ.PugRoster.CanRunLoot() then return false, "Lead a group or be its master looter." end
-    if LR.Theirs() then return false, "LootReserve is already taking picks. They show up here." end
+    local sheet = sr.ActiveSheet()
+    if LR.Theirs() or sheet and sheet.live then
+        local ok, message = LR.TakeOver()
+        if not ok then return false, message end
+        if LR.IsOpen() then
+            if not quiet then sr.PostLinks(sr.ActiveSheet()) end
+            return true, "SideQuest has the picks now. SideQuest and LootReserve players can still pick."
+        end
+        sheet = sr.ActiveSheet()
+    end
+    if not sheet then return false, "Start or import a sheet first." end
     if session and session.accepting then return false, session.host .. " is already taking picks." end
-    if host and host.code == sheet.code then
+    local again = host ~= nil and host.code == sheet.code
+    if again then
         host.accepting = true
     else
         host = { code = sheet.code, start = GetServerTime(), accepting = true, out = {} }
     end
+    host.length = seconds and seconds > 0 and seconds or nil
+    host.ends = host.length and GetServerTime() + host.length or nil
     host.sent = snapshot(sheet)
     remember()
+    -- Someone will ask for an item by name (ReserveChat.lua). Have the names here by then.
+    for _, id in ipairs(LR.Items(sheet)) do
+        if not SQ.GetItemInfo(id) and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    end
     sendInfo(nil, true)
+    if not quiet then sr.PostLinks(sheet, again) end
+    startTimer()
     changed()
     return true, "Picks are open. SideQuest and LootReserve players can pick now."
-end
-
-local function memberOf(sender)
-    local character = SQ.NormalizeName(sender)
-    for _, member in ipairs(SQ.PugRoster.Members()) do
-        if member.character == character then return member end
-    end
 end
 
 -- (LootReserve result, message) for `character` taking `id`.
@@ -343,9 +417,13 @@ local function take(character, id)
     local sheet = hostSheet()
     if not sheet or not host.accepting then return RESERVE.closed end
     if sr.IsHard(sheet, id) then return RESERVE.item end
+    local member = memberOf(character)
+    if member and sr.Unusable(sheet, member, id) then return RESERVE.usable end
     local entry = sr.EntryFor(sheet, character)
     if entry and not sheet.allow_double and count(entry.items, id) > 0 then return RESERVE.already end
-    if left(sheet, entry) == 0 then return RESERVE.limit end
+    if left(sheet, entry, character) == 0 then
+        return entry and character ~= me() and sr.IsKept(sheet, character) and RESERVE.kept or RESERVE.limit
+    end
     host.out[character] = nil
     host.asked = character
     local ok, message = sr.ChangePick(sheet, { id = id, name = SQ.ItemName(id) }, character, false, "Picked in game")
@@ -358,6 +436,7 @@ local function drop(character, id)
     if not sheet or not host.accepting then return CANCEL.closed end
     local entry = sr.EntryFor(sheet, character)
     if not entry or count(entry.items, id) == 0 then return CANCEL.none end
+    if character ~= me() and sr.IsKept(sheet, character) then return CANCEL.kept end
     host.asked = character
     local ok, message = sr.ChangePick(sheet, { id = id }, entry.character, true)
     host.asked = nil
@@ -371,6 +450,12 @@ local function opt(character, out)
     changed()
 end
 
+-- What a player hears about a refused request: their own remaining picks, from the sheet as it is now.
+local function remaining(character)
+    local sheet = hostSheet()
+    return sheet and shown(sheet, sr.EntryFor(sheet, character), character) or 0
+end
+
 local hosting = {
     [OP.Hello] = function(member, raw)
         send(raw, OP.Version, "0", "0") -- older than any real one, so nobody is told to update
@@ -381,8 +466,7 @@ local hosting = {
         if not id then return end
         local result = take(member.character, id)
         if result ~= RESERVE.ok then
-            local sheet = hostSheet()
-            send(raw, OP.ReserveResult, id, result, sheet and left(sheet, sr.EntryFor(sheet, member.character)) or 0, false)
+            send(raw, OP.ReserveResult, id, result, remaining(member.character), false)
         end
     end,
     [OP.CancelReserve] = function(member, raw, p)
@@ -390,8 +474,10 @@ local hosting = {
         if not id then return end
         local result = drop(member.character, id)
         if result ~= CANCEL.ok then
-            local sheet = hostSheet()
-            send(raw, OP.CancelResult, id, result, sheet and left(sheet, sr.EntryFor(sheet, member.character)) or 0, 1, false)
+            local now = remaining(member.character)
+            send(raw, OP.CancelResult, id, result, now, 1, false)
+            -- LootReserve closes its whole window on that answer. They may still have picks to make.
+            if result == CANCEL.kept and now ~= "#" then sendInfo(member.character) end
         end
     end,
     [OP.OptOut] = function(member, raw) opt(member.character, true); send(raw, OP.OptResult, 0, false); send(raw, OP.OptInfo, true) end,
@@ -436,6 +522,8 @@ local function onSessionInfo(member, raw, p)
     local s = { host = member.character, raw = raw, start = start, accepting = p[3] == "1", items = {}, left = 0, max = 0,
         blind = p[11] == "1", multi = math.max(1, tonumber(p[12]) or 1), total = tonumber(p[14]) or 0,
         missing = tonumber(p[15]) or 0 }
+    local duration = tonumber(p[6]) or 0
+    if (tonumber(p[7]) or 0) > 0 and duration > 0 then s.ends = GetServerTime() + math.floor(duration) end
     local names, mine = {}, me()
     for _, row in ipairs(list(p[4], ";")) do
         local name, now, max = row:match("^(.-)=([^,]*),?(%d*)$")
@@ -479,9 +567,9 @@ local function onSessionInfo(member, raw, p)
     changed()
 end
 
-local function result(id, code, remaining, ok, text)
+local function result(id, code, now, ok, text)
     pending[id] = nil
-    if remaining == "#" then session.locked = true else session.left = tonumber(remaining) or 0 end
+    session.locked, session.left = now == "#", tonumber(now) or 0
     if code == 0 then session.out = nil end
     LR.note = code ~= ok and (REFUSED[code] or "That didn't work.") or text
     LR.noteBad = code ~= ok
@@ -608,6 +696,55 @@ local function readTheirs()
         entries = entries })
 end
 
+--- Moves the picks from LootReserve on this computer into SideQuest: its sheet becomes an ordinary one, its session
+-- ends without a word in chat, and ours goes on with the same limits and the time that was left.
+function LR.TakeOver()
+    local sheet, server = nil, loaded() and _G.LootReserve.Server
+    for _, s in ipairs(sr.Sheets()) do if s.live then sheet = s end end
+    if sheet and sheet.host ~= me() then
+        return false, wire(sheet.host) .. " is taking these picks. Ask them to change one."
+    end
+    if not IsInGroup() or not SQ.PugRoster.CanRunLoot() then return false, "Lead a group or be its master looter." end
+    local s = server and server.CurrentSession
+    if not s then
+        if sheet then sheet.live = nil end
+        return true
+    end
+    local roll = server.RequestedRoll
+    if roll and not roll.Custom and not roll.RaidRoll then return false, "Finish the roll in LootReserve first." end
+    if not sheet then
+        readTheirs()
+        for _, m in ipairs(sr.Sheets()) do if m.live then sheet = m end end
+    end
+    local open, settings = s.AcceptingReserves == true, s.Settings or {}
+    local seconds = open and (s.Duration or 0) > 0 and math.max(1, math.ceil(s.Duration)) or nil
+    s.AcceptingReserves = false -- it won't end a session that still takes picks
+    pcall(server.ResetSession, server)
+    if server.CurrentSession then
+        s.AcceptingReserves = open
+        return false, "LootReserve is holding on to these picks. Stop its session, then try again."
+    end
+    if not sheet then return true end
+    sheet.live, sheet.host, sheet.taken = nil, nil, true
+    sheet.keep, sheet.blind = settings.Lock or nil, settings.Blind or nil
+    sheet.usable = settings.Equip or nil
+    for name, member in pairs(s.Members or {}) do
+        if (tonumber(member.ReservesDelta) or 0) > 0 then
+            sheet.extra = sheet.extra or {}
+            sheet.extra[SQ.NormalizeName(name)] = member.ReservesDelta
+        end
+    end
+    if open and sheet == sr.ActiveSheet() then
+        LR.SetOpen(true, seconds, true)
+        -- Its goodbye can arrive after our hello, and would clear the players' windows.
+        local mine = host
+        C_Timer.After(4, function() if mine and host == mine and mine.accepting then sendInfo(nil, true) end end)
+    else
+        SQ.Fire("SQ_SOFTRES_CHANGED")
+    end
+    return true, "SideQuest has the picks now."
+end
+
 --------------------------------------------------------------------------
 -- For the window.
 --------------------------------------------------------------------------
@@ -617,15 +754,15 @@ end
 function LR.View()
     local sheet = hostSheet()
     if not sheet and not session and sr.ActiveSheet() and IsInGroup() and SQ.PugRoster.CanRunLoot()
-        and not sr.ActiveSheet().live then
+        and (not sr.ActiveSheet().live or sr.ActiveSheet().host == me()) then
         sheet = sr.ActiveSheet() -- not open yet: the leader can already set hard reserves and pick
     end
     if sheet then
         local s = host and host.sent or nil
         local entry = sr.EntryFor(sheet, me())
         return { mine = true, host = me(), sheet = sheet, accepting = LR.IsOpen(), raids = { sheet.raid },
-            left = left(sheet, entry), max = sr.PickLimit(sheet, entry), multi = sheet.allow_double and sheet.reserves or 1,
-            out = host and host.out[me()], total = s and s.total or 0, missing = s and s.missing or 0, custom = sheet.items,
+            left = left(sheet, entry, me()), max = sr.PickLimit(sheet, entry, me()), multi = sheet.allow_double and sheet.reserves or 1,
+            ends = LR.IsOpen() and host.ends or nil, out = host and host.out[me()], total = s and s.total or 0, missing = s and s.missing or 0, custom = sheet.items,
             hard = function(id) return sr.IsHard(sheet, id) end,
             names = function(id)
                 local names = {}
@@ -640,7 +777,7 @@ function LR.View()
     for _, t in ipairs({ session.custom, session.items }) do for id in pairs(t) do custom[id] = true end end
     return { host = session.host, accepting = session.accepting, raids = session.raids, left = session.left,
         max = session.max, locked = session.locked, out = session.out, multi = session.multi, total = session.total,
-        missing = session.missing, blind = session.blind, custom = custom,
+        missing = session.missing, blind = session.blind, custom = custom, ends = session.accepting and session.ends or nil,
         hard = function(id) return session.hard[id] == true end,
         names = function(id) return session.items[id] or {} end }
 end
@@ -696,6 +833,48 @@ function LR.Pass(out)
 end
 
 --------------------------------------------------------------------------
+-- For chat commands (ReserveChat.lua).
+--------------------------------------------------------------------------
+
+LR.Wire, LR.Address = wire, address
+
+--- The sheet we host, and whether it takes picks right now.
+function LR.Hosting()
+    local sheet = hostSheet()
+    return sheet, sheet ~= nil and host.accepting
+end
+
+--- Whether we could open picks here: in a group we run, with nobody else taking them.
+function LR.CanHost()
+    return IsInGroup() and SQ.PugRoster.CanRunLoot() and not LR.Theirs() and not (session and session.accepting)
+end
+
+--- The group member who has picks open, when that isn't us.
+function LR.Host() return session and session.host end
+
+--- True while anyone in the group takes picks in game, so the approval inbox stays out of it.
+function LR.Taking() return LR.IsOpen() or session ~= nil and session.accepting or LR.Theirs() ~= nil end
+
+--- Reserves or cancels one copy of `id` for a player who asked in chat: the same checks as their own click.
+function LR.Take(character, id)
+    local code, message = take(character, id)
+    if code == RESERVE.ok then return true end
+    return false, message or REFUSED[code]
+end
+function LR.Drop(character, id)
+    local code, message = drop(character, id)
+    if code == CANCEL.ok then return true end
+    return false, message or code == CANCEL.none and "You don't have that one." or code == CANCEL.kept and REFUSED[9]
+        or REFUSED[3]
+end
+LR.Opt = opt
+
+--- What can be picked by name on `sheet`: its raid's loot and anything added to it.
+function LR.Items(sheet)
+    return LR.Union(raidItems[sheet.raid] or {}, sheet.items)
+end
+
+--------------------------------------------------------------------------
 -- Events.
 --------------------------------------------------------------------------
 
@@ -740,9 +919,11 @@ SQ.On("PLAYER_ENTERING_WORLD", function()
             SideQuestDB.softres.open = nil
             return
         end
-        host = { code = open.code, start = open.start, accepting = open.accepting, out = open.out or {} }
+        host = { code = open.code, start = open.start, accepting = open.accepting, out = open.out or {},
+            ends = open.ends, length = open.length }
         host.sent = snapshot(sheet)
         sendInfo()
+        startTimer()
         changed()
     end)
 end)

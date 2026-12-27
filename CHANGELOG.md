@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.26.0 (2026-12-27)
+
+### New
+
+- Reserve in chat while picks are open: `!reserve`, `!cancel`, `!myreserves`, `!reserves` and `!opt out`, in group chat or by whisper to the leader or master looter.
+- Give one player extra reserves in Manage picks.
+- **Lock picks** under Plan run stops players from taking back a pick. You can unlock one player.
+- Set up a run on one page: SR limit, doubles, locked picks, hidden names and a timer, then **Open picks to raid**.
+- Mark any item **Hard reserved** or **Disenchant** from the raid's loot list, sorted by boss. It works before there's a sheet.
+- Hard reserve or disenchant whole types, now including greens and blues, and give a reason that's posted with them.
+- **Usable only** stops players from reserving gear their class can't use.
+- Opening and closing picks tells the raid the limits and how to reserve.
+- After a pick by whisper, the reply says who else reserved the item.
+- See any raid's loot by boss, with or without a sheet.
+- Hard reserves get their own line in the instructions, the rules and each boss post, including the ones reserved by type.
+
+### Fixed
+
+- Someone who already won a reserved item is no longer called for the next copy.
+- Players using LootReserve can now pick on an Onyxia sheet.
+- Whispers, Post instructions, Swap and Remove work when LootReserve collected the picks on your computer. SideQuest takes them over.
+
 ## v0.25.0 (2026-12-27)
 
 ### New

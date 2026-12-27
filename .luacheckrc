@@ -313,6 +313,10 @@ files["tests/test_ui_recruiting.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
 
+files["tests/test_reserve_chat.lua"] = {
+    globals = { "WowStub", "SideQuestDB", "UnitIsGroupLeader", "C_Item" },
+}
+
 files["tests/test_loot_reserve.lua"] = {
     globals = { "WowStub", "SideQuestDB", "UnitIsGroupLeader", "C_Item" },
 }

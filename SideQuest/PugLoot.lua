@@ -288,7 +288,7 @@ function P.PostRules()
         if run.mode == "sr" then
             local sheet = SQ.SoftRes.ActiveSheet()
             if not sheet or sheet.code ~= run.sheet then return false, "Select the run's sheet on Reserves." end
-            message = message .. " " .. sheet.reserves .. " SR each. Hard reserves excluded."
+            message = message .. " " .. sheet.reserves .. " SR each."
             link = sheet.url
             -- The post invites whispers, so be ready for them. Each request still waits for the leader's yes.
             if not SQ.SoftRes.Listening() and not sheet.locked then
@@ -304,6 +304,9 @@ function P.PostRules()
     announce(both and #both <= 255 and both or message)
     if both and #both > 255 then announce("To reserve, you can also " .. whisper .. ".") end
     local extra = run.mode == "sr" and SQ.SoftRes.RulesText(SQ.SoftRes.ActiveSheet()) or ""
+    if run.mode == "sr" then
+        for _, line in ipairs(SQ.SoftRes.HardLines(SQ.SoftRes.ActiveSheet())) do announce(line) end
+    end
     if run.cheapTo then extra = extra .. (extra ~= "" and " " or "") .. "Greens and blues go to " .. run.cheapTo .. "." end
     if extra ~= "" then announce(extra) end
     return true
@@ -317,7 +320,10 @@ function P.SetCheapTo(character)
     if not member then return false, "Pick someone in your group." end
     if run.cheapTo ~= member.character then
         run.cheapTo = member.character
-        announce("Greens and blues go to " .. member.character .. ".")
+        local sheet = SQ.SoftRes.ActiveSheet()
+        local on, de = nil, nil
+        if run.mode == "sr" and sheet and sheet.code == run.sheet then on, de = SQ.SoftRes.KindOn(sheet, "cheap") end
+        announce("Greens and blues go to " .. member.character .. (on and SQ.SoftRes.Why(sheet, de and "de" or "hr") or "") .. ".")
     end
     changed()
     return true
@@ -329,6 +335,13 @@ function P.CheapSlots()
     if not run then return slots end
     if run.mode ~= "sr" or not sheet or sheet.code ~= run.sheet then sheet = nil end
     local drops = SQ.Loot.GetLootWindowItems()
+    -- Greens and blues kept for the group, or set for disenchant, are the very ones to hand over.
+    local function claimed(id)
+        if not sheet then return false end
+        if #SQ.SoftRes.Claims(sheet, id) > 0 then return true end
+        local fate, key = SQ.SoftRes.Fate(sheet, id)
+        return fate == "hr" and key ~= "cheap"
+    end
     for i = #drops, 1, -1 do
         local drop = drops[i]
         local link = SQ.Unsecret(drop.link)
@@ -337,7 +350,7 @@ function P.CheapSlots()
             or select(3, SQ.GetItemInfo(link)))
         local rolling = run.round and run.round.id == id
         if (quality == 2 or quality == 3) and not rolling
-            and not (sheet and (SQ.SoftRes.IsHard(sheet, id) or #SQ.SoftRes.Reservers(sheet, id) > 0)) then
+            and not claimed(id) then
             slots[#slots + 1] = { slot = drop.slot, id = id, link = link }
         end
     end
@@ -396,7 +409,10 @@ function P.CallHardReserve(id, slot)
     if not P.HardReserved(id) then return false, "This item is not hard reserved." end
     local link, message, missing = safeLink(id, slot)
     if not link then return false, message, missing end
-    if not announce(link .. " is hard reserved. No rolls on this one.", P.Run()) then
+    local sheet = SQ.SoftRes.ActiveSheet()
+    local fate = SQ.SoftRes.Fate(sheet, id)
+    if not announce(link .. (fate == "de" and " is for disenchant" or " is hard reserved") .. SQ.SoftRes.Why(sheet, fate)
+        .. ". No rolls on this one.", P.Run()) then
         return false, "Could not send the call. Check chat."
     end
     return true
@@ -408,7 +424,7 @@ local function sheetRules(round, run, members)
         if not sheet or sheet.code ~= run.sheet then return false, "Select the run's sheet on Reserves: " .. run.sheet end
         if SQ.SoftRes.IsHard(sheet, round.id) then return false, "Hard reserved. Do not roll this item." end
         local aliases = SideQuestDB.softres.aliases[sheet.code] or {}
-        for _, entry in ipairs(SQ.SoftRes.Reservers(sheet, round.id)) do
+        for _, entry in ipairs(SQ.SoftRes.Claims(sheet, round.id)) do
             round.restricted = true
             local member = R.Resolve(members, aliases[entry.character:lower()] or entry.character)
             if member then
@@ -851,6 +867,12 @@ function P.MarkDE(override)
     return true
 end
 
+-- Nobody else had a claim on it, so the roll says nothing worth posting.
+local function onlyReserver(run, round, key)
+    return run.mode == "sr" and round.restricted and round.missing == 0 and round.rules[key] ~= nil
+        and next(round.rules, next(round.rules)) == nil
+end
+
 function P.Runoff()
     local run = P.Run()
     local round = run and run.round
@@ -888,6 +910,7 @@ function P.Award(expected, give, override)
         winner.candidate = round.candidates and round.candidates[expected]
     elseif not winner or winner.character ~= expected then return false, "The result changed. Review the winner again." end
     local key = winner.character
+    local only = onlyReserver(run, round, key)
     if give then
         if not round.slot or not winner.candidate or SQ.Unsecret(GetLootSlotLink(round.slot)) ~= round.link
             or (round.source and SQ.Unsecret(GetLootSourceInfo(round.slot)) ~= round.source) then
@@ -900,10 +923,10 @@ function P.Award(expected, give, override)
         run.history[#run.history + 1] = { id = round.id, character = key, class = winner.class, spec = winner.spec,
             score = 0, given = true, at = now() }
         SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), character = key, at = now(),
-            detail = "Given by the leader" })
+            detail = only and "Only reserver" or "Given by the leader" })
         local copy = which(round)
         settle(run, round, key)
-        announce(round.link .. " goes to " .. key .. " · leader's choice" .. copy)
+        announce(round.link .. (only and " won by " .. key .. " · only reserver" or " goes to " .. key .. " · leader's choice") .. copy)
         changed()
         return true
     end
@@ -926,7 +949,7 @@ function P.Award(expected, give, override)
                 or round.msos and "MS roll " or "Roll ") .. score })
     local copy = which(round)
     settle(run, round, key)
-    announce(round.link .. " won by " .. key .. " · " .. result .. copy)
+    announce(round.link .. " won by " .. key .. " · " .. (only and "only reserver" or result) .. copy)
     changed()
     return true
 end

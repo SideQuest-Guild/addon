@@ -232,9 +232,9 @@ end
 
 local function reserveText(sheet, id)
     if not sheet then return end
-    if SQ.SoftRes.IsHard(sheet, id) then return "Hard reserved" end
+    if SQ.SoftRes.IsHard(sheet, id) then return SQ.SoftRes.HardLabel(sheet, id) end
     local names = {}
-    for _, p in ipairs(SQ.SoftRes.Reservers(sheet, id)) do
+    for _, p in ipairs(SQ.SoftRes.Claims(sheet, id)) do
         names[#names + 1] = UI.DisplayName(p.character) .. (p.count > 1 and (" x" .. p.count) or "")
     end
     return #names > 0 and ("SR: " .. table.concat(names, ", ")) or nil
@@ -281,7 +281,7 @@ local function quickAction(row, shortcut)
         if not ok then resolved[drop.slot] = nil end
     elseif row.action == "hr" then
         ok, message = P.CallHardReserve(row.id, drop.slot)
-        if ok then return fail("Told the group it is hard reserved.") end
+        if ok then return fail("Told the group there's no roll.") end
     elseif row.action == "review" then
         return showRolls()
     else
@@ -422,7 +422,9 @@ local function quickState(row, run, round, sheet)
     end
     if run.mode == "sr" then
         if not sheet or sheet.code ~= run.sheet then return nil, "Locked", "This run uses another sheet" end
-        if SQ.SoftRes.IsHard(sheet, row.id) then return "hr", "Call HR", reserved end
+        if SQ.SoftRes.IsHard(sheet, row.id) then
+            return "hr", SQ.SoftRes.Fate(sheet, row.id) == "de" and "Call DE" or "Call HR", reserved
+        end
         detail = reserved or "No SR · MS > OS"
     elseif reserved then
         detail = "Not used · " .. reserved

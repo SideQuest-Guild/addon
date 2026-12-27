@@ -458,7 +458,7 @@ C_Item = {
         return WowStub.items[id] ~= nil
     end,
     RequestLoadItemDataByID = function(id)
-        WowStub.items[id].requested = true
+        if WowStub.items[id] then WowStub.items[id].requested = true end
     end,
     GetItemInfoInstant = function(itemId)
         local item = WowStub.items and WowStub.items[itemId]
