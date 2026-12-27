@@ -4469,7 +4469,7 @@ local function buildPickManager(panel, summary)
                     ok, msg = sr.EditSlot(sheet, swap.entry, swap.slot, swap.id, item)
                 else
                     ok, msg = sr.ChangePick(sheet, item, player, false,
-                        self.request ~= nil and self.request.player == player)
+                        self.request ~= nil and self.request.player == player and "Approved whisper" or nil)
                 end
                 report(ok, msg)
                 if ok then
@@ -4552,6 +4552,233 @@ local function buildPickManager(panel, summary)
             or "No picks yet. Find an item above or turn on whispers.")
         for i = count + 1, #self.rows do self.rows[i]:Hide() end
         setScrollContentHeight(self.scroll, y)
+    end
+    return page
+end
+
+-- Everyone's page: the raid's loot by boss, with a button to reserve each item. The leader sets hard reserves here too.
+function reserveUI.picker(panel, summary)
+    local lr, sr = SideQuest.LootReserve, SideQuest.SoftRes
+    local page = sectionChamber(panel, "SideQuestReservePicker")
+    page:Hide()
+    local parent = page.inner
+    local function text(owner, size, color, point, x, y)
+        local fs = makeFontString(owner, FONT_BODY, size, color, "LEFT")
+        fs:SetPoint(point, x, y)
+        fs:SetWordWrap(false)
+        return fs
+    end
+    local back = createButton(parent, "quiet", "Back to sheet", 104, 23)
+    back:SetPoint("TOPLEFT", 14, -12)
+    back:SetScript("OnClick", function()
+        page:Hide()
+        summary:Show()
+        UI.RefreshReserves()
+    end)
+    page.open = createButton(parent, "primary", "", 150, 23)
+    page.open:SetPoint("TOPRIGHT", -14, -12)
+    page.pass = createButton(parent, "quiet", "", 118, 23)
+    page.pass:SetPoint("TOPRIGHT", -14, -43)
+    page.title = text(parent, 14, C.gold, "TOPLEFT", 132, -16)
+    page.title:SetPoint("TOPRIGHT", -176, -16)
+    page.search = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    page.search:SetSize(236, 22)
+    page.search:SetPoint("TOPLEFT", 14, -43)
+    page.search:SetAutoFocus(false)
+    skinEditBox(page.search, "Item name, ID or Shift-click link")
+    page.left = text(parent, 13, C.ink, "TOPLEFT", 262, -48)
+    page.left:SetPoint("TOPRIGHT", -140, -48)
+    page.status = text(parent, 13, C.mist, "TOPLEFT", 14, -76)
+    page.status:SetPoint("TOPRIGHT", -14, -76)
+    page.scroll, page.content = buildScroll(parent, -100)
+    fitListWidth(page.scroll, page.content)
+    page.rows = {}
+    page.empty = text(page.content, 13, C.mist, "TOPLEFT", 0, -6)
+    local function report(ok, message)
+        lr.note, lr.noteBad = message, not ok
+        page:Refresh()
+    end
+    page.open:SetScript("OnClick", function() report(lr.SetOpen(not lr.IsOpen())) end)
+    page.pass:SetScript("OnClick", function()
+        local view = lr.View()
+        local ok, message = lr.Pass(not view.out)
+        report(ok, message or view.out and "You're picking again." or "You're down as not reserving anything.")
+    end)
+    page.search:HookScript("OnTextChanged", function()
+        page.scroll:SetVerticalScroll(0)
+        page:Refresh()
+    end)
+    acceptItemLinks(page.search)
+
+    local function row(i)
+        local r = page.rows[i]
+        if r then return r end
+        r = CreateFrame("Frame", nil, page.content)
+        r:SetHeight(26)
+        r.heading = text(r, 13, C.goldHi, "LEFT", 0, 0)
+        r.item = reserveUI.itemButton(r, 10, 24)
+        r.item:SetPoint("TOPLEFT")
+        r.item:SetPoint("BOTTOMRIGHT", r, "BOTTOM", 0, 0)
+        r.icon = r.item:CreateTexture(nil, "ARTWORK")
+        r.icon:SetSize(20, 20)
+        r.icon:SetPoint("LEFT", 0, 0)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.name = text(r.item, 13, C.ink, "LEFT", 27, 0)
+        r.name:SetPoint("RIGHT")
+        r.who = text(r, 12, C.mist, "LEFT", 0, 0)
+        r.who:SetPoint("LEFT", r, "CENTER", 8, 0)
+        r.who:SetPoint("RIGHT", -188, 0)
+        r.pick = createButton(r, "quiet", "", 84, 22)
+        r.pick:SetPoint("RIGHT", -90, 0)
+        r.last = createButton(r, "quiet", "", 84, 22)
+        r.last:SetPoint("RIGHT")
+        page.rows[i] = r
+        return r
+    end
+
+    local function groups(view)
+        local out, listed = {}, {}
+        local mine = { name = "Your picks", items = {} }
+        for _, raid in ipairs(view.raids) do
+            for _, boss in ipairs(SideQuest.Data.RAID_DROPS[raid] or {}) do
+                out[#out + 1] = boss
+                for _, id in ipairs(boss.items) do listed[id] = true end
+            end
+        end
+        local other = {}
+        for id in pairs(view.custom) do if not listed[id] then other[#other + 1] = id end end
+        table.sort(other)
+        if #other > 0 then out[#out + 1] = { name = "Other items", items = other } end
+        local had = {}
+        for _, group in ipairs(out) do
+            for _, id in ipairs(group.items) do
+                if not had[id] and lr.Mine(view, id) > 0 then had[id] = true; table.insert(mine.items, id) end
+            end
+        end
+        if #mine.items > 0 then table.insert(out, 1, mine) end
+        return out
+    end
+
+    function page:Refresh()
+        local view = lr.View()
+        self.open:SetShown(view ~= nil and view.mine == true)
+        self.pass:SetShown(view ~= nil and (not view.mine or lr.IsOpen()))
+        self.empty:SetText(view and "" or "Nobody in your group has reserves open.")
+        if not view then
+            for _, r in ipairs(self.rows) do r:Hide() end
+            self.title:SetText("Pick items")
+            self.left:SetText("")
+            self.status:SetText("")
+            return
+        end
+        self.open.label:SetText(lr.IsOpen() and "Close picks" or "Open picks to raid")
+        self.pass.label:SetText(view.out and "Pick after all" or "No reserves for me")
+        self.title:SetText((view.raids[1] or "Raid") .. (view.mine and "  /  your sheet" or "  /  " .. displayName(view.host)))
+        self.left:SetText(view.locked and "Your picks are locked in" or string.format("%d of %d left%s", view.left, view.max,
+            view.multi > 1 and "  /  doubles allowed" or ""))
+        local waiting = view.total > 0 and view.missing > 0 and string.format("%d of %d still picking.", view.missing, view.total) or ""
+        setStateText(self.status, lr.note or (not view.accepting and (view.mine
+            and "Only you can pick until you open picks to the raid." or "Picks are closed.") or waiting ~= "" and waiting
+            or "Click Reserve on the items you want."), lr.note and lr.noteBad)
+        local query = self.search:GetText():match("^%s*(.-)%s*$")
+        local wanted = tonumber(query) or tonumber(query:match("item:(%d+)"))
+        local needle = not wanted and query:lower() or ""
+        local n, y, found = 0, 0, false
+        local function next_(height)
+            n = n + 1
+            local r = row(n)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -y)
+            r:SetPoint("TOPRIGHT", 0, -y)
+            r:Show()
+            y = y + height
+            return r
+        end
+        local function itemRow(id)
+            local r = next_(27)
+            r.heading:Hide()
+            r.item:Show()
+            local name, _, quality = SideQuest.GetItemInfo(id)
+            if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+            r.item.itemID, r.item.itemName = id, name
+            r.icon:SetTexture(select(5, C_Item.GetItemInfoInstant(id)))
+            r.name:SetText(name or SideQuest.ItemName(id))
+            r.name:SetTextColor(unpack(QUALITY_COLOR[quality] or C.ink))
+            local hard, mine, names, copies = view.hard(id), lr.Mine(view, id), {}, {}
+            for _, character in ipairs(view.names(id)) do
+                if not copies[character] then names[#names + 1] = character end
+                copies[character] = (copies[character] or 0) + 1
+            end
+            table.sort(names)
+            for i, character in ipairs(names) do
+                names[i] = displayName(character) .. (copies[character] > 1 and " x" .. copies[character] or "")
+            end
+            r.who:SetText(hard and "Hard reserved" or view.blind and (mine > 0 and "You" or "") or table.concat(names, ", "))
+            r.who:SetTextColor(unpack(hard and C.gold or mine > 0 and C.ink or C.mist))
+            local canPick = not hard and (view.accepting or view.mine) and not view.locked and not lr.Pending(id)
+            r.pick:SetShown(not hard)
+            r.pick.label:SetText(lr.Pending(id) and "..." or mine > 0 and view.multi > mine and "Again" or "Reserve")
+            r.pick:SetEnabled(canPick and view.left > 0 and mine < math.max(1, view.multi))
+            r.pick:SetScript("OnClick", function() report(lr.Pick(id)) end)
+            local hr = view.mine and mine == 0
+            r.last:SetShown(mine > 0 or hr == true)
+            r.last.label:SetText(mine > 0 and "Remove" or hard and "Remove HR" or "Hard res")
+            r.last:SetEnabled(mine == 0 or canPick)
+            r.last:SetScript("OnClick", function()
+                if mine > 0 then return report(lr.Unpick(id)) end
+                local item = view.sheet.items[id] or { id = id, name = name }
+                report(sr.ChangePick(view.sheet, item, nil, view.sheet.hard_reserves[id] == true))
+            end)
+        end
+        for _, group in ipairs(groups(view)) do
+            local show = {}
+            for _, id in ipairs(group.items) do
+                local name = SideQuest.GetItemInfo(id)
+                if wanted and id == wanted or not wanted and (needle == "" or name and name:lower():find(needle, 1, true)) then
+                    show[#show + 1] = id
+                end
+            end
+            if #show > 0 then
+                found = true
+                if n > 0 then y = y + 6 end
+                local r = next_(24)
+                r.heading:SetText(group.name)
+                r.heading:Show()
+                r.item:Hide()
+                r.who:SetText("")
+                r.pick:Hide()
+                r.last:Hide()
+                for _, id in ipairs(show) do itemRow(id) end
+            end
+        end
+        -- Something the loot list doesn't have, by link or ID. The host decides whether it counts.
+        if wanted and not found and SideQuest.GetItemInfo(wanted) then
+            itemRow(wanted)
+            found = true
+        end
+        self.empty:SetText(found and "" or query ~= "" and "Nothing in this raid matches. Try a link or an item ID."
+            or "This raid isn't in the loot list. Search by link or item ID.")
+        for i = n + 1, #self.rows do self.rows[i]:Hide() end
+        setScrollContentHeight(self.scroll, y)
+    end
+    page:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    page:HookScript("OnEvent", function()
+        if page.waiting or not page:IsVisible() then return end
+        page.waiting = true -- names arrive one by one: draw once for a batch
+        C_Timer.After(0.2, function()
+            page.waiting = false
+            if page:IsVisible() then page:Refresh() end
+        end)
+    end)
+    function page:Open()
+        lr.note = nil
+        self.search:SetText("")
+        self.search:ClearFocus()
+        summary:Hide()
+        panel.manager:Hide()
+        panel.history:Hide()
+        self:Show()
+        self:Refresh()
     end
     return page
 end
@@ -5009,6 +5236,12 @@ function UI.BuildReservesPanel(body)
     panel.chamber = chamber
     panel.manager = buildPickManager(panel, chamber)
     panel.history = buildSheetHistory(panel, chamber)
+    panel.picker = reserveUI.picker(panel, chamber)
+    chamber.pickBtn = createButton(chamber.inner, "primary", "Pick items", 92, 23)
+    chamber.pickBtn:SetScript("OnClick", function()
+        pending, replacement = nil, nil
+        panel.picker:Open()
+    end)
     chamber.historyBtn:SetScript("OnClick", function()
         pending, replacement = nil, nil
         chamber:Hide()
@@ -5034,6 +5267,7 @@ function UI.BuildReservesPanel(body)
         { "rollNames", "Name reservers when opening a roll", true },
         { "rollPopup", "Show the roll window when your group's leader calls a roll", true },
         { "lookup", "Reply to !sr and !softres with the sender's picks while whispers are on", true },
+        { "openPicker", "Open the pick window when your group's leader opens reserves", true },
     }) do
         local box = createCheckbox(chamber.options, 17)
         box:SetPoint("TOPLEFT", 0, -28 * (i - 1))
@@ -5089,6 +5323,19 @@ function UI.RefreshReserves()
         panel.history:Refresh()
         return
     end
+    if panel.picker:IsShown() then
+        panel.picker:Refresh()
+        return
+    end
+    -- A leader edits everyone's picks; everyone else only has their own to pick.
+    local leads = SideQuest.PugRoster.CanRunLoot() or not IsInGroup()
+    local canPick = SideQuest.LootReserve.View() ~= nil
+    chamber.pickBtn:SetShown(canPick)
+    chamber.pickBtn:ClearAllPoints()
+    chamber.manage:SetShown(leads or not canPick)
+    if chamber.manage:IsShown() then chamber.pickBtn:SetPoint("RIGHT", chamber.manage, "LEFT", -6, 0)
+    else chamber.pickBtn:SetPoint("RIGHT", chamber.planBtn, "LEFT", -6, 0) end
+    chamber.headerText:SetPoint("TOPRIGHT", canPick and -498 or -400, -13)
 
     if chamber.sheet ~= sheet then
         chamber.sheet, chamber.planning, chamber.editing = sheet, false, false
@@ -8158,6 +8405,17 @@ SideQuest.On("SQ_OPEN_SOFTRES", function(raidID)
     end
 end)
 
+-- /sq sr pick, and by itself when the group's leader opens picks.
+SideQuest.On("SQ_RESERVES_OPENED", function(auto)
+    if auto and SideQuestDB.softres.openPicker == false then return end
+    SideQuest.WhenOutOfCombat(function()
+        UI.Show()
+        if not UI.main or not UI.main:IsShown() then return end
+        UI.ShowTab("Reserves")
+        UI.panels.Reserves.picker:Open()
+    end)
+end)
+
 SideQuest.On("SQ_VIEW_AS_CHANGED", function()
     UI.RefreshViewAs()
 end)
@@ -8183,6 +8441,7 @@ local function refreshOpenReserves()
     if UI.activeTab == "Reserves" then UI.RefreshReserves() end
 end
 SideQuest.On("SQ_SOFTRES_CHANGED", refreshOpenReserves)
+SideQuest.On("SQ_RESERVES_CHANGED", refreshOpenReserves)
 SideQuest.On("PARTY_LOOT_METHOD_CHANGED", refreshOpenReserves)
 SideQuest.On("GROUP_ROSTER_UPDATE", refreshOpenReserves)
 

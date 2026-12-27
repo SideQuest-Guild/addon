@@ -1615,6 +1615,22 @@ for _, view in ipairs(VIEWS) do
     end
     emit(view.name, UI.main, 860, 560, 1)
     emit(view.name .. "-064", UI.main, 860, 560, 0.64)
+    if view.name == "reserves" then
+        for _, boss in ipairs(SideQuest.Data.RAID_DROPS["Hyjal Summit"]) do
+            for i, id in ipairs(boss.items) do
+                WowStub.items[id] = WowStub.items[id] or { name = "Demo " .. boss.name .. " drop " .. i, quality = i % 3 == 0 and 3 or 4 }
+            end
+        end
+        WowStub.SetUnit("raid1", WowStub.units.player)
+        SideQuest.LootReserve.SetOpen(true)
+        SideQuest.LootReserve.Pick(278203)
+        SideQuest.SoftRes.ChangePick(SideQuest.SoftRes.ActiveSheet(), { id = 278204 })
+        SideQuest.Fire("SQ_RESERVES_OPENED")
+        emit("reserves-pick", UI.main, 860, 560, 1)
+        SideQuest.LootReserve.Reset()
+        UI.panels.Reserves.picker:Hide()
+        UI.panels.Reserves.chamber:Show()
+    end
     if view.name == "pug-loot" or view.name == "pug-rules" or view.name == "pug-split" then
         SideQuest.PugLoot.Cancel()
         SideQuest.PugLoot.End()

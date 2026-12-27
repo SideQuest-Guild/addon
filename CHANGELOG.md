@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.25.0 (2026-12-27)
+
+### New
+
+- **Pick items** under Reserves: click to soft reserve from the raid's loot list. Leaders open and close picks for the whole raid and set hard reserves in the same window.
+- Works with the LootReserve addon. Its users can pick on a SideQuest leader's sheet, and SideQuest users can pick when the leader runs LootReserve.
+
 ## v0.24.0 (2026-12-24)
 
 ### New

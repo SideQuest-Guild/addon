@@ -559,7 +559,7 @@ return function(h)
         h.assertEq(sr.History()[1].text, "Loot run ended")
 
         local sheet = sr.ActiveSheet()
-        assert(sr.ChangePick(sheet, { id = 278202, name = "Dreampiercer" }, "Leader-Of", false, true))
+        assert(sr.ChangePick(sheet, { id = 278202, name = "Dreampiercer" }, "Leader-Of", false, "Approved whisper"))
         h.assertEq(sr.History()[1].text, "Approved whisper. Leader Of: added Dreampiercer")
         sr.ConfirmAlias("testwing", "Leeder", "Leader-Of")
         h.assertEq(sr.History()[1].text, "Matched sheet name Leeder to Leader Of")

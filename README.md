@@ -150,6 +150,21 @@ After edits, click **Copy for addon** again on the same SideQuest sheet. Paste i
 and click **Import / Update**. This replaces the saved picks for that sheet. A roll already in progress keeps
 its original rules. The next roll uses the new picks.
 
+### Pick in game
+
+**Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`) and click **Open picks to raid**. Everyone in the
+group picks from the raid's loot list, and each pick goes straight onto your sheet if it fits the SR limit and isn't
+hard reserved. **Hard res** beside an item takes it off the list for everyone. **Close picks** stops changes. Picks
+stay open through a `/reload`, and close when you switch sheets, leave the group or hand over the lead.
+
+**Players:** the window opens by itself when your leader opens picks. Click **Reserve** or **Remove**, or **No
+reserves for me** so the leader stops waiting. To stop it opening by itself, use **Reserves → Options**.
+
+**[LootReserve](https://www.curseforge.com/wow/addons/lootreserve) works too, both ways.** Players who have that addon
+instead of SideQuest get your open picks in LootReserve's own window. If the leader runs LootReserve, you can still
+pick in SideQuest, and the raid's picks are saved as a sheet, so tooltips, drop calls and PUG Loot use them. Those
+picks are changed in LootReserve until its session ends.
+
 **No website needed:** open `/sq sr` → **Manage picks** as leader or master looter. Use the active sheet,
 or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
 its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon. Click **Post instructions** to turn
@@ -395,6 +410,7 @@ it, Delete). Your guild rank needs the right to add guild events.
 | `/sq` | everyone | Opens or closes the window. |
 | `/sq standby` | everyone | Asks to be on standby tonight. Officers in the raid add themselves. |
 | `/sq sr` | everyone | Opens **Raids → Reserves**. |
+| `/sq sr pick` | everyone | Opens **Pick items**. |
 | `/sq sr <SQS1: string>` | everyone | Imports a pasted soft reserve sheet and opens Reserves. |
 | `/sq record` | officers | Starts or stops recording the raid you're in, same as the Raid Night tab's button. |
 | `/sq recap` | everyone | Opens the pull recap window from SideQuest Companion, with lines you can tick and post to raid chat. |

@@ -65,7 +65,7 @@ read_globals = {
     "C_SkillInfo", "C_SpecializationInfo", "C_Spell", "C_SpellBook", "C_QuestLog",
     "C_Container", "GetAverageItemLevel",
     -- minimap button (LibDBIcon-1.0 through LibStub)
-    "LibStub",
+    "LibStub", "LE_PARTY_CATEGORY_INSTANCE",
     -- options panel (Settings API)
     "Settings", "SettingsPanel", "MinimalSliderWithSteppersMixin",
     -- optional third-party price hints (Market.SuggestPrice), never required
@@ -89,6 +89,7 @@ exclude_files = {
     "SideQuest/Libs/CallbackHandler-1.0/",
     "SideQuest/Libs/LibDataBroker-1.1/",
     "SideQuest/Libs/LibDBIcon-1.0/",
+    "SideQuest/Libs/LibDeflate/",
 }
 
 -- Test files additionally define/read the WoW API stub and its control table.
@@ -310,6 +311,10 @@ files["tests/test_recruiting.lua"] = {
 
 files["tests/test_ui_recruiting.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
+}
+
+files["tests/test_loot_reserve.lua"] = {
+    globals = { "WowStub", "SideQuestDB", "UnitIsGroupLeader", "C_Item" },
 }
 
 files["tests/test_softres.lua"] = {

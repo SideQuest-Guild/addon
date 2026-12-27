@@ -415,6 +415,53 @@ function SoftRes.Sheets()
     return SideQuestDB.softres.sheets
 end
 
+local MIRROR = "local-lr-"
+--- Keeps someone else's open picks (LootReserve.lua) as a local sheet, so tooltips, drop calls and PUG Loot use them.
+-- There is only ever one: a new session replaces the last. It opens by itself unless you're on a sheet from today.
+function SoftRes.Mirror(m)
+    local db, code, classes = SideQuestDB.softres, MIRROR .. m.start, {}
+    for _, member in ipairs(SideQuest.PugRoster.Members()) do classes[member.character] = member.class end
+    local entries, hard = {}, {}
+    for i, e in ipairs(m.entries) do entries[i] = { name = e.character, class = classes[e.character], items = e.items } end
+    for id in pairs(m.hard) do hard[#hard + 1] = id end
+    table.sort(hard)
+    local sheet = buildSheet({ v = 1, code = code, raid = m.raid, title = (m.raid or "Raid") .. " reserves",
+        size = GetNumGroupMembers(), reserves = m.reserves, allow_double = m.allow_double, hard_reserves = hard,
+        entries = entries })
+    sheet.live, sheet.host = true, m.host
+    local new = true
+    for i = #db.sheets, 1, -1 do
+        if db.sheets[i].code:sub(1, #MIRROR) == MIRROR then
+            local old = table.remove(db.sheets, i)
+            if old.code == code then
+                new, sheet.route, sheet.revision, sheet.imported_at = false, old.route, (old.revision or 1) + 1, old.imported_at
+            end
+        end
+    end
+    table.insert(db.sheets, 1, sheet)
+    lastState[sheet] = copy(sheet)
+    trimSheets()
+    local active = SoftRes.ActiveSheet()
+    if new and (not active or active.ended_at or now() - (active.imported_at or 0) > 12 * 3600) then
+        db.active = code
+        SideQuest.Fire("SQ_SOFTRES_IMPORTED", sheet)
+    else
+        if new then SideQuest.Print("The raid's picks are saved as a sheet. Open it under Reserves > History > Sheets.") end
+        SideQuest.Fire("SQ_SOFTRES_CHANGED")
+    end
+end
+
+--- The session is over: its sheet stays, and can be edited and used for loot like any local one.
+function SoftRes.EndMirror()
+    for _, sheet in ipairs(SideQuestDB.softres.sheets) do
+        if sheet.live then
+            sheet.live = nil
+            SideQuest.Fire("SQ_SOFTRES_CHANGED")
+        end
+    end
+end
+SideQuest.On("SQ_READY", function() SoftRes.EndMirror() end)
+
 function SoftRes.ActiveSheet()
     local db = SideQuestDB.softres
     if not db or not db.active then
@@ -1374,6 +1421,7 @@ end
 function SoftRes.SetListening(on)
     if on then
         if not SoftRes.ActiveSheet() then return false, "Start or import a sheet first." end
+        if SoftRes.ActiveSheet().live then return false, "These picks are collected in LootReserve." end
         if not IsInGroup() or not SideQuest.PugRoster.CanRunLoot() then return false, "Lead a group or be its master looter." end
     end
     listening = on and SoftRes.ActiveSheet() or nil
@@ -1424,7 +1472,7 @@ end
 function SoftRes.Approve(request)
     local sheet, id = SoftRes.ActiveSheet(), tonumber(request.query)
     if not sheet or not id then return false, "Choose the item for this request first." end
-    local ok, message = SoftRes.ChangePick(sheet, { id = id, name = requestName(sheet, id) }, request.player, false, true)
+    local ok, message = SoftRes.ChangePick(sheet, { id = id, name = requestName(sheet, id) }, request.player, false, "Approved whisper")
     if not ok then return false, message end
     SoftRes.Dismiss(request)
     SideQuest.SendWhisper(request.player, "Your soft reserve is in: " .. requestName(sheet, id) .. ".")
@@ -1535,6 +1583,7 @@ end
 local function canEditPick(sheet, item)
     if not sheet or sheet ~= SoftRes.ActiveSheet() then return false, "Select the current sheet first." end
     if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can edit picks." end
+    if sheet.live then return false, "These picks are collected in LootReserve. Change them there." end
     local run = SideQuest.PugLoot.Run()
     if run and run.sheet and run.sheet ~= sheet.code then return false, "Select the run's sheet first." end
     if run and run.round then return false, "Finish the current roll first." end
@@ -1591,8 +1640,33 @@ function SoftRes.EditSlot(sheet, entry, slot, previous, item)
     return false, "This pick changed. Select it again."
 end
 
--- A nil player denotes an HR. Removing one SR never removes another copy.
-function SoftRes.ChangePick(sheet, item, player, remove, whispered)
+--- `character`'s entry on the sheet, through confirmed names, and whether more than one matches.
+function SoftRes.EntryFor(sheet, character)
+    local members = SideQuest.PugRoster.Members()
+    local member = SideQuest.PugRoster.Resolve(members, character)
+    if not member then return end
+    local aliases, found = SideQuestDB.softres.aliases[sheet.code] or {}, nil
+    for _, entry in ipairs(sheet.entries) do
+        if SideQuest.PugRoster.Resolve(members, aliases[entry.character:lower()] or entry.character) == member then
+            if found then return found, true end
+            found = entry
+        end
+    end
+    return found
+end
+
+--- { [character] = entry } for the group members on the sheet.
+function SoftRes.EntriesByMember(sheet)
+    local members, aliases, out = SideQuest.PugRoster.Members(), SideQuestDB.softres.aliases[sheet.code] or {}, {}
+    for _, entry in ipairs(sheet.entries) do
+        local member = SideQuest.PugRoster.Resolve(members, aliases[entry.character:lower()] or entry.character)
+        if member and not out[member.character] then out[member.character] = entry end
+    end
+    return out
+end
+
+-- A nil player denotes an HR. Removing one SR never removes another copy. `label` heads the history line.
+function SoftRes.ChangePick(sheet, item, player, remove, label)
     local ok, message = canEditPick(sheet, not remove and item or nil)
     if not ok then return false, message end
     local id = item.id
@@ -1614,14 +1688,8 @@ function SoftRes.ChangePick(sheet, item, player, remove, whispered)
         local members = SideQuest.PugRoster.Members()
         local member = SideQuest.PugRoster.Resolve(members, player)
         if not member then return false, "Enter a unique name from your group." end
-        local aliases = SideQuestDB.softres.aliases[sheet.code] or {}
-        local existing
-        for _, entry in ipairs(sheet.entries) do
-            if SideQuest.PugRoster.Resolve(members, aliases[entry.character:lower()] or entry.character) == member then
-                if existing then return false, "Multiple entries match this player. Resolve the duplicate first." end
-                existing = entry
-            end
-        end
+        local existing, twice = SoftRes.EntryFor(sheet, player)
+        if twice then return false, "Multiple entries match this player. Resolve the duplicate first." end
         ok, message = canReserve(sheet, existing, id)
         if not ok then return false, message end
         local limit = SoftRes.PickLimit(sheet, existing)
@@ -1636,7 +1704,7 @@ function SoftRes.ChangePick(sheet, item, player, remove, whispered)
         end
         existing.items[#existing.items + 1] = id
     end
-    commitPick(sheet, item, whispered and "Approved whisper" or nil)
+    commitPick(sheet, item, label)
     return true, (remove and "Removed " or "Added ") .. (player and "SR for " .. player or "HR") .. ": " .. (item.name or SideQuest.ItemName(id))
 end
 
@@ -1653,6 +1721,10 @@ function SoftRes.WhisperText(sheet)
     local whispers = SoftRes.Listening() and sheet == SoftRes.ActiveSheet()
     -- A sheet started in game has no page until the /reload that sends it.
     local url = not (sheet.create and not sheet.sent) and sheet.url or nil
+    if SideQuest.LootReserve.IsOpen() and sheet == SoftRes.ActiveSheet() then
+        return string.format("Soft reserves, up to %d each: pick in the SideQuest or LootReserve addon%s%s.", n,
+            url and ", or at " .. url or "", whispers and ", or whisper me !sr [item link]" or "")
+    end
     if url and whispers then
         return string.format("Soft reserves, up to %d each: pick yours at %s or whisper me !sr [item link], one link per pick.",
             n, url)
@@ -1941,6 +2013,10 @@ end
 SideQuest.RegisterSlash("sr", function(rest)
     rest = (rest or ""):match("^%s*(.-)%s*$")
     local boss = rest:match("^boss%s+(.+)$")
+    if rest == "pick" then
+        SideQuest.Fire("SQ_RESERVES_OPENED")
+        return
+    end
     if rest == "next" or boss then
         local ok, reason = SoftRes.PostBoss(boss)
         if not ok then SideQuest.Print(reason) end
@@ -1955,6 +2031,6 @@ SideQuest.RegisterSlash("sr", function(rest)
         SideQuest.Print("Soft reserves imported.")
         SideQuest.Fire("SQ_OPEN_SOFTRES")
     end
-end, "sr - open Reserves, or paste a Softres.it raid link or SQS1: sheet")
+end, "sr - open Reserves, or paste a Softres.it raid link or SQS1: sheet; sr pick - pick your items")
 
 return SoftRes
