@@ -1951,6 +1951,11 @@ local function requestName(sheet, id)
     return (item and item.name or SideQuest.ItemName(id)):gsub("[|%c]", "")
 end
 
+--- What an approved player hears.
+function SoftRes.ApproveText(request)
+    return "Your soft reserve is in: " .. requestName(SoftRes.ActiveSheet(), tonumber(request.query)) .. "."
+end
+
 --- Adds a whispered request to the sheet and tells the player. A request that can't be added stays in the list.
 function SoftRes.Approve(request)
     local sheet, id = SoftRes.ActiveSheet(), tonumber(request.query)
@@ -1958,18 +1963,23 @@ function SoftRes.Approve(request)
     local ok, message = SoftRes.ChangePick(sheet, { id = id, name = requestName(sheet, id) }, request.player, false, "Approved whisper")
     if not ok then return false, message end
     SoftRes.Dismiss(request)
-    SideQuest.SendWhisper(request.player, "Your soft reserve is in: " .. requestName(sheet, id) .. ".")
+    SideQuest.SendWhisper(request.player, SoftRes.ApproveText(request))
     return true, message
+end
+
+--- What a denied player hears, and the item's name.
+function SoftRes.DenyText(request, reason)
+    local id = tonumber(request.query)
+    local name = id and requestName(SoftRes.ActiveSheet(), id) or request.query
+    reason = (reason or ""):gsub("[|%c]", ""):match("^%s*(.-)%s*$")
+    return ("Your soft reserve for " .. name .. " was not added" .. (reason ~= "" and ": " .. reason or ".")):sub(1, 255), name
 end
 
 --- Drops a whispered request and tells the player, with the leader's reason when there is one.
 function SoftRes.Deny(request, reason)
-    local id = tonumber(request.query)
-    local name = id and requestName(SoftRes.ActiveSheet(), id) or request.query
-    reason = (reason or ""):gsub("[|%c]", ""):match("^%s*(.-)%s*$")
+    local text, name = SoftRes.DenyText(request, reason)
     SoftRes.Dismiss(request)
-    SideQuest.SendWhisper(request.player, ("Your soft reserve for " .. name .. " was not added"
-        .. (reason ~= "" and ": " .. reason or ".")):sub(1, 255))
+    SideQuest.SendWhisper(request.player, text)
     return true, "Denied " .. name .. " for " .. request.player .. " and let them know."
 end
 
@@ -2213,17 +2223,38 @@ function SoftRes.CycleItem(sheet, item)
     return true, "For disenchant: " .. (item.name or SideQuest.ItemName(id))
 end
 
+--- The Discord invite to post: the sheet's own, else the one saved under PUG Loot > Rules.
+function SoftRes.Discord(sheet)
+    return sheet and sheet.discord or SideQuestDB.softres.discord
+end
+
+--- Saves an invite for every run, in any form Discord hands out. Empty clears it.
+function SoftRes.SetDiscord(text)
+    local path = (text or ""):match("^%s*(.-)%s*$"):gsub("^[Hh][Tt][Tt][Pp][Ss]?://", ""):gsub("^www%.", "")
+    if path == "" then
+        SideQuestDB.softres.discord = nil
+        return true
+    end
+    local host, rest = path:match("^([^/]+)/(.+)$")
+    host = host and host:lower()
+    local code = host == "discord.gg" and rest:match("^([%w_-]+)/?$") or host == "discord.gg" and rest:match("^([%w_-]+)/?%?")
+        or (host == "discord.com" or host == "discordapp.com") and (rest:match("^invite/([%w_-]+)/?$") or rest:match("^invite/([%w_-]+)/?%?"))
+    if not code or #code > 64 then return false, "Paste a Discord invite, like https://discord.gg/abc123." end
+    SideQuestDB.softres.discord = "https://discord.gg/" .. code
+    return true
+end
+
 --------------------------------------------------------------------------
 -- Whisper text
 --------------------------------------------------------------------------
 
 --- The message a "Whisper" button sends: the sheet's URL plus the raid
 -- and how many items can be reserved, so a missing/mistyped player can
--- fix their own entry without the leader typing anything.
-function SoftRes.WhisperText(sheet)
+-- fix their own entry without the leader typing anything. `asIfOn` writes it as if whispers were already on.
+function SoftRes.WhisperText(sheet, asIfOn)
     local n = SoftRes.PickLimit(sheet)
     if n == 0 then return "The raid has started, so late joiners have no soft reserves. Roll MS > OS on unreserved items." end
-    local whispers = SoftRes.Listening() and sheet == SoftRes.ActiveSheet()
+    local whispers = asIfOn or SoftRes.Listening() and sheet == SoftRes.ActiveSheet()
     -- A sheet started in game has no page until the /reload that sends it.
     local url = not (sheet.create and not sheet.sent) and sheet.url or nil
     if SideQuest.LootReserve.IsOpen() and sheet == SoftRes.ActiveSheet() then
@@ -2239,8 +2270,9 @@ function SoftRes.WhisperText(sheet)
     end
     local text = string.format("Soft reserves for %s -- reserve up to %d item%s: %s",
         sheet.raid or sheet.title or "the raid", n, n == 1 and "" or "s", sheet.url or "")
-    if sheet.discord then
-        text = text .. " -- Discord: " .. sheet.discord
+    local discord = SoftRes.Discord(sheet)
+    if discord then
+        text = text .. " -- Discord: " .. discord
     end
     return text
 end
@@ -2280,6 +2312,18 @@ local function raidChannel()
     return nil
 end
 
+local function warnChannel()
+    local channel = raidChannel()
+    return channel == "RAID" and (SideQuest.IsGroupLeader() or UnitIsGroupAssistant("player")) and "RAID_WARNING" or channel
+end
+
+--- Where a post goes, for its preview: a channel, or nil and why it can't be sent.
+function SoftRes.PostChannel(warn)
+    local channel = warn and warnChannel() or raidChannel()
+    if not channel then return nil, "Join a party or raid first." end
+    return channel
+end
+
 -- Only client-provided links may carry chat markup. Never split a link, name
 -- or UTF-8 character across the game's 255-byte message boundary.
 local function chatText(text)
@@ -2308,9 +2352,7 @@ local function postLines(lines, warn)
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     for i, line in ipairs(lines) do
         if i == 1 then
-            local first = warn and channel == "RAID" and (SideQuest.IsGroupLeader() or UnitIsGroupAssistant("player"))
-                and "RAID_WARNING" or channel
-            local ok, sent = pcall(send, line, first)
+            local ok, sent = pcall(send, line, warn and warnChannel() or channel)
             if not ok or sent == false then return false, "Could not post. Check group chat." end
         else
             C_Timer.After((i - 1) * 0.6, function() if raidChannel() == channel then pcall(send, line, channel) end end)
@@ -2366,14 +2408,15 @@ end
 
 SoftRes.Post = postLines
 
---- What the group hears when picks open: the limits, how to reserve and how to look.
-function SoftRes.OpenLines(sheet, again)
-    local n, left = SoftRes.PickLimit(sheet), SideQuest.LootReserve.Remaining()
+--- What the group hears when picks open: the limits, how to reserve and how to look. `left` is the seconds until they close.
+function SoftRes.OpenLines(sheet, again, left)
+    local n = SoftRes.PickLimit(sheet)
+    left = left or SideQuest.LootReserve.Remaining() -- 0: no timer
     local url = not (sheet.create and not sheet.sent) and sheet.url or nil
     return {
         "Soft reserves are open" .. (again and " again" or "") .. (sheet.raid and " for " .. chatText(sheet.raid) or "") .. ": " .. n .. " each"
             .. (sheet.allow_double and n > 1 and ", up to " .. math.min(n, SoftRes.CopyLimit(sheet)) .. " on the same item" or n > 1 and ", one per item" or "") .. "."
-            .. (left and " Closes in " .. SoftRes.Clock(left) .. "." or ""),
+            .. (left and left > 0 and " Closes in " .. SoftRes.Clock(left) .. "." or ""),
         "To reserve: use the SideQuest or LootReserve addon, or whisper me !reserve [item]." .. (url and " Or " .. url or ""),
         sheet.blind and "Picks are hidden from each other. To see yours: !myreserves"
             or "To see reserves: !myreserves or !reserves [item]." .. (sheet.keep and "" or " To undo one: !cancel [item]."),
@@ -2385,21 +2428,30 @@ function SoftRes.Clock(seconds)
     return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
 end
 
+--- The lines PostLinks sends. A preview says how things will be by then: `opening` for picks about to open, closing after
+--- `seconds`, or `asIfOn` for whispers about to be turned on.
+function SoftRes.LinkLines(sheet, again, opening, seconds, asIfOn)
+    local open = opening or SideQuest.LootReserve.IsOpen() and sheet == SoftRes.ActiveSheet()
+    local lines = open and SoftRes.OpenLines(sheet, again, opening and (seconds or 0)) or { SoftRes.WhisperText(sheet, asIfOn) }
+    for _, line in ipairs(SoftRes.HardLines(sheet)) do lines[#lines + 1] = line end
+    local rules = SoftRes.RulesText(sheet)
+    if rules ~= "" then lines[#lines + 1] = rules end
+    -- The sheet link's own line already carries it when it fits.
+    local discord = SoftRes.Discord(sheet)
+    if discord and not lines[1]:find(discord, 1, true) then lines[#lines + 1] = "Discord: " .. discord end
+    return lines, open
+end
+
 --- Post the sheet link (and the Discord invite) to raid or party chat, for
 -- the Reserves tab's "Post to raid" button. Returns false outside a group.
 -- The hard reserves and the leader's other rules follow on their own lines.
 function SoftRes.PostLinks(sheet, again)
     if not sheet then return false end
-    local open = SideQuest.LootReserve.IsOpen() and sheet == SoftRes.ActiveSheet()
-    local lines, rules = open and SoftRes.OpenLines(sheet, again) or { SoftRes.WhisperText(sheet) }, SoftRes.RulesText(sheet)
-    for _, line in ipairs(SoftRes.HardLines(sheet)) do lines[#lines + 1] = line end
-    if rules ~= "" then lines[#lines + 1] = rules end
-    return (postLines(lines, open))
+    return (postLines(SoftRes.LinkLines(sheet, again)))
 end
 
---- Posts loot rows to group chat, oldest first.
-function SoftRes.PostLoot(rows)
-    if #rows == 0 then return false, "Nothing to post." end
+--- Loot rows as group chat lines, oldest first.
+function SoftRes.LootLines(rows)
     local parts = {}
     for i = #rows, 1, -1 do
         local row = rows[i]
@@ -2409,12 +2461,36 @@ function SoftRes.PostLoot(rows)
             or row.kind == "dropped" and " not handed out" or " " .. who)
             .. (row.kind == "award" and row.detail and " (" .. chatText(row.detail) .. ")" or "")
     end
-    local ok, message = postLines(packLines("Loot: ", parts, ", "))
+    return packLines("Loot: ", parts, ", ")
+end
+
+--- What's in the open loot window as group chat lines, best quality first. `loot` is { link, quality }.
+function SoftRes.DropLines(loot)
+    local order, seen = {}, {}
+    for i, drop in ipairs(loot) do
+        local row = seen[drop.link]
+        if row then row.count = row.count + 1
+        else
+            row = { link = drop.link, quality = drop.quality or 0, count = 1, at = i }
+            seen[drop.link], order[#order + 1] = row, row
+        end
+    end
+    table.sort(order, function(a, b)
+        if a.quality ~= b.quality then return a.quality > b.quality end
+        return a.at < b.at
+    end)
+    for i, row in ipairs(order) do order[i] = row.link .. (row.count > 1 and " x" .. row.count or "") end
+    return packLines("Loot: ", order, ", ")
+end
+
+function SoftRes.PostLoot(rows)
+    if #rows == 0 then return false, "Nothing to post." end
+    local ok, message = postLines(SoftRes.LootLines(rows))
     return ok, ok and ("Posted " .. #rows .. (#rows == 1 and " drop" or " drops") .. " to group chat.") or message
 end
 
---- Posts the bosses still planned, in order, and the ones being skipped.
-function SoftRes.PostPlan(sheet)
+--- The bosses still planned, in order, and the ones being skipped, as group chat lines. Or nil and why not.
+function SoftRes.PlanLines(sheet)
     local parts, skipped = {}, {}
     for _, group in ipairs(SoftRes.BossGroups(sheet, true)) do
         if group.boss then
@@ -2423,11 +2499,17 @@ function SoftRes.PostPlan(sheet)
             elseif not group.down then parts[#parts + 1] = (#parts + 1) .. ". " .. name end
         end
     end
-    if #parts == 0 then return false, "No planned bosses left to post." end
+    if #parts == 0 then return nil, "No planned bosses left to post." end
     local lines = packLines("Boss order: ", parts, "  ")
     if #skipped > 0 then
         for _, line in ipairs(packLines("Not planned: ", skipped, ", ")) do lines[#lines + 1] = line end
     end
+    return lines
+end
+
+function SoftRes.PostPlan(sheet)
+    local lines, reason = SoftRes.PlanLines(sheet)
+    if not lines then return false, reason end
     local ok, message = postLines(lines)
     return ok, ok and "Posted the boss order." or message
 end
@@ -2485,13 +2567,14 @@ local function pullLines(sheet, group)
     return lines
 end
 
-function SoftRes.PostBoss(name)
+--- One boss's reserves as group chat lines, the next boss without a name. Or nil and why they can't be posted.
+function SoftRes.BossLines(name)
     local sheet, channel = SoftRes.ActiveSheet(), raidChannel()
-    if not sheet then return false, "Choose a reserve sheet first." end
-    if not channel then return false, "Join a party or raid first." end
-    if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can post reserves." end
+    if not sheet then return nil, "Choose a reserve sheet first." end
+    if not channel then return nil, "Join a party or raid first." end
+    if not SideQuest.PugRoster.CanRunLoot() then return nil, "Only the leader or master looter can post reserves." end
     local run = SideQuest.PugLoot.Run()
-    if run and run.sheet and run.sheet ~= sheet.code then return false, "Select the run's sheet on Reserves." end
+    if run and run.sheet and run.sheet ~= sheet.code then return nil, "Select the run's sheet on Reserves." end
     local group
     for _, g in ipairs(SoftRes.BossGroups(sheet, true)) do
         if g.boss and not g.hidden and not g.down and (not name or g.name:lower() == name:lower()) then
@@ -2499,12 +2582,18 @@ function SoftRes.PostBoss(name)
             break
         end
     end
-    if not group then return false, "No matching boss left. Check Plan run." end
-    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if not group then return nil, "No matching boss left. Check Plan run." end
     local lines = pullLines(sheet, group)
     for _, line in ipairs(lines) do
-        if #line > 255 then return false, "A reserve is too long to post. Check the sheet." end
+        if #line > 255 then return nil, "A reserve is too long to post. Check the sheet." end
     end
+    return lines
+end
+
+function SoftRes.PostBoss(name)
+    local lines, reason = SoftRes.BossLines(name)
+    if not lines then return false, reason end
+    local send, channel = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage, raidChannel()
     for _, line in ipairs(lines) do
         local ok, sent = pcall(send, line, channel)
         if not ok or sent == false then return false, "Could not post reserves. Check group chat." end

@@ -381,17 +381,27 @@ local function startTimer()
     end)
 end
 
+local function closedText()
+    local waiting, raid = host.sent and host.sent.missing or 0, hostSheet().raid
+    return "Soft reserves are closed" .. (raid and " for " .. raid or "") .. ". No more picks or changes."
+        .. (waiting > 0 and " " .. waiting .. (waiting == 1 and " player has" or " players have") .. " reserves left over." or "")
+end
+
+--- What opening picks on `sheet`, or closing them, tells the group.
+function LR.SetOpenLines(on, sheet, seconds)
+    if not on then return { closedText() } end
+    return sr.LinkLines(sheet, host ~= nil and host.code == sheet.code, true, seconds)
+end
+
 --- Opens or closes picks on the active sheet for the whole group, and says so in chat. `seconds` closes them again.
 function LR.SetOpen(on, seconds, quiet)
     if not on then
         if not LR.IsOpen() then return false, "Picks aren't open." end
+        local text = closedText()
         host.accepting, host.ends, host.length = false, nil, nil
         remember()
         send(nil, OP.SessionStop)
-        local waiting = host.sent and host.sent.missing or 0
-        local raid = hostSheet().raid
-        sr.Post({ "Soft reserves are closed" .. (raid and " for " .. raid or "") .. ". No more picks or changes." .. (waiting > 0 and " " .. waiting .. (waiting == 1 and " player has" or " players have")
-            .. " reserves left over." or "") }, true)
+        sr.Post({ text }, true)
         changed()
         return true, "Picks are closed. Open them again any time."
     end

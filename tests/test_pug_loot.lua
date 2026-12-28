@@ -553,6 +553,118 @@ return function(h)
         WowStub.lootItems = {}
     end)
 
+    h.test("PUG drop list: reopening the corpse picks its roll back up, and a blocked drop says what it waits for", function()
+        setup("msos")
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Red Fox" }
+        WowStub.lastGive = nil
+        local token, second = WowStub.items[100].link, WowStub.items[101].link
+        local boss = { { link = token, sourceGuid = "BossA" }, { link = second, sourceGuid = "BossA" } }
+        local function open(items) WowStub.lootItems = items; SQ.Fire("LOOT_OPENED") end
+        local function close() SQ.Fire("LOOT_CLOSED"); WowStub.lootItems = {} end
+        open(boss)
+        local rows = SQ.UI.quickLoot.rows
+        local function click(row) row.button:GetScript("OnClick")() end
+        click(rows[1])
+        h.assertEq(rows[2].detail:GetText(), "After Token")
+        h.assertTrue(not rows[2].button:IsShown())
+        roll("Red Fox", 86)
+        close()
+        h.assertEq(P.Run().round.slot, nil)
+
+        -- The same item from another corpse is a different drop.
+        open({ { link = token, sourceGuid = "BossB" } })
+        h.assertEq(P.Run().round.slot, nil)
+        h.assertEq(rows[1].button:GetText(), "See roll")
+        h.assertTrue(rows[1].detail:GetText():find("^Leading: Red Fox") ~= nil)
+        close()
+        open({ { link = second, sourceGuid = "BossB" } })
+        h.assertEq(rows[1].button:GetText() .. ": " .. rows[1].detail:GetText(), "See roll: Rolling Token")
+        click(rows[1])
+        h.assertTrue(SQ.UI.panels["PUG Loot"].board:IsVisible(), "it opens the roll that's in the way")
+        close()
+
+        -- The slots can move, and the links can arrive after the window does.
+        WowStub.pendingTimers = {}
+        open({ { sourceGuid = "BossA" }, { sourceGuid = "BossA" } })
+        local timers = WowStub.pendingTimers
+        WowStub.pendingTimers = nil
+        h.assertEq(P.Run().round.slot, nil)
+        WowStub.lootItems = { boss[2], boss[1] }
+        for _, timer in ipairs(timers) do timer.callback() end
+        h.assertEq(P.Run().round.slot, 2)
+        h.assertEq(rows[2].button:GetText(), "Stop roll")
+        click(rows[2])
+        h.assertEq(rows[1].detail:GetText(), "After Token")
+        h.assertEq(rows[2].button:GetText(), "Give")
+        click(rows[2])
+        WowStub.Advance(1)
+        click(rows[2])
+        h.assertEq(WowStub.lastGive.slot, 2)
+        h.assertEq(P.Run().round, nil)
+        h.assertEq(rows[1].button:GetText(), "Start roll")
+        close()
+        SQ.UI.main:Hide()
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
+    end)
+
+    h.test("PUG drop list: give a drop to anyone, or to a player from its rolls, only after confirming", function()
+        setup("msos")
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Red Fox" }
+        WowStub.lootItems = { { link = WowStub.items[100].link, sourceGuid = "BossA" }, { link = WowStub.items[101].link, sourceGuid = "BossA" } }
+        WowStub.lastGive = nil
+        local menu, real = {}, MenuUtil
+        MenuUtil = { CreateContextMenu = function(owner, build)
+            menu = {}
+            build(owner, { CreateButton = function(_, text, click) menu[text] = click end })
+        end }
+        SQ.Fire("LOOT_OPENED")
+        local rows = SQ.UI.quickLoot.rows
+        local function click(b) b:GetScript("OnClick")(b) end
+        local function state(row) return row.button:GetText() .. "|" .. row.assign:GetText() .. "|" .. row.detail:GetText() end
+        click(rows[1].assign)
+        h.assertEq(menu["Blue Moon"], nil, "the game won't give it to them")
+        menu["Red Fox"]()
+        h.assertEq(state(rows[1]), "Confirm|Cancel|Give to Red Fox?")
+        click(rows[1].assign)
+        h.assertEq(rows[1].button:GetText(), "Start roll")
+        click(rows[1].assign)
+        menu["Red Fox"]()
+        click(rows[1].button)
+        h.assertEq(WowStub.lastGive, nil, "the same click can't pick and confirm")
+        WowStub.Advance(1)
+        click(rows[1].button)
+        h.assertEq(WowStub.lastGive.slot .. ":" .. WowStub.lastGive.candidate, "1:2")
+        h.assertTrue(WowStub.chatLog[#WowStub.chatLog].msg:find("goes to Red-Fox · leader's choice", 1, true) ~= nil)
+        h.assertEq(P.Run().history[1].character, "Red-Fox")
+        h.assertEq(#SQ.SoftRes.Owed(), 0, "it's already in their bags")
+        h.assertEq(rows[1].button:GetText(), "Awarded")
+
+        click(rows[2].button)
+        for i, who in ipairs({ "Legs Behindhead", "Blue Moon", "Red Fox" }) do roll(who, 90 - i * 10) end
+        h.assertEq(rows[2].rolls[1].name:GetText() .. rows[2].rolls[1].score:GetText(), "Legs Behindhead80")
+        h.assertEq(rows[2].rolls[3].name:GetText(), "Blue Moon")
+        click(rows[2].rolls[3])
+        h.assertEq(rows[2].button:GetText(), "Stop roll", "the game won't give it to them")
+        click(rows[2].rolls[2])
+        h.assertEq(state(rows[2]), "Confirm|Cancel|Give to Red Fox?")
+        WowStub.Advance(1)
+        click(rows[2].button)
+        h.assertEq(WowStub.lastGive.slot .. ":" .. WowStub.lastGive.candidate, "2:2")
+        h.assertEq(P.Run().round, nil)
+
+        -- Without master loot there's nothing to hand out from here.
+        WowStub.lootMethod = 3
+        SQ.Fire("LOOT_CLOSED")
+        SQ.Fire("LOOT_OPENED")
+        h.assertTrue(not rows[1].assign:IsShown())
+        SQ.Fire("LOOT_CLOSED")
+        MenuUtil = real
+        WowStub.lootItems = {}
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
+    end)
+
     h.test("PUG drop list: pick a specific copy, reject stale transfers and only give the winner", function()
         setup("msos")
         WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1

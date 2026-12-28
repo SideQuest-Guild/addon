@@ -11,6 +11,9 @@ local function now()
     return GetServerTime and GetServerTime() or 0
 end
 
+--- The announcement as guild chat shows it.
+function Announce.Line(text) return "[SideQuest] " .. text end
+
 --- Officer action: post an announcement. Queues it for export, broadcasts
 -- it to the guild over addon messages, drops it in guild chat, and is
 -- never sent during combat (queued until PLAYER_REGEN_ENABLED).
@@ -34,7 +37,7 @@ function Announce.Post(text, toDiscord)
         -- Forever has no SendChatMessage global; C_ChatInfo.SendChatMessage replaces it.
         local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
         if send then
-            send("[SideQuest] " .. text, "GUILD")
+            send(Announce.Line(text), "GUILD")
         end
     end)
 

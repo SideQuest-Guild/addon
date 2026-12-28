@@ -286,8 +286,12 @@ files["tests/test_roll_window.lua"] = {
     globals = { "WowStub", "SideQuestDB" },
 }
 
+files["tests/test_post_preview.lua"] = {
+    globals = { "WowStub", "SideQuestDB", "SideQuestCompanionPullRecap", "GameTooltip", "MenuUtil" },
+}
+
 files["tests/test_pug_loot.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "GetCurrentRegion", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "LE_GAME_ERR_TRADE_COMPLETE" },
+    globals = { "WowStub", "SideQuestDB", "MenuUtil", "GetCurrentRegion", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "LE_GAME_ERR_TRADE_COMPLETE" },
 }
 
 files["tests/test_loot_sessions.lua"] = {

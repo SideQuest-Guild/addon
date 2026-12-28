@@ -275,55 +275,116 @@ local function announce(message, run)
     return false
 end
 
-function P.PostRules()
+--- Only main spec / off spec rolls can end with nobody wanting the item. The rest sell it or let anyone roll.
+function P.UsesDisenchanter(run) return run.mode == "msos" or run.mode == "plus" or run.mode == "sr" end
+
+--- The Discord invite for this run, if there is one.
+function P.Discord(run)
+    local sheet = SQ.SoftRes.ActiveSheet()
+    return SQ.SoftRes.Discord(run.mode == "sr" and sheet and sheet.code == run.sheet and sheet or nil)
+end
+
+function P.PostDiscord()
     local run = P.Run()
-    if not run then return false, "Start a run first." end
+    local link = run and P.Discord(run)
+    if not link then return false, "Save a Discord invite under Rules first." end
     local ok, reason = canLead()
     if not ok then return false, reason end
-    local mode = modes[run.mode]
+    if not announce("Discord: " .. link) then return false, "Could not post. Check chat." end
+    return true
+end
+
+-- What happens to the materials: the choice, then what the group is told. Kept for the next run.
+P.MATS = {
+    { "roll", "Rolled off at the end", "DE mats are rolled off at the end." },
+    { "split", "Split at the end", "DE mats are split evenly at the end." },
+    { "disenchanter", "Disenchanter keeps them", "The disenchanter keeps the DE mats." },
+    { "leader", "Raid leader keeps them", "The raid leader keeps the DE mats." },
+    { "bank", "Guild bank", "DE mats go to the guild bank." },
+}
+
+function P.Mats()
+    for _, choice in ipairs(P.MATS) do if choice[1] == SideQuestDB.softres.mats then return choice end end
+end
+
+function P.SetMats(key)
+    SideQuestDB.softres.mats = key
+    changed()
+end
+
+-- What Post rules sends. A SoftRes post invites whispers, so with `listen` it's written as if they're on; the second
+-- result says they still have to be turned on.
+local function rulesLines(run, listen)
+    local mode, lines = modes[run.mode], {}
     local message, link, whisper = "Loot rules • " .. mode[2] .. ": " .. mode[3], nil, nil
     if run.sales then
         message = message .. " Starting roster only. No player bids. Pending sales don’t count until paid."
     else
         if run.mode == "sr" then
             local sheet = SQ.SoftRes.ActiveSheet()
-            if not sheet or sheet.code ~= run.sheet then return false, "Select the run's sheet on Reserves." end
+            if not sheet or sheet.code ~= run.sheet then return nil, "Select the run's sheet on Reserves." end
             message = message .. " " .. sheet.reserves .. " SR each."
             link = sheet.url
-            -- The post invites whispers, so be ready for them. Each request still waits for the leader's yes.
-            if not SQ.SoftRes.Listening() and not sheet.locked then
-                local on, said = SQ.SoftRes.SetListening(true)
-                if on then SQ.Print(said) end
-            end
-            whisper = SQ.SoftRes.Listening() and "whisper me !sr [item link]" or nil
+            listen = listen and not SQ.SoftRes.Listening() and not sheet.locked and not SQ.LootReserve.IsOpen()
+            whisper = (listen or SQ.SoftRes.Listening()) and "whisper me !sr [item link]" or nil
         elseif run.mode == "prio" then message = message .. " Unlisted items use open rolls." end
         message = message .. " Tied players reroll with /roll."
     end
     if link then message = message .. " Reserves: " .. link end
     local both = whisper and (message .. (link and " or " or " To reserve, ") .. whisper)
-    announce(both and #both <= 255 and both or message)
-    if both and #both > 255 then announce("To reserve, you can also " .. whisper .. ".") end
+    lines[1] = both and #both <= 255 and both or message
+    if both and #both > 255 then lines[2] = "To reserve, you can also " .. whisper .. "." end
     local extra = run.mode == "sr" and SQ.SoftRes.RulesText(SQ.SoftRes.ActiveSheet()) or ""
     if run.mode == "sr" then
-        for _, line in ipairs(SQ.SoftRes.HardLines(SQ.SoftRes.ActiveSheet())) do announce(line) end
+        for _, line in ipairs(SQ.SoftRes.HardLines(SQ.SoftRes.ActiveSheet())) do lines[#lines + 1] = line end
     end
-    if run.cheapTo then extra = extra .. (extra ~= "" and " " or "") .. "Greens and blues go to " .. run.cheapTo .. "." end
-    if extra ~= "" then announce(extra) end
+    if extra ~= "" then lines[#lines + 1] = extra end
+    local leftovers = {}
+    if run.cheapTo then leftovers[1] = "Greens and blues go to " .. run.cheapTo .. "." end
+    if P.UsesDisenchanter(run) then
+        if run.disenchanter then leftovers[#leftovers + 1] = "Drops nobody wants go to " .. run.disenchanter .. " for disenchanting." end
+        local mats = P.Mats()
+        if mats then leftovers[#leftovers + 1] = mats[3] end
+    end
+    if #leftovers > 0 then lines[#lines + 1] = table.concat(leftovers, " ") end
+    local discord = P.Discord(run)
+    if discord then lines[#lines + 1] = "Discord: " .. discord end
+    return lines, run.mode == "sr" and listen
+end
+
+function P.PostRules()
+    local run = P.Run()
+    if not run then return false, "Start a run first." end
+    local ok, reason = canLead()
+    if not ok then return false, reason end
+    local lines, listen = rulesLines(run, true)
+    if not lines then return false, listen end
+    if listen then
+        -- Each request still waits for the leader's yes.
+        local on, said = SQ.SoftRes.SetListening(true)
+        if on then SQ.Print(said) else lines = rulesLines(run) end
+    end
+    for _, line in ipairs(lines) do announce(line) end
     return true
 end
 
---- Who gets the greens and blues, for repairs or disenchanting. Tells the group once.
+local function cheapText(run, character)
+    local sheet = SQ.SoftRes.ActiveSheet()
+    local on, de = nil, nil
+    if run.mode == "sr" and sheet and sheet.code == run.sheet then on, de = SQ.SoftRes.KindOn(sheet, "cheap") end
+    return "Greens and blues go to " .. character .. (on and SQ.SoftRes.Why(sheet, de and "de" or "hr") or "") .. "."
+end
+
+--- Who gets the greens and blues, for repairs or disenchanting. Tells the group once. Empty clears it.
 function P.SetCheapTo(character)
     local run = P.Run()
     if not run then return false, "Start a run first." end
-    local member = R.Resolve(R.Members(), character)
-    if not member then return false, "Pick someone in your group." end
-    if run.cheapTo ~= member.character then
+    local member = character and R.Resolve(R.Members(), character)
+    if character and not member then return false, "Pick someone in your group." end
+    if not member then run.cheapTo = nil
+    elseif run.cheapTo ~= member.character then
         run.cheapTo = member.character
-        local sheet = SQ.SoftRes.ActiveSheet()
-        local on, de = nil, nil
-        if run.mode == "sr" and sheet and sheet.code == run.sheet then on, de = SQ.SoftRes.KindOn(sheet, "cheap") end
-        announce("Greens and blues go to " .. member.character .. (on and SQ.SoftRes.Why(sheet, de and "de" or "hr") or "") .. ".")
+        announce(cheapText(run, member.character))
     end
     changed()
     return true
@@ -402,6 +463,12 @@ function P.HardReserved(id)
     return id and run and run.mode == "sr" and sheet and sheet.code == run.sheet and SQ.SoftRes.IsHard(sheet, id) or false
 end
 
+local function hardText(link, id)
+    local sheet = SQ.SoftRes.ActiveSheet()
+    local fate = SQ.SoftRes.Fate(sheet, id)
+    return link .. (fate == "de" and " is for disenchant" or " is hard reserved") .. SQ.SoftRes.Why(sheet, fate) .. ". No rolls on this one."
+end
+
 --- Tells the group a drop is hard reserved, so nobody waits for a roll.
 function P.CallHardReserve(id, slot)
     local ok, reason = canLead()
@@ -409,10 +476,7 @@ function P.CallHardReserve(id, slot)
     if not P.HardReserved(id) then return false, "This item is not hard reserved." end
     local link, message, missing = safeLink(id, slot)
     if not link then return false, message, missing end
-    local sheet = SQ.SoftRes.ActiveSheet()
-    local fate = SQ.SoftRes.Fate(sheet, id)
-    if not announce(link .. (fate == "de" and " is for disenchant" or " is hard reserved") .. SQ.SoftRes.Why(sheet, fate)
-        .. ". No rolls on this one.", P.Run()) then
+    if not announce(hardText(link, id), P.Run()) then
         return false, "Could not send the call. Check chat."
     end
     return true
@@ -453,6 +517,17 @@ local function sheetRules(round, run, members)
     return true
 end
 
+-- RollWatch reads this call on every raider's client. Change both together.
+local function callText(round, left)
+    local several = round.copies > 1 and (" x" .. round.copies .. " (top " .. round.copies .. " win)") or ""
+    local message = round.link .. several .. " · " .. round.instruction .. " (" .. left .. "s)"
+    if #message > 255 then
+        local brief = round.runoff and "Tied players: /roll again" or round.instruction
+        message = SQ.ItemName(round.id):gsub("[|%c]", "") .. several .. " · " .. brief .. " (" .. left .. "s)"
+    end
+    return message
+end
+
 function P.Warn()
     local run = P.Run()
     local round = run and run.round
@@ -460,14 +535,7 @@ function P.Warn()
     if not ok then return false, reason end
     local left = round and round.deadline - now()
     if not left or left <= 0 or round.closed then return false, "Start a roll first." end
-    -- RollWatch reads this call on every raider's client. Change both together.
-    local several = round.copies > 1 and (" x" .. round.copies .. " (top " .. round.copies .. " win)") or ""
-    local message = round.link .. several .. " · " .. round.instruction .. " (" .. left .. "s)"
-    if #message > 255 then
-        local brief = round.runoff and "Tied players: /roll again" or round.instruction
-        message = SQ.ItemName(round.id):gsub("[|%c]", "") .. several .. " · " .. brief .. " (" .. left .. "s)"
-    end
-    if not announce(message, run) then return false, "Could not send the call. Check chat." end
+    if not announce(callText(round, left), run) then return false, "Could not send the call. Check chat." end
     return true
 end
 
@@ -537,18 +605,17 @@ local function startWindow(round, instruction)
     changed()
 end
 
---- Opens a roll. `slots` is the loot slot, or every slot holding another copy of the same drop: each copy goes to a
---- different player, best roll first. `copies` sets the number for items already in someone's bags.
-function P.Open(id, slots, copies)
+-- The round a roll on this item would start with, and its instruction. Or nil, why not, and an item ID to load.
+local function newRound(id, slots, copies)
     if type(slots) ~= "table" then slots = { slots } end
     local slot = slots[1]
     local run = P.Run()
-    if not run or run.round then return false, "Start a run and finish the previous item first." end
-    if run.sales then return false, "AH Split records sales, not bids or rolls." end
+    if not run or run.round then return nil, "Start a run and finish the previous item first." end
+    if run.sales then return nil, "AH Split records sales, not bids or rolls." end
     local ok, reason = canLead()
-    if not ok then return false, reason end
+    if not ok then return nil, reason end
     local link, message, missing = safeLink(id, slot)
-    if not link then return false, message, missing end
+    if not link then return nil, message, missing end
     copies = math.max(1, math.min(copies or #slots, slot and #slots or P.MAX_COPIES))
     for i = copies + 1, #slots do slots[i] = nil end
     local round = { id = id, slot = slot, slots = slots, copies = copies, total = copies, won = {}, passed = {}, source = slot and GetLootSourceInfo and SQ.Unsecret(GetLootSourceInfo(slot)),
@@ -556,10 +623,9 @@ function P.Open(id, slots, copies)
         auction = run.mode == "dkp" or run.mode == "gold" }
     local members = R.Members()
     ok, reason = sheetRules(round, run, members)
-    if not ok then return false, reason end
+    if not ok then return nil, reason end
     round.msos = run.mode == "msos" or run.mode == "plus" or (run.mode == "sr" and not round.restricted)
     if slot then round.candidates = R.Eligibility(id, slot, members).candidates end
-    run.round = round
     local instruction = modes[run.mode][2] .. ": /roll"
     if round.msos then
         instruction = (run.mode == "sr" and "No SR: MS > OS" or modes[run.mode][2]) .. ": /roll main, /roll 99 off"
@@ -580,6 +646,15 @@ function P.Open(id, slots, copies)
             end
         else instruction = "Listed players: /roll, priority then wishlist" end
     end
+    return round, instruction
+end
+
+--- Opens a roll. `slots` is the loot slot, or every slot holding another copy of the same drop: each copy goes to a
+--- different player, best roll first. `copies` sets the number for items already in someone's bags.
+function P.Open(id, slots, copies)
+    local round, instruction, missing = newRound(id, slots, copies)
+    if not round then return false, instruction, missing end
+    P.Run().round = round
     startWindow(round, instruction)
     R.Scan()
     return true
@@ -826,6 +901,10 @@ local function which(round)
     return round.total > 1 and (" (" .. round.total - round.copies + 1 .. " of " .. round.total .. ")") or ""
 end
 
+local function addedText(roll)
+    return roll.character .. ": counted " .. roll.value .. "/" .. roll.high .. " (" .. roll.timing .. ")."
+end
+
 function P.AddRoll(roll)
     local run = P.Run()
     local round = run and run.round
@@ -841,12 +920,15 @@ function P.AddRoll(roll)
             if row.reason then return false, row.reason end
             table.remove(round.outside, index)
             if not countRoll(round, row.character, roll.value, roll.high) then return false, "No rolls remaining." end
-            announce(row.character .. ": counted " .. roll.value .. "/" .. roll.high .. " (" .. roll.timing .. ").")
+            announce(addedText(roll))
             return true
         end
     end
     return false, "That player left the group."
 end
+
+local function closeText(round) return round.auction and "Bidding closed." or "Rolls closed." end
+local function cancelText(round) return round.auction and "Bidding cancelled." or "Roll cancelled." end
 
 function P.Close()
     local run = P.Run()
@@ -854,7 +936,7 @@ function P.Close()
         run.round.closed = true
         run.round.closedAt = math.min(now(), run.round.deadline)
         if canLead() then
-            announce(run.round.auction and "Bidding closed." or "Rolls closed.")
+            announce(closeText(run.round))
             if not run.round.auction then SQ.LootReserve.EndRoll() end
         end
         changed()
@@ -865,7 +947,7 @@ function P.Cancel()
     local run = P.Run()
     if run and run.round then
         if not run.round.closed and canLead() then
-            announce(run.round.auction and "Bidding cancelled." or "Roll cancelled.")
+            announce(cancelText(run.round))
             if not run.round.auction then SQ.LootReserve.EndRoll() end
         end
         run.round = nil
@@ -881,6 +963,10 @@ function P.CanMarkDE(round)
     return true
 end
 
+local function deText(round)
+    return round.link .. (next(round.rolls) and "" or " - No rolls.") .. " Set aside for disenchanting." .. which(round)
+end
+
 -- `override` is the leader's own call: it sets the item aside whatever the rolls say.
 function P.MarkDE(override)
     local run = P.Run()
@@ -893,9 +979,9 @@ function P.MarkDE(override)
     elseif not P.CanMarkDE(round) then return false, "Close an unclaimed MS > OS roll first." end
     run.history[#run.history + 1] = { id = round.id, de = true, at = now() }
     SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), de = true, at = now() })
-    local copy = which(round)
+    local text = deText(round)
     settle(run, round)
-    announce(round.link .. (next(round.rolls) and "" or " - No rolls.") .. " Set aside for disenchanting." .. copy)
+    announce(text)
     changed()
     return true
 end
@@ -946,6 +1032,9 @@ function P.ToDisenchant(id, slot)
     return run.disenchanter, candidates and candidates[run.disenchanter], slot
 end
 
+local function sentText(link, key) return link .. " goes to " .. key .. " · for disenchanting" end
+local function reserverText(link, key) return link .. " won by " .. key .. " · only reserver" end
+
 --- Master-loots the item to the disenchanter and records it.
 function P.SendDE(expected, id, slot)
     local ok, reason = canLead()
@@ -960,32 +1049,56 @@ function P.SendDE(expected, id, slot)
     run.history[#run.history + 1] = { id = id, character = key, de = true, given = true, at = now() }
     SQ.SoftRes.LogAward(run.sheet, { id = id, name = SQ.ItemName(id), character = key, de = true, at = now() })
     if run.round then settle(run, run.round) end
-    announce(link .. " goes to " .. key .. " · for disenchanting")
+    announce(sentText(link, key))
     changed()
     return true
 end
 
---- Hands a drop straight to its only reserver. There is nobody to roll against.
-function P.GiveReserver(expected, id, slot)
+local function chosenText(link, key) return link .. " goes to " .. key .. " · leader's choice" end
+
+-- Master-loots a drop to someone without a roll and records it. `index` is their place in the loot list.
+local function handOut(key, index, id, slot, detail, text)
+    if not index then return false, "The game won't let you give it to them. Check that they're close enough." end
+    local link, message = safeLink(id, slot)
+    if not link then return false, message end
+    if not SQ.Loot.GiveMasterLoot(slot, index) then return false, "Give failed. Hand it out manually." end
+    local run, member = P.Run(), R.Resolve(R.Members(), key)
+    run.history[#run.history + 1] = { id = id, character = key, class = member.class, spec = member.spec,
+        score = 0, given = true, at = now() }
+    SQ.SoftRes.LogAward(run.sheet, { id = id, name = SQ.ItemName(id), character = key, at = now(), detail = detail })
+    SQ.LootReserve.SayWinner(id, key, {}, nil, true)
+    announce(text(link, key))
+    changed()
+    return true
+end
+
+local function canHandOut()
     local ok, reason = canLead()
     if not ok then return false, reason end
     local run = P.Run()
     if not run then return false, "Start a run first." end
     if run.round then return false, "Finish the current roll first." end
+    return true
+end
+
+--- Hands a drop straight to its only reserver. There is nobody to roll against.
+function P.GiveReserver(expected, id, slot)
+    local ok, reason = canHandOut()
+    if not ok then return false, reason end
     local key, index = P.OnlyReserver(id, slot)
     if not key or key ~= expected then return false, "The reserves changed. Check them again." end
-    if not index then return false, "The game won't let you give it to them. Check that they're close enough." end
-    local link, message = safeLink(id, slot)
-    if not link then return false, message end
-    if not SQ.Loot.GiveMasterLoot(slot, index) then return false, "Give failed. Hand it out manually." end
-    local member = R.Resolve(R.Members(), key)
-    run.history[#run.history + 1] = { id = id, character = key, class = member.class, spec = member.spec,
-        score = 0, given = true, at = now() }
-    SQ.SoftRes.LogAward(run.sheet, { id = id, name = SQ.ItemName(id), character = key, at = now(), detail = "Only reserver" })
-    SQ.LootReserve.SayWinner(id, key, {}, nil, true)
-    announce(link .. " won by " .. key .. " · only reserver")
-    changed()
-    return true
+    return handOut(key, index, id, slot, "Only reserver", reserverText)
+end
+
+--- Hands a drop to anyone in the group without a roll. The leader's own call, and chat says so.
+function P.Assign(character, id, slot)
+    local ok, reason = canHandOut()
+    if not ok then return false, reason end
+    local members = R.Members()
+    local member = R.Resolve(members, character)
+    if not member then return false, "That player left the group." end
+    local candidates = R.Eligibility(id, slot, members).candidates
+    return handOut(member.character, candidates and candidates[member.character], id, slot, "Given by the leader", chosenText)
 end
 
 -- LootReserve cheers the winner and tells the others they lost.
@@ -999,6 +1112,12 @@ local function tellWinner(round, key, value)
     SQ.LootReserve.SayWinner(round.id, key, losers, value, round.restricted)
 end
 
+local function runoffText(tied)
+    local names = {}
+    for i, row in ipairs(tied) do names[i] = row.character end
+    return "Tie: /roll again, " .. table.concat(names, ", ")
+end
+
 function P.Runoff()
     local run = P.Run()
     local round = run and run.round
@@ -1006,14 +1125,43 @@ function P.Runoff()
     local _, _, tied = P.Results()
     if not tied then return false, "No tie remains." end
     round.runoff, round.rolls, round.closed, round.auction = {}, {}, false, false
-    local names = {}
     for _, row in ipairs(tied) do
         if round.runoffScore == nil then round.runoffScore, round.runoffOff = row.score, row.off end
         round.runoff[row.character] = true
-        names[#names + 1] = row.character
     end
-    startWindow(round, "Tie: /roll again, " .. table.concat(names, ", "))
+    startWindow(round, runoffText(tied))
     return true
+end
+
+-- Who an award would go to, and whether that's the leader's choice over the rolls. Or nil and why not.
+local function awardee(round, expected, override)
+    local rows, winner = P.Results()
+    if not override or (round.closed and winner and winner.character == expected) then
+        if not winner or winner.character ~= expected then return nil, "The result changed. Review the winner again." end
+        return winner, false
+    end
+    for _, row in ipairs(rows) do
+        if row.character == expected then
+            row.candidate = round.candidates and round.candidates[expected]
+            return row, true
+        end
+    end
+    return nil, "That player left the group."
+end
+
+-- What chat hears about an award, and the winning result on its own.
+local function awardText(run, round, winner, override)
+    local key = winner.character
+    local only = onlyReserver(run, round, key)
+    if override then
+        return round.link .. (only and " won by " .. key .. " · only reserver" or " goes to " .. key .. " · leader's choice") .. which(round)
+    end
+    local result = tostring(round.runoffScore or winner.score)
+    if run.mode == "gold" then result = result .. "g"
+    elseif run.mode == "dkp" then result = result .. " DKP"
+    elseif round.runoffOff or winner.off then result = result .. " off spec" end
+    if round.runoff then result = result .. " (runoff " .. winner.value .. ")" end
+    return round.link .. " won by " .. key .. " · " .. (only and "only reserver" or result) .. which(round), result
 end
 
 --- Awards the closed roll to its winner. With `override`, hands the item to any group member
@@ -1025,18 +1173,11 @@ function P.Award(expected, give, override)
     if not ok then return false, reason end
     if not round or not (round.closed or override) then return false, "Close the roll first." end
     if run.mode == "gold" and not P.GoldAllowed() then return false, "Gold bidding is unavailable here." end
-    local rows, winner = P.Results()
-    override = override and not (round.closed and winner and winner.character == expected)
-    if override then
-        winner = nil
-        for _, row in ipairs(rows) do
-            if row.character == expected then winner = row end
-        end
-        if not winner then return false, "That player left the group." end
-        winner.candidate = round.candidates and round.candidates[expected]
-    elseif not winner or winner.character ~= expected then return false, "The result changed. Review the winner again." end
+    local winner
+    winner, override = awardee(round, expected, override)
+    if not winner then return false, override end
     local key = winner.character
-    local only = onlyReserver(run, round, key)
+    local text, result = awardText(run, round, winner, override)
     if give then
         if not round.slot or not winner.candidate or SQ.Unsecret(GetLootSlotLink(round.slot)) ~= round.link
             or (round.source and SQ.Unsecret(GetLootSourceInfo(round.slot)) ~= round.source) then
@@ -1049,21 +1190,15 @@ function P.Award(expected, give, override)
         run.history[#run.history + 1] = { id = round.id, character = key, class = winner.class, spec = winner.spec,
             score = 0, given = true, at = now() }
         SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), character = key, at = now(),
-            handOver = not give or nil, detail = only and "Only reserver" or "Given by the leader" })
-        local copy = which(round)
+            handOver = not give or nil, detail = onlyReserver(run, round, key) and "Only reserver" or "Given by the leader" })
         settle(run, round, key)
         tellWinner(round, key)
-        announce(round.link .. (only and " won by " .. key .. " · only reserver" or " goes to " .. key .. " · leader's choice") .. copy)
+        announce(text)
         changed()
         return true
     end
     local score = round.runoffScore or winner.score
     local off = round.runoffOff or winner.off
-    local result = tostring(score)
-    if run.mode == "gold" then result = result .. "g"
-    elseif run.mode == "dkp" then result = result .. " DKP"
-    elseif off then result = result .. " off spec" end
-    if round.runoff then result = result .. " (runoff " .. winner.value .. ")" end
     if run.mode == "plus" and not off then run.wins[key] = (run.wins[key] or 0) + 1
     elseif run.mode == "boost" then run.points[key] = math.max(0, (run.points[key] or 0) - 10)
     elseif run.mode == "dkp" then run.points[key] = (run.points[key] or 100) - score
@@ -1074,12 +1209,81 @@ function P.Award(expected, give, override)
         detail = (run.mode == "gold" or run.mode == "dkp") and result
             or (run.mode == "sr" and round.restricted and "SR roll " or off and "OS roll "
                 or round.msos and "MS roll " or "Roll ") .. score })
-    local copy = which(round)
     settle(run, round, key)
     tellWinner(round, key, winner.value)
-    announce(round.link .. " won by " .. key .. " · " .. (only and "only reserver" or result) .. copy)
+    announce(text)
     changed()
     return true
+end
+
+-- What each button would post right now: its lines and a note, or nil and why not. Nothing here may change the run.
+local previews = {}
+function previews.rules(run)
+    local lines, listen = rulesLines(run, true)
+    if not lines then return nil, listen end
+    return lines, listen and "Also turns whispers on. You approve each request." or nil
+end
+function previews.discord(run)
+    local link = P.Discord(run)
+    if not link then return nil, "Add a Discord invite. Then this posts it, and so does Post rules." end
+    return { "Discord: " .. link }, "Change it under Rules."
+end
+function previews.open(run, id, slots, copies)
+    if P.HardReserved(id) then return previews.hard(run, id, slots and slots[1]) end
+    local round, reason = newRound(id, slots, copies)
+    if not round then return nil, reason end
+    round.instruction = reason
+    return { callText(round, run.seconds or 30) }, not run.quietCountdown and "Then counts down the last 5 seconds." or nil
+end
+function previews.hard(_, id, slot)
+    local link, reason = safeLink(id, slot)
+    if not link then return nil, reason end
+    return { hardText(link, id) }
+end
+function previews.warn(run)
+    local round = run.round
+    return round and not round.closed and { callText(round, math.max(0, round.deadline - now())) } or nil
+end
+function previews.close(run) return run.round and not run.round.closed and { closeText(run.round) } or nil end
+function previews.cancel(run) return run.round and not run.round.closed and { cancelText(run.round) } or nil end
+function previews.runoff(run)
+    local round = run.round
+    local _, _, tied = P.Results()
+    if not round or not tied then return end
+    return { callText({ id = round.id, link = round.link, copies = round.copies, runoff = true, instruction = runoffText(tied) },
+        run.seconds or 30) }, not run.quietCountdown and "Then counts down the last 5 seconds." or nil
+end
+function previews.de(run)
+    local round = run.round
+    if not round then return end
+    return round.closed and { deText(round) } or { closeText(round), deText(round) }
+end
+function previews.award(run, expected, override)
+    local round = run.round
+    if not round then return end
+    local winner, chosen = awardee(round, expected, override)
+    if not winner then return nil, chosen end
+    local text = awardText(run, round, winner, chosen)
+    return round.closed and { text } or { closeText(round), text }
+end
+function previews.send(_, link, key) return { sentText(link, key) } end
+function previews.reserver(_, link, key) return { reserverText(link, key) } end
+function previews.assign(_, link, key) return { chosenText(link, key) } end
+function previews.add(_, roll) return { addedText(roll) } end
+function previews.cheap(run) return { cheapText(run, "[player]") }, "Posted once you pick a player." end
+
+-- Only the calls players act on are raid warnings.
+local WARNS = { open = true, hard = true, warn = true, runoff = true }
+
+--- For UI.PreviewPost: the channel, the lines a button would send and a note, or nil and why it can't.
+function P.Preview(what, ...)
+    local run = P.Run()
+    if not run then return end
+    local ok, reason = canLead()
+    if not ok then return nil, reason end
+    local lines, note = previews[what](run, ...)
+    if not lines then return nil, note end
+    return P.RollChannel(WARNS[what] and run), lines, note
 end
 
 SQ.On("LOOT_CLOSED", function()
@@ -1089,7 +1293,29 @@ SQ.On("LOOT_CLOSED", function()
     end
     if run then changed() end
 end)
-SQ.On("LOOT_OPENED", function() if P.Run() then changed() end end)
+-- Closing the loot window ends a roll's hold on its slot. The same drop from the same corpse gets it back, so the roll
+-- can still be stopped and given from there. A copy from anywhere else never does.
+local function findDrop()
+    local run = P.Run()
+    local round = run and run.round
+    if not round or round.slot or not round.source then return end
+    local slots = {}
+    for _, drop in ipairs(SQ.Loot.GetLootWindowItems()) do
+        if #slots < round.copies and SQ.Unsecret(drop.link) == round.link
+            and SQ.Unsecret(GetLootSourceInfo(drop.slot)) == round.source then slots[#slots + 1] = drop.slot end
+    end
+    if #slots == 0 then return end
+    round.slot, round.slots = slots[1], slots
+    round.candidates = R.Eligibility(round.id, round.slot, R.Members()).candidates
+    return true
+end
+SQ.On("LOOT_OPENED", function()
+    if not P.Run() then return end
+    findDrop()
+    changed()
+    -- The window can open before the client has filled in its links.
+    C_Timer.After(0.25, function() if findDrop() then changed() end end)
+end)
 SQ.On("LOOT_SLOT_CLEARED", function() if P.Run() then changed() end end)
 SQ.RegisterGameEvent("LOOT_SLOT_CLEARED")
 SQ.RegisterSlash("pug", function()

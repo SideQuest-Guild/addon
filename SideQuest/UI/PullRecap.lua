@@ -230,17 +230,26 @@ local function buildControls(popup, inner, standalone)
             end
         end
     end)
-    postBtn:SetScript("OnClick", function()
-        if not popup.currentRecap then
-            return
-        end
+    local function chosen()
         local lines = {}
         for _, row in ipairs(popup.rows) do
             if row:IsShown() and row.cb:GetChecked() then
                 table.insert(lines, row.lineText)
             end
         end
-        PullRecap.Post(PullRecap.Prefix(popup.currentRecap), lines)
+        return lines
+    end
+    postBtn:SetScript("OnClick", function()
+        if not popup.currentRecap then
+            return
+        end
+        PullRecap.Post(PullRecap.Prefix(popup.currentRecap), chosen())
+    end)
+    UI.PreviewPost(postBtn, function()
+        if not popup.currentRecap then return end
+        local lines = chosen()
+        if #lines == 0 then return nil, "Tick the lines to post." end
+        return chatChannel() or "Shows only to you:", PullRecap.BuildMessages(PullRecap.Prefix(popup.currentRecap), lines)
     end)
 
 end

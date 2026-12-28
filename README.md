@@ -249,6 +249,9 @@ Only the master looter can give out a drop through the loot window. Raiders need
 Guild Loot Council and its points stay separate.
 
 Select a method, then click **Post rules** to explain it in raid or party chat. Choosing a method alone sends nothing.
+Hover any button that posts or whispers to read its exact message and where it goes before you click.
+Save a Discord invite under **Rules** and **Discord** posts it in one click, for every method and every run. **Post rules**
+and **Post to raid** include it too. A sheet that has its own invite uses that one.
 On a SoftRes run it also tells players they can whisper you `!sr [item link]`, and turns whispers on unless the sheet is locked.
 
 - **Open roll**: highest `/roll` wins.
@@ -275,8 +278,10 @@ sheet, or **Set up** if you have none. After a reload, click **Resume** to conti
 restores the drop list without starting a roll. The list names your sheet and says when a run is not using
 it. **Use sheet** moves an Open roll, MS > OS or MS +1 run onto it and keeps the awards.
 
-During a PUG roll or bid run, open loot to see the drop list. Drag the header to move it. Click a row's
-button or **Alt-click** its item to start a roll. After the roll closes, **Alt-Shift-click** gives the
+During a PUG roll or bid run, open loot to see the drop list. Drag it to move it. **Post loot** links everything that
+dropped in group chat. Click a row's button or **Alt-click** its item to start a roll. Rolls list under the item, best
+first. As master looter, click a player there to give it to them instead, or use **Assign…** to give any drop to anyone
+without a roll. Both ask you to **Confirm**, and chat says it was your choice. After the roll closes, **Alt-Shift-click** gives the
 winner the item if master loot allows it. **Ctrl-Shift-click** marks an unclaimed MS > OS drop for DE.
 It does not cast a spell or transfer the item. Choose **Rolls** to review a tie or late roll. **Hide**
 or right-click an item to dismiss this list. Turn **Drop list** off in `/sq pug` to hide it for the run.
@@ -285,14 +290,16 @@ You can also click **Pick drop** to cycle through drops. For manual distribution
 item ID (not the icon ID) or Shift-click a bag item. If you're typing in chat or another field, finish
 there first. You don't need to focus the item field. **Alt-click** a bag item to open PUG Loot with it ready to roll.
 
-As master looter, click **Greens & blues to** on the drop list and pick a player, for repair costs or disenchanting.
+As master looter, click **Greens & blues to** on PUG Loot or the drop list and pick a player, for repair costs or disenchanting.
 **Give all** hands them every green and blue in the window. Reserved items and the one being rolled stay put.
 
 On a SoftRes run, a drop only one player reserved shows **Only reserver** and a **Give** button, so nobody has to roll.
 You need to be the master looter and they need to be in range. **Alt-click** the drop to roll it anyway.
 
-**Disenchanter** picks who gets what nobody wants. Then an item marked for disenchant, or a roll that closed with nobody
-on it, shows **Give to DE**. Without one, **Mark DE** sets it aside and you hand it over yourself.
+**Disenchanter**, in the same two places, picks who gets what nobody wants. Then an item marked for
+disenchant, or a roll that closed with nobody on it, shows **Give to DE**. Without one, **Mark DE** sets it aside and you
+hand it over yourself. **DE mats** on PUG Loot says what happens to the shards and crystals: rolled off, split, kept or
+sent to the guild bank. It's kept for the next run. **Post rules** names both players and says where the mats go.
 
 Every button that hands out loot asks first: it changes to **Confirm**, and the second click sends the item.
 

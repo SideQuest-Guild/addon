@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.28.0 (2026-12-28)
+
+### New
+
+- Hover any button that posts or whispers to read its exact message, and where it goes, before you click.
+- The drop list is rebuilt. Rolls show under the item, best first, and names have the full width.
+- **Assign…** gives a drop to anyone without a roll. Click a player in the rolls to give it to them instead. Both ask you to confirm.
+- **Post loot** links everything that dropped in group chat.
+- Save a Discord invite once, and **Discord** posts it in one click for every loot method. **Post rules** and **Post to raid** include it.
+- Set the **Disenchanter** and who gets the greens and blues on the PUG Loot page too. **Post rules** names them.
+- **DE mats** says what happens to the shards and crystals, and **Post rules** tells the group.
+
+### Fixed
+
+- Closing and reopening a corpse picks its roll back up, instead of leaving the drop on Waiting.
+- A drop held up by another roll says which one, and **See roll** takes you there.
+- Lists that fit no longer show a scrollbar.
+
 ## v0.27.0 (2026-12-27)
 
 ### New

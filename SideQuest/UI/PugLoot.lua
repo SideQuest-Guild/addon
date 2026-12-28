@@ -27,6 +27,14 @@ local function edit(parent, placeholder, x, y, w)
     return box
 end
 
+-- Hovering a button that posts shows its message first. `args` returns what P.Preview needs, starting with the action.
+local function previews(b, args)
+    UI.PreviewPost(b, function()
+        if type(args) == "string" then return P.Preview(args) end
+        return P.Preview(args())
+    end)
+end
+
 local function page(parent)
     local frame = CreateFrame("Frame", nil, parent)
     frame:SetAllPoints(parent)
@@ -119,19 +127,29 @@ end
 
 local function buildRules(panel, acceptLinks, parseItem)
     local f = panel.rules
+    label(f, 14, 55, 100, 13, C.goldHi):SetText("Discord invite")
+    f.discord = edit(f, "https://discord.gg/…", 118, 51, 250)
+    f.saveDiscord = button(f, "Save", 376, 50, 74, function()
+        if result(panel, SQ.SoftRes.SetDiscord(f.discord:GetText())) then
+            f.discord:ClearFocus()
+            refresh()
+        end
+    end)
+    f.discord:HookScript("OnEnterPressed", function() f.saveDiscord:GetScript("OnClick")() end)
+    f.discordNote = label(f, 460, 55, 176, 12, C.mist)
     f.loot = UI.CreateCheckbox(f, 18)
-    f.loot:SetPoint("TOPLEFT", 14, -57)
+    f.loot:SetPoint("TOPLEFT", 14, -89)
     f.loot:SetScript("OnClick", function(self)
         local run = P.Run()
         if run then run.autoLoot = not not self:GetChecked() end
     end)
-    label(f, 39, 57, 525):SetText("Auto loot currency and safe, low-quality drops this run")
-    label(f, 14, 89, 560, 13, C.goldHi):SetText("Your own roll   /   When the game asks you to roll on this item, answer for me:")
-    f.item = edit(f, "Shift-click item or type ID", 14, 113, 213)
+    label(f, 39, 89, 525):SetText("Auto loot currency and safe, low-quality drops this run")
+    label(f, 14, 121, 560, 13, C.goldHi):SetText("Your own roll   /   When the game asks you to roll on this item, answer for me:")
+    f.item = edit(f, "Shift-click item or type ID", 14, 145, 213)
     acceptLinks(f.item)
     f.actions = {}
     for i, action in ipairs({ "Ask", "Pass", "Greed", "Need" }) do
-        f.actions[i] = button(f, action, 235 + 80 * (i - 1), 112, 74, function()
+        f.actions[i] = button(f, action, 235 + 80 * (i - 1), 144, 74, function()
             local run, id = P.Run(), parseItem(f.item)
             if not run or not id then return result(panel, false, "Enter an item first.") end
             run.rolls[id] = action ~= "Ask" and action:lower() or nil
@@ -142,9 +160,9 @@ local function buildRules(panel, acceptLinks, parseItem)
     end
     f.special = page(f)
     -- Keep mode-specific inputs independent of the item rule field.
-    f.member = edit(f.special, "Full player name", 14, 154, 213)
-    f.points = edit(f.special, "Points", 235, 154, 93)
-    f.set = button(f.special, "Set points", 336, 153, 128, function()
+    f.member = edit(f.special, "Full player name", 14, 186, 213)
+    f.points = edit(f.special, "Points", 235, 186, 93)
+    f.set = button(f.special, "Set points", 336, 185, 128, function()
         if result(panel, P.SetPoints(f.member:GetText(), f.points:GetText())) then
             f.member:ClearFocus(); f.points:ClearFocus()
         end
@@ -152,23 +170,26 @@ local function buildRules(panel, acceptLinks, parseItem)
     f.priority = page(f)
     local viewport = CreateFrame("ScrollFrame", nil, f.priority)
     viewport:SetSize(345, 24)
-    viewport:SetPoint("TOPLEFT", 14, -154)
+    viewport:SetPoint("TOPLEFT", 14, -186)
     f.data = edit(viewport, "Paste TMB / DFT priorities", 0, 0, 345)
     f.data:ClearAllPoints()
     f.data:SetMaxLetters(SQ.PugPriority.MAX_INPUT_LEN + 1)
     f.data:SetMultiLine(true)
     viewport:SetScrollChild(f.data)
     f.data:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    f.import = button(f.priority, "Import", 369, 153, 96, function()
+    f.import = button(f.priority, "Import", 369, 185, 96, function()
         if result(panel, P.Import(f.data:GetText())) then f.data:SetText(""); f.data:ClearFocus() end
     end, true)
-    f.help = label(f, 14, 186, 566, 12, C.mist)
-    f.scroll, f.content = UI.BuildScroll(f, -210)
+    f.help = label(f, 14, 218, 566, 12, C.mist)
+    f.scroll, f.content = UI.BuildScroll(f, -242)
     f.content:SetWidth(568)
     f.entries = {}
 end
 
 local function showRules(f, run)
+    local saved, own = SideQuestDB.softres.discord, P.Discord(run)
+    if not f.discord:HasFocus() then f.discord:SetText(saved or "") end
+    f.discordNote:SetText(own ~= saved and "This sheet has its own." or saved and "Posted with the rules." or "")
     f.loot:SetChecked(run.autoLoot or false)
     f.special:SetShown(run.mode == "boost" or run.mode == "dkp")
     f.priority:SetShown(run.mode == "prio")
@@ -255,6 +276,17 @@ local function confirmed(key)
     return false
 end
 
+-- The player picked for a drop, waiting for Confirm: { slot, link, who, at }.
+local chosen
+local function chosenFor(drop)
+    return chosen and chosen.slot == drop.slot and chosen.link == drop.link and chosen.who or nil
+end
+local function choose(drop, who)
+    chosen = who and { slot = drop.slot, link = drop.link, who = who, at = GetTime() } or nil
+    asked = {}
+    SQ.Fire("SQ_PUG_CHANGED")
+end
+
 local function giveKey(row)
     return table.concat({ row.drop.slot, row.drop.link, row.winner or "" }, "|")
 end
@@ -264,7 +296,8 @@ local function quickAction(row, shortcut)
     local round = run and run.round
     local drop = row.drop
     if not lootOpen or run ~= row.run or not drop or not row:IsVisible() then return end
-    local function fail(msg) UI.quickLoot.hint:SetText(msg) end
+    local fail = UI.quickLoot.Say
+    fail(nil)
     if SQ.Unsecret(GetLootSlotLink(drop.slot)) ~= drop.link
         or (row.source and SQ.Unsecret(GetLootSourceInfo(drop.slot)) ~= row.source) then
         return fail("Drop changed. Reopen the loot window.")
@@ -283,6 +316,17 @@ local function quickAction(row, shortcut)
         else
             showRolls()
         end
+        return
+    end
+    if action == "review" then return showRolls() end
+    if action == "assign" then
+        if GetTime() - chosen.at < 0.4 then return end
+        local who = chosen.who
+        chosen, resolved[drop.slot] = nil, { link = drop.link }
+        local ok, message
+        if round and round.slot == drop.slot then ok, message = P.Award(who, true, true)
+        else ok, message = P.Assign(who, row.id, drop.slot) end
+        if not ok then resolved[drop.slot] = nil; fail(message) end
         return
     end
     if round ~= row.round or (round and (round.slot ~= drop.slot or round.link ~= drop.link)) then
@@ -313,30 +357,125 @@ local function quickAction(row, shortcut)
         if not ok then resolved[drop.slot] = nil end
     elseif row.action == "hr" then
         ok, message = P.CallHardReserve(row.id, drop.slot)
-        if ok then return fail("Told the group there's no roll.") end
-    elseif row.action == "review" then
-        return showRolls()
+        if ok then return end
     else
         return
     end
     if not ok then fail(message) end
 end
 
+local ROW_W, ROW_H, ROLL_H, MAX_ROLLS = 418, 52, 22, 5
+
+-- One player under the drop being rolled. Click to pick them for it.
+local function rollLine(row, i)
+    local line = CreateFrame("Button", nil, row)
+    line:SetSize(ROW_W - 48, ROLL_H)
+    line:SetPoint("TOPLEFT", 48, -ROW_H - (i - 1) * ROLL_H)
+    line.band = line:CreateTexture(nil, "BACKGROUND")
+    line.band:SetPoint("TOPLEFT", -6, 0)
+    line.band:SetPoint("BOTTOMRIGHT", 6, 0)
+    line.band:SetColorTexture(1, 1, 1, 0.08)
+    line.band:Hide()
+    line.name = label(line, 0, 4, 200, 13)
+    line.spec = label(line, 204, 4, 100, 12, C.mist)
+    line.score = label(line, 308, 4, 62, 13, C.ink, "RIGHT")
+    line:SetScript("OnEnter", function(self)
+        self.band:Show()
+        if not self.who or not row.assign:IsShown() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Click to give it to " .. UI.DisplayName(self.who) .. ". You confirm it next.")
+        GameTooltip:Show()
+    end)
+    line:SetScript("OnLeave", function(self) self.band:Hide(); GameTooltip:Hide() end)
+    line:SetScript("OnClick", function(self)
+        if self.who and row.assign:IsShown() then choose(row.drop, self.who) else showRolls() end
+    end)
+    row.rolls[i] = line
+    return line
+end
+
+-- Lists who has rolled on this drop, best first, and returns the height it takes.
+local function showRollLines(row, rows)
+    local ranked = {}
+    for _, data in ipairs(rows or {}) do if data.value then ranked[#ranked + 1] = data end end
+    local shown = math.min(#ranked, #ranked > MAX_ROLLS and MAX_ROLLS - 1 or MAX_ROLLS)
+    for i = 1, shown do
+        local data, line = ranked[i], row.rolls[i] or rollLine(row, i)
+        -- Only someone the game lets us hand it to can be picked.
+        local candidates = row.round.candidates
+        line.who = candidates and candidates[data.character] and data.character or nil
+        line.name:SetText(UI.DisplayName(data.character))
+        line.name:SetTextColor(unpack(UI.ClassColor[data.class] or C.ink))
+        line.spec:SetText(data.reason or data.off and "Off spec" or data.spec or "")
+        line.score:SetText(tostring(data.score))
+        line.score:SetTextColor(unpack(i == 1 and C.goldHi or C.mist))
+        line:Show()
+    end
+    local lines = shown
+    if #ranked > shown then
+        lines = shown + 1
+        local line = row.rolls[lines] or rollLine(row, lines)
+        line.who = nil
+        line.name:SetText("+" .. #ranked - shown .. " more")
+        line.name:SetTextColor(unpack(C.mist))
+        line.spec:SetText("")
+        line.score:SetText("")
+        line:Show()
+    end
+    for i = lines + 1, #row.rolls do row.rolls[i]:Hide() end
+    return lines > 0 and lines * ROLL_H + 8 or 0
+end
+
 local function quickRow(f, index)
     local row = CreateFrame("Button", nil, f.content)
-    row:SetSize(364, 46)
-    row:SetPoint("TOPLEFT", 0, -(index - 1) * 46)
+    row:SetSize(ROW_W, ROW_H)
+    row.rolls = {}
     row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(34, 34)
-    row.icon:SetPoint("LEFT", 0, 0)
-    UI.ApplyPlaneSkin("item", row.icon, { size = 34 })
-    row.name = label(row, 43, 6, 220, 14)
-    row.detail = label(row, 43, 25, 220, 12, C.mist)
-    row.button = button(row, "Roll", 270, 11, 94, function() quickAction(row) end)
+    row.icon:SetSize(38, 38)
+    row.icon:SetPoint("TOPLEFT", 0, -6)
+    UI.ApplyPlaneSkin("item", row.icon, { size = 38 })
+    row.name = label(row, 48, 6, ROW_W - 48, 14)
+    row.detail = label(row, 48, 28, 196, 12, C.mist)
+    row.assign = button(row, "Assign…", 250, 23, 66, function(self)
+        local drop = row.drop
+        if chosenFor(drop) then return choose(drop, nil) end
+        if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return end
+        local members = R.Members()
+        local candidates = R.Eligibility(row.id, drop.slot, members).candidates or {}
+        _G.MenuUtil.CreateContextMenu(self, function(_, menu)
+            if menu.SetScrollMode then menu:SetScrollMode(360) end
+            for _, member in ipairs(members) do
+                if candidates[member.character] then
+                    menu:CreateButton(UI.DisplayName(member.character), function() choose(drop, member.character) end)
+                end
+            end
+        end)
+    end)
+    row.button = button(row, "Roll", 320, 23, 98, function() quickAction(row) end)
+    UI.PreviewPost(row.button, function()
+        local action, drop, round = row.action, row.drop, row.round
+        if action == "review" then return end
+        if action == "assign" then
+            if round then return P.Preview("award", chosenFor(drop), true) end
+            return P.Preview("assign", drop.link, chosenFor(drop))
+        end
+        if round and (round.slot ~= drop.slot or round.link ~= drop.link) then return nil, "Finish the current roll first." end
+        if action == "roll" then return P.Preview("open", row.id, matchingSlots(drop))
+        elseif action == "hr" then return P.Preview("hard", row.id, drop.slot)
+        elseif action == "give" then return P.Preview("reserver", drop.link, row.winner)
+        elseif action == "send" then return P.Preview("send", drop.link, row.winner)
+        elseif action == "award" then return P.Preview("award", row.winner)
+        elseif action == "stop" then return P.Preview("close")
+        elseif action == "de" then return P.Preview("de") end
+    end)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetHyperlink(self.drop.link)
+        if P.Run() then
+            GameTooltip:AddLine("Alt-click to roll. Alt-Shift-click gives it to the winner. Ctrl-Shift-click sets it aside to disenchant.",
+                C.mist[1], C.mist[2], C.mist[3], true)
+        end
         GameTooltip:Show()
     end)
     local function leave(self)
@@ -365,20 +504,39 @@ local function quickRow(f, index)
 end
 
 -- Greens and blues go to one person: the repair fund, or whoever disenchants. Epics nobody wants have their own.
-local function choosePlayer(owner, set, none)
+local function choosePlayer(owner, set, fail)
     local function pick(character)
         local ok, message = set(character)
-        if not ok then UI.quickLoot.hint:SetText(message) end
+        if not ok then fail(message) end
     end
     if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return pick(SQ.NormalizeUnit("target")) end
     _G.MenuUtil.CreateContextMenu(owner, function(_, menu)
         if menu.SetScrollMode then menu:SetScrollMode(360) end
-        if none then menu:CreateButton(none, function() pick(nil) end) end
+        menu:CreateButton("Nobody", function() pick(nil) end)
         for _, member in ipairs(R.Members()) do
             menu:CreateButton(UI.DisplayName(member.character), function() pick(member.character) end)
         end
     end)
 end
+
+-- The two choices, for the loot window and the PUG Loot page. `fail` shows why one didn't work.
+local function recipientButtons(f, fail)
+    f.cheap = button(f, "", 0, 0, 262, function(self) choosePlayer(self, P.SetCheapTo, fail) end)
+    previews(f.cheap, "cheap")
+    f.disenchanter = button(f, "", 0, 0, 262, function(self) choosePlayer(self, P.SetDisenchanter, fail) end)
+    f.disenchanter:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Who gets drops nobody wants, and items marked for disenchant. Post rules names them.")
+        GameTooltip:Show()
+    end)
+end
+
+local function showRecipients(f, run)
+    f.cheap:SetText(run.cheapTo and "Greens & blues to: " .. UI.DisplayName(run.cheapTo) or "Greens & blues to…")
+    f.disenchanter:SetText(run.disenchanter and "Disenchanter: " .. UI.DisplayName(run.disenchanter) or "Disenchanter…")
+end
+
+local QUICK_W, QUICK_TOP, QUICK_LIST = 460, 74, 340
 
 local function buildQuickLoot()
     local f = UI.CreateChamber(UIParent, "SideQuestQuickLoot")
@@ -392,46 +550,71 @@ local function buildQuickLoot()
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f.rows = {}
-    f.title = label(f, 21, 18, 192, 16, C.goldHi)
-    f.manage = button(f, "Rolls", 230, 12, 82, showRolls)
-    button(f, "Hide", 318, 12, 68, function() dismissed = true; f:Hide() end)
-    f.sheet = label(f, 21, 47, 270, 12, C.mist)
-    f.useSheet = button(f, "Use sheet", 304, 42, 82, function()
-        local ok, reason = P.UseSheet()
-        if not ok then f.hint:SetText(reason) end
-    end, true)
-    f.scroll, f.content = UI.BuildScroll(f.inner, -64)
+    f.title = label(f, 18, 17, 190, 17, C.goldHi)
+    f.post = button(f, "Post loot", 222, 14, 84, function()
+        local ok, reason = SQ.SoftRes.Post(SQ.SoftRes.DropLines(f.drops))
+        f.Say(not ok and reason or nil)
+    end)
+    UI.PreviewPost(f.post, function()
+        local channel, reason = SQ.SoftRes.PostChannel()
+        if not channel then return nil, reason end
+        return channel, SQ.SoftRes.DropLines(f.drops)
+    end)
+    f.manage = button(f, "Rolls", 312, 14, 64, showRolls)
+    button(f, "Hide", 382, 14, 60, function() dismissed = true; f:Hide() end)
+    f.sheet = label(f, 18, 46, 320, 12, C.mist)
+    f.useSheet = button(f, "Use sheet", 352, 42, 90, function() f.Say(select(2, P.UseSheet())) end, true)
+    f.topRule = UI.Hairline(f)
+    f.topRule:SetPoint("TOPLEFT", 18, -QUICK_TOP + 2)
+    f.topRule:SetPoint("TOPRIGHT", -18, -QUICK_TOP + 2)
+    f.scroll, f.content = UI.BuildScroll(f, -QUICK_TOP)
     f.scroll:ClearAllPoints()
-    f.scroll:SetPoint("TOPLEFT", 14, -64)
-    f.cheap = button(f, "", 21, 0, 262, function(self) choosePlayer(self, P.SetCheapTo) end)
+    f.scroll:SetPoint("TOPLEFT", 18, -QUICK_TOP)
+    f.content:SetWidth(ROW_W)
+    -- Why something didn't work. Only there when there's something to say.
+    f.hint = UI.MakeFontString(f, UI.FontBody, 12, C.errorC, "LEFT")
+    f.hint:SetWidth(QUICK_W - 36)
+    f.hint:SetWordWrap(false)
+    function f.Say(message)
+        if (f.hint:GetText() or "") == (message or "") then return end
+        f.hint:SetText(message or "")
+        SQ.Fire("SQ_PUG_CHANGED")
+    end
+    recipientButtons(f, f.Say)
     f.cheap:ClearAllPoints()
-    f.cheap:SetPoint("BOTTOMLEFT", 21, 38)
-    f.disenchanter = button(f, "", 21, 0, 262, function(self) choosePlayer(self, P.SetDisenchanter, "Nobody") end)
+    f.cheap:SetPoint("BOTTOMLEFT", 18, 16)
     f.disenchanter:ClearAllPoints()
-    f.disenchanter:SetPoint("BOTTOMLEFT", 21, 66)
-    f.giveCheap = button(f, "Give all", 0, 0, 96, function()
+    f.disenchanter:SetPoint("BOTTOMRIGHT", -18, 16)
+    f.bottomRule = UI.Hairline(f)
+    f.bottomRule:SetPoint("BOTTOMLEFT", 18, 50)
+    f.bottomRule:SetPoint("BOTTOMRIGHT", -18, 50)
+    f.giveCheap = button(f, "", 0, 0, QUICK_W - 36, function()
         local run = P.Run()
         local slots = P.CheapSlots()
-        if run and run.cheapTo and #slots > 0 and not confirmed("cheap|" .. run.cheapTo .. "|" .. #slots) then
-            f.hint:SetText("Click again to send " .. #slots .. (#slots == 1 and " item" or " items") .. " to "
-                .. UI.DisplayName(run.cheapTo) .. ".")
-            return
-        end
-        local _, message = P.GiveCheap()
-        f.hint:SetText(message)
+        if run and run.cheapTo and #slots > 0 and not confirmed("cheap|" .. run.cheapTo .. "|" .. #slots) then return end
+        local ok, message = P.GiveCheap()
+        f.Say(not ok and message or nil)
     end)
     f.giveCheap:ClearAllPoints()
-    f.giveCheap:SetPoint("BOTTOMRIGHT", -32, 38)
-    f.content:SetWidth(364)
-    f.hint = UI.MakeFontString(f, UI.FontBody, 12, C.mist, "LEFT")
-    f.hint:SetPoint("BOTTOMLEFT", 22, 16)
-    f.hint:SetWidth(368)
-    f.hint:SetWordWrap(false)
+    f:SetScript("OnUpdate", function(_, elapsed)
+        f.tick = (f.tick or 0) + elapsed
+        if f.tick < 0.2 then return end
+        f.tick = 0
+        local run = P.Run()
+        local round = run and run.round
+        for _, row in ipairs(f.rows) do
+            if row:IsShown() and row.action == "stop" and round then
+                row.detail:SetText(math.max(0, round.deadline - GetServerTime()) .. "s left")
+            end
+        end
+    end)
     return f
 end
 
 local function quickState(row, run, round, sheet)
     local drop = row.drop
+    local picked = chosenFor(drop)
+    if picked and run then return "assign", "Confirm", "Give to " .. UI.DisplayName(picked) .. "?" end
     local function sendDE()
         local who, index = P.ToDisenchant(row.id, drop.slot)
         if not who or not index then return end
@@ -442,8 +625,7 @@ local function quickState(row, run, round, sheet)
     if round and round.slot == drop.slot and round.link == drop.link then
         local _, winner, tied = P.Results()
         if not round.closed then
-            return "stop", round.auction and "Stop bids" or "Stop roll",
-                winner and ("Leading: " .. UI.DisplayName(winner.character) .. "   " .. winner.score) or "Waiting for rolls"
+            return "stop", round.auction and "Stop bids" or "Stop roll", math.max(0, round.deadline - GetServerTime()) .. "s left"
         end
         if #round.outside > 0 then return "review", "Review", "Check early or late rolls" end
         if tied then return "review", "Review", "Tie: " .. #tied .. " players" end
@@ -493,7 +675,14 @@ local function quickState(row, run, round, sheet)
                 return nil, "Same roll", "Goes to the next best roll"
             end
         end
-        return nil, "Waiting", detail
+        local _, winner, tied = P.Results()
+        if round.link == drop.link and not round.slot then
+            return "review", "See roll", winner and ((round.closed and "Won: " or "Leading: ") .. UI.DisplayName(winner.character) .. "   " .. winner.score)
+                or tied and "Tie: " .. #tied .. " players" or round.closed and "Roll closed" or "Rolling now"
+        end
+        -- With its roll on show above or below, there's nothing to open.
+        if round.slot then return nil, nil, "After " .. SQ.ItemName(round.id) end
+        return "review", "See roll", (round.closed and "First finish " or "Rolling ") .. SQ.ItemName(round.id)
     end
     local only, index = P.OnlyReserver(row.id, drop.slot)
     if only and index then
@@ -526,7 +715,8 @@ local function refreshLoot()
         return
     end
     local drops = SQ.Loot.GetLootWindowItems()
-    local count, sheet = 0, SQ.SoftRes.ActiveSheet()
+    local count, y, sheet, listed = 0, 0, SQ.SoftRes.ActiveSheet(), {}
+    local giver = run ~= nil and R.MasterLoot()
     for _, drop in ipairs(drops) do
         local id = tonumber(drop.link:match("|Hitem:(%d+)"))
         -- A reload pauses the run. Offer a way back in on raid epics only;
@@ -554,31 +744,54 @@ local function refreshLoot()
             local action, caption, detail = quickState(row, run, row.round, sheet)
             row.action = action
             row.detail:SetText(detail)
-            row.button:SetText(caption)
+            row.button:SetShown(caption ~= nil)
+            row.button:SetText(caption or "")
             row.button:SetEnabled(action ~= nil)
+            row.button:SetSelected(action == "assign" or action == "award" or action == "give" or action == "send")
+            local mine = row.round and row.round.slot == drop.slot and row.round.link == drop.link
+            row.assign:SetShown(action ~= nil and giver and (mine or not row.round))
+            row.assign:SetText(action == "assign" and "Cancel" or "Assign…")
+            row.detail:SetWidth(row.assign:IsShown() and 196 or caption and 266 or ROW_W - 48)
+            row:SetPoint("TOPLEFT", 0, -y)
+            y = y + ROW_H + showRollLines(row, mine and P.Results() or nil)
+            listed[count] = { link = drop.link, quality = row.info.quality }
             row:Show()
         end
     end
     if not f then return end
     for i = count + 1, #f.rows do f.rows[i]:Hide() end
     if count == 0 then f:Hide(); return end
+    f.drops = listed
+    local de = run ~= nil and P.UsesDisenchanter(run)
+    local cheap = run and run.cheapTo and #P.CheapSlots() or 0
     f.cheap:SetShown(run ~= nil)
-    f.giveCheap:SetShown(run ~= nil)
-    f.disenchanter:SetShown(run ~= nil)
+    f.disenchanter:SetShown(de)
+    f.bottomRule:SetShown(run ~= nil)
+    f.giveCheap:SetShown(cheap > 0)
     if run then
-        f.disenchanter:SetText(run.disenchanter and "Disenchanter: " .. UI.DisplayName(run.disenchanter) or "Disenchanter…")
-        local cheap = #P.CheapSlots()
-        f.cheap:SetText(run.cheapTo and "Greens & blues to: " .. UI.DisplayName(run.cheapTo) or "Greens & blues to…")
-        local sure = run.cheapTo and asked.key == "cheap|" .. run.cheapTo .. "|" .. cheap
-        f.giveCheap:SetText(sure and "Confirm " .. cheap or cheap > 0 and "Give all " .. cheap or "Give all")
-        f.giveCheap:SetEnabled(run.cheapTo ~= nil and cheap > 0,
-            not run.cheapTo and "Choose who gets them first." or "No unclaimed greens or blues here.")
+        local half = (QUICK_W - 36 - 8) / 2
+        f.cheap:SetWidth(de and half or QUICK_W - 36)
+        f.disenchanter:SetWidth(half)
+        f.cheap:SetText(run.cheapTo and "Greens: " .. UI.DisplayName(run.cheapTo) or "Greens & blues to…")
+        f.disenchanter:SetText(run.disenchanter and "DE: " .. UI.DisplayName(run.disenchanter) or "Disenchanter…")
     end
-    f.scroll:SetPoint("BOTTOMRIGHT", -24, run and 94 or 34)
-    f:SetSize(418, (run and 174 or 114) + math.min(6, count) * 46)
+    if cheap > 0 then
+        local to = UI.DisplayName(run.cheapTo)
+        f.giveCheap:SetText(asked.key == "cheap|" .. run.cheapTo .. "|" .. cheap and "Click again to give them to " .. to
+            or "Give " .. cheap .. (cheap == 1 and " green or blue to " or " greens & blues to ") .. to)
+    end
+    -- From the bottom up: the two choices, then what they'd hand over now, then a problem if there is one.
+    local bottom = run and 58 or 12
+    f.giveCheap:SetPoint("BOTTOMLEFT", 18, bottom)
+    if cheap > 0 then bottom = bottom + 32 end
+    f.hint:SetPoint("BOTTOMLEFT", 18, bottom + 2)
+    f.hint:SetShown((f.hint:GetText() or "") ~= "")
+    if f.hint:IsShown() then bottom = bottom + 22 end
+    f.scroll:SetPoint("BOTTOMRIGHT", -24, bottom)
+    f:SetSize(QUICK_W, QUICK_TOP + math.min(QUICK_LIST, y) + bottom)
     UI.ApplyWindowScale(f)
-    UI.SetScrollContentHeight(f.scroll, count * 46)
-    f.title:SetText("SideQuest   /   " .. count .. (count == 1 and " drop" or " drops"))
+    UI.SetScrollContentHeight(f.scroll, y)
+    f.title:SetText(count .. (count == 1 and " drop" or " drops"))
     f.manage:SetText(run and "Rolls" or "Options")
     local current = run or P.Saved()
     if current and current.ended then current = nil end
@@ -589,15 +802,16 @@ local function refreshLoot()
         or ("Sheet: " .. sheetName(sheet)))
     -- With no run, each row already offers the sheet.
     f.useSheet:SetShown(current ~= nil and P.SheetToUse() ~= nil)
-    f.hint:SetText(run and "Alt: roll     Alt+Shift: give winner     Ctrl+Shift: mark DE"
-        or "No active run. Starting a run does not start a roll.")
     f:Show()
 end
 
 SQ.On("LOOT_OPENED", function()
     lootOpen, dismissed = true, false
-    resolved, asked = {}, {}
-    if UI.quickLoot then UI.quickLoot.scroll:SetVerticalScroll(0) end
+    resolved, asked, chosen = {}, {}, nil
+    if UI.quickLoot then
+        UI.quickLoot.scroll:SetVerticalScroll(0)
+        UI.quickLoot.hint:SetText("")
+    end
     refreshLoot()
     -- The client can fire LOOT_OPENED before it has populated the item links.
     if (not UI.quickLoot or not UI.quickLoot:IsShown()) and wantsDrops(P.Run()) then
@@ -608,7 +822,7 @@ SQ.On("LOOT_OPENED", function()
     end
 end)
 SQ.On("LOOT_CLOSED", function()
-    lootOpen, asked = false, {}
+    lootOpen, asked, chosen = false, {}, nil
     if UI.quickLoot then UI.quickLoot:Hide() end
 end)
 SQ.On("LOOT_SLOT_CLEARED", function(slot)
@@ -680,6 +894,7 @@ local function buildOpenButton(panel, f, parseItem)
     f.open = button(f, "Start roll", 370, 51, 106, function()
         open(parseItem(f.item), selected())
     end, true)
+    previews(f.open, function() return "open", parseItem(f.item), selected(), (f.Copies()) end)
     f.open:SetScript("OnEvent", function(_, _, id, success)
         local request = pending
         if not request or id ~= request.id then return end
@@ -695,6 +910,8 @@ local function buildOpenButton(panel, f, parseItem)
         if hard ~= f.hard then f.hard = hard; refresh() end
     end)
 end
+
+local COLUMNS = { 14, 166, 252, 358, 446 }
 
 local function buildBoard(panel, acceptLinks, parseItem)
     local f = panel.board
@@ -714,11 +931,13 @@ local function buildBoard(panel, acceptLinks, parseItem)
     f.cancel = button(f, "Cancel", 482, 51, 90, function()
         if f.pick then f.pick = nil; refresh() else P.Cancel() end
     end)
+    UI.PreviewPost(f.cancel, function() if not f.pick then return P.Preview("cancel") end end)
     -- The leader's own call, whatever the rolls say. It asks twice.
     f.force = button(f, "Disenchant", 348, 87, 104, function()
         if not f.confirmDE then f.confirmDE = true; return refresh() end
         result(panel, P.MarkDE(true))
     end)
+    previews(f.force, "de")
     f.title = label(f, 14, 54, 275, 16, C.goldHi)
     f.clock = label(f, 293, 54, 69, 14, C.mist, "RIGHT")
     f.timer = button(f, "", 482, 51, 90, function()
@@ -745,18 +964,40 @@ local function buildBoard(panel, acceptLinks, parseItem)
         refresh()
     end)
     f.useSheet = button(f, "Use sheet", 470, 86, 102, function() result(panel, P.UseSheet()) end, true)
+    recipientButtons(f, function(message) result(panel, false, message) end)
+    f.cheap:SetPoint("TOPLEFT", 14, -116)
+    f.disenchanter:SetPoint("TOPLEFT", 284, -116)
+    f.mats = button(f, "", 14, 146, 262, function(self)
+        if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return end
+        _G.MenuUtil.CreateContextMenu(self, function(_, menu)
+            for _, choice in ipairs(P.MATS) do menu:CreateButton(choice[2], function() P.SetMats(choice[1]) end) end
+            menu:CreateButton("Don't say", function() P.SetMats(nil) end)
+        end)
+    end)
+    f.mats:HookScript("OnEnter", function(self)
+        local mats = P.Mats()
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(mats and "Post rules says: " .. mats[3]
+            or "Who gets the shards and crystals. Post rules tells the group.")
+        GameTooltip:Show()
+    end)
     f.warn = button(f, "Warn again", 460, 87, 112, function() result(panel, P.Warn()) end)
+    previews(f.warn, "warn")
     f.close = button(f, "Stop roll", 370, 51, 106, function() P.Close() end)
+    previews(f.close, "close")
     f.runoff = button(f, "Roll off tie", 370, 51, 106, function() result(panel, P.Runoff()) end, true)
+    previews(f.runoff, "runoff")
     f.de = button(f, "Mark for DE", 370, 51, 106, function() result(panel, P.MarkDE()) end)
+    previews(f.de, "de")
     f.status = label(f, 14, 92, 565, 15, C.goldHi)
     f.reason = label(f, 14, 116, 565, 12, C.mist)
     f.record = button(f, "Record win", 370, 51, 106, function() result(panel, P.Award(f.expected, false, f.pick ~= nil)) end, true)
     f.give = button(f, "Give & record", 460, 87, 112, function()
         if f.giveKey and confirmed(f.giveKey) then result(panel, P.Award(f.expected, true, f.pick ~= nil)) end
     end)
+    for _, b in ipairs({ f.record, f.give }) do previews(b, function() return "award", f.expected, f.pick ~= nil end) end
     f.headers = {}
-    for i, x in ipairs({ 14, 166, 252, 358, 446 }) do
+    for i, x in ipairs(COLUMNS) do
         f.headers[i] = label(f, x, 147, i == 4 and 76 or 120, 12, C.mist2, i == 4 and "RIGHT" or "LEFT")
     end
     f.scroll, f.content = UI.BuildScroll(f, -169)
@@ -868,6 +1109,7 @@ local function drawPending(f, pending, list)
             r.add = button(r, "Add roll", 432, 0, 112, function()
                 result(UI.panels["PUG Loot"], P.AddRoll(r.roll))
             end)
+            previews(r.add, function() return "add", r.roll end)
             f.pending[i] = r
         end
         local class, reason = nil, "Left group"
@@ -1019,12 +1261,24 @@ local function showBoard(f, run, history)
     f.channel:SetShown(ready)
     f.countdown:SetShown(ready)
     f.drops:SetShown(ready)
+    f.cheap:SetShown(ready)
+    local de = ready and P.UsesDisenchanter(run)
+    f.disenchanter:SetShown(de)
+    f.mats:SetShown(de)
+    -- Between drops there are more rows of choices above the list.
+    local shift = de and 60 or ready and 30 or 0
+    f.reason:SetPoint("TOPLEFT", 14, -116 - shift)
+    for i, x in ipairs(COLUMNS) do f.headers[i]:SetPoint("TOPLEFT", x, -147 - shift) end
+    f.scroll:SetPoint("TOPLEFT", 14, -169 - shift)
     local sheet = SQ.SoftRes.ActiveSheet()
     local unused = ready and P.SheetToUse()
     f.useSheet:SetShown(not not unused)
     f.status:SetShown(not ready)
     f.warn:SetShown(rolling and not pick)
     if ready then
+        showRecipients(f, run)
+        local mats = P.Mats()
+        f.mats:SetText(mats and "DE mats: " .. mats[2]:gsub("^%u", string.lower) or "DE mats…")
         f.timer:SetText("Timer: " .. (run.seconds or 30) .. "s")
         f.drops:SetText(run.hideDrops and "Drop list: off" or "Drop list: on")
         local channel = P.RollChannel(run)
@@ -1113,13 +1367,21 @@ function UI.BuildPugLoot(body, sectionChamber, acceptLinks, parseItem, fitListWi
     panel.setup, panel.rules, panel.board = page(parent), page(parent), page(parent)
     panel.sales = page(parent)
     panel.header = page(parent)
-    panel.method = label(panel.header, 14, 13, 160, 16, C.goldHi)
-    panel.post = button(panel.header, "Post rules", 179, 10, 90, function() result(panel, P.PostRules()) end)
-    panel.settings = button(panel.header, "Rules", 275, 10, 70, function()
+    panel.method = label(panel.header, 14, 13, 146, 16, C.goldHi)
+    panel.post = button(panel.header, "Post rules", 164, 10, 84, function() result(panel, P.PostRules()) end)
+    previews(panel.post, "rules")
+    panel.discord = button(panel.header, "Discord", 254, 10, 74, function()
+        if P.Discord(P.Run()) then return result(panel, P.PostDiscord()) end
+        panel.view = "rules"
+        refresh()
+        panel.rules.discord:SetFocus()
+    end)
+    previews(panel.discord, "discord")
+    panel.settings = button(panel.header, "Rules", 334, 10, 60, function()
         panel.view = panel.view ~= "rules" and "rules" or nil; refresh()
     end)
-    panel.reserves = button(panel.header, "Reserves", 523, 10, 84, function() UI.ShowTab("Reserves") end)
-    panel.history = button(panel.header, "History", 351, 10, 76, function()
+    panel.reserves = button(panel.header, "Reserves", 562, 10, 72, function() UI.ShowTab("Reserves") end)
+    panel.history = button(panel.header, "History", 400, 10, 70, function()
         if P.Saved().sales then
             panel.view = panel.view == "split" and "history" or "split"
         else
@@ -1127,7 +1389,7 @@ function UI.BuildPugLoot(body, sectionChamber, acceptLinks, parseItem, fitListWi
         end
         refresh()
     end)
-    panel.finish = button(panel.header, "End run", 433, 10, 84, function()
+    panel.finish = button(panel.header, "End run", 476, 10, 80, function()
         if not P.Run() then panel.view = nil; refresh(); return end
         if not panel.confirm then panel.confirm = true; panel.finish:SetText("Confirm end"); return end
         panel.confirm = nil
@@ -1155,7 +1417,7 @@ function UI.BuildPugLoot(body, sectionChamber, acceptLinks, parseItem, fitListWi
     panel.error:SetWidth(565)
     for _, f in ipairs({ panel.rules, panel.board, panel.sales }) do
         f.scroll:ClearAllPoints()
-        f.scroll:SetPoint("TOPLEFT", 14, f == panel.rules and -210 or -169)
+        f.scroll:SetPoint("TOPLEFT", 14, f == panel.rules and -242 or -169)
         f.scroll:SetPoint("BOTTOMRIGHT", -24, 26)
     end
 end
@@ -1224,6 +1486,7 @@ function UI.RefreshPugLoot()
     if data.mode == "gold" then title = "GDKP   /   " .. data.pot .. "g pot" end
     panel.method:SetText(title .. (run and "" or "   /   Last run"))
     panel.post:SetShown(not not run)
+    panel.discord:SetShown(not not run)
     panel.settings:SetShown(not not run)
     panel.reserves:SetShown(data.mode == "sr")
     panel.settings:SetText(panel.view == "rules" and (data.sales and "Sales" or "Rolls") or "Rules")

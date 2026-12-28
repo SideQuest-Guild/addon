@@ -1422,6 +1422,13 @@ local VIEWS = {
         UI.ShowTab("PUG Loot")
         SideQuest.Loot.activeBid = bid
     end },
+    { name = "pug-ready", setup = function()
+        local bid = SideQuest.Loot.activeBid
+        SideQuest.Loot.activeBid = nil
+        assert(SideQuest.PugLoot.Start("msos"))
+        UI.ShowTab("PUG Loot")
+        SideQuest.Loot.activeBid = bid
+    end },
     { name = "pug-sales", setup = function()
         local bid = SideQuest.Loot.activeBid
         SideQuest.Loot.activeBid = nil
@@ -1698,7 +1705,7 @@ for _, view in ipairs(VIEWS) do
         UI.panels.Reserves.picker:Hide()
         UI.panels.Reserves.chamber:Show()
     end
-    if view.name == "pug-loot" or view.name == "pug-rules" or view.name == "pug-split" then
+    if view.name == "pug-loot" or view.name == "pug-ready" or view.name == "pug-rules" or view.name == "pug-split" then
         SideQuest.PugLoot.Cancel()
         SideQuest.PugLoot.End()
     end
@@ -1708,6 +1715,41 @@ SideQuestDB.events = seededEvents
 UI.RefreshEvents()
 UI.ShowTab("Console")
 UI.ShowConsoleSub("Debug")
+
+-- the loot window's drop list (own top-level frame)
+do
+    local pug, bid = SideQuest.PugLoot, SideQuest.Loot.activeBid
+    SideQuest.Loot.activeBid = nil
+    local function item(id, name, quality) return { name = name, quality = quality, link = "|cffa335ee|Hitem:" .. id .. "|h[" .. name .. "]|h|r" } end
+    WowStub.items[278202] = item(278202, "Dreampiercer", 4)
+    WowStub.items[278217] = item(278217, "Secare'alas, Edge of Shattering Dreams", 4)
+    WowStub.items[278271] = item(278271, "Seed of Unreason", 4)
+    WowStub.items[278300] = item(278300, "Bracers of the Green Fortress", 3)
+    WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+    WowStub.SetUnit("raid1", WowStub.units.player)
+    WowStub.masterLootCandidates = { "Demo1-Whitemane", "Demo2-Whitemane", "Demo3-Whitemane", "Demo4-Whitemane" }
+    assert(pug.Start("msos"))
+    pug.SetDisenchanter("Demo3-Whitemane")
+    WowStub.lootItems = {}
+    for i, id in ipairs({ 278217, 278202, 278271, 278300 }) do WowStub.lootItems[i] = { link = WowStub.items[id].link, sourceGuid = "Boss" } end
+    SideQuest.Fire("LOOT_OPENED")
+    local p = UI.quickLoot
+    local function capture(name) emit(name, p, p:GetWidth(), p:GetHeight(), 1) end
+    capture("drops")
+    p.rows[1].button:GetScript("OnClick")()
+    SideQuest.Fire("CHAT_MSG_SYSTEM", "Demo2 rolls 87 (1-100)")
+    SideQuest.Fire("CHAT_MSG_SYSTEM", "Demo3 rolls 41 (1-100)")
+    SideQuest.Fire("CHAT_MSG_SYSTEM", "Demo4 rolls 94 (1-99)")
+    capture("drops-rolling")
+    p.rows[1].rolls[2]:GetScript("OnClick")(p.rows[1].rolls[2])
+    pug.SetCheapTo("Demo2-Whitemane")
+    capture("drops-assign")
+    pug.Cancel()
+    SideQuest.Fire("LOOT_CLOSED")
+    pug.End()
+    WowStub.lootItems, WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = {}, nil, nil, nil
+    SideQuest.Loot.activeBid = bid
+end
 
 -- bid popup (own top-level frame, not a main-window tab)
 UI.ShowBidPopup("item:30896:Demo Glory of the Defender", 30)

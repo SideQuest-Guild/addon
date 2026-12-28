@@ -4075,6 +4075,17 @@ function reserveUI.itemButton(parent, width, height)
     return b
 end
 
+-- Hover text for a button that posts SoftRes lines. `build` returns them, or nil and why not.
+function reserveUI.preview(btn, build, warn, note)
+    UI.PreviewPost(btn, function()
+        local channel, reason = SideQuest.SoftRes.PostChannel(warn)
+        if not channel then return nil, reason end
+        local lines, why = build()
+        if not lines then return nil, why end
+        return channel, lines, note and note()
+    end)
+end
+
 function reserveUI.post(name)
     local ok, reason = SideQuest.SoftRes.PostBoss(name)
     if not ok then SideQuest.Print(reason) end
@@ -4099,6 +4110,7 @@ function reserveUI.header(view, index, y, sheet, group)
         r.state:SetPoint("RIGHT", -4, 0)
         r.post = createButton(r, "quiet", "Post SRs", 72, 21)
         r.post:SetPoint("RIGHT", r.state, "LEFT", -6, 0)
+        reserveUI.preview(r.post, function() return SideQuest.SoftRes.BossLines(r.boss) end)
         view.bossRows[index] = r
     end
     r:ClearAllPoints()
@@ -4117,6 +4129,7 @@ function reserveUI.header(view, index, y, sheet, group)
     r.expand:SetScript("OnClick", toggle)
     r.post:SetShown(group.boss and not group.down and SideQuest.PugRoster.CanRunLoot())
     r.name:SetPoint("RIGHT", r.post:IsShown() and -176 or (group.boss and -96 or -8), 0)
+    r.boss = group.name
     r.post:SetScript("OnClick", function() reserveUI.post(group.name) end)
     r.state:SetShown(group.boss)
     r.state.label:SetText(group.down and "Undo down" or "Mark down")
@@ -4155,6 +4168,7 @@ function reserveUI.plan(chamber, sheet)
             plan.said = message
             UI.RefreshReserves()
         end)
+        reserveUI.preview(plan.post, function() return sr.PlanLines(sr.ActiveSheet()) end)
         plan.keep = button(plan, 416, "Lock picks", 100, function() sr.ToggleKeep(sr.ActiveSheet()) end)
         plan.keep:HookScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -4332,6 +4346,10 @@ local function buildPickManager(panel, summary)
         report(sr.Deny(request, page.reason:GetText()))
         page:Refresh()
     end)
+    UI.PreviewPost(page.deny, function()
+        local request = page.denying
+        if request then return "Whispers " .. displayName(request.player) .. ":", { (sr.DenyText(request, page.reason:GetText())) } end
+    end)
     submitOnEnter(page.reason, page.deny)
     page.cancel:SetScript("OnClick", function()
         if page.denying then
@@ -4364,6 +4382,15 @@ local function buildPickManager(panel, summary)
         end
         local ok = sr.PostLinks(sr.ActiveSheet())
         report(ok, ok and "Posted instructions to your group." or "Could not post. Join a group and check chat.")
+    end)
+    local function turnsOn() return not sr.Listening() and not SideQuest.LootReserve.IsOpen() end
+    UI.PreviewPost(page.post, function()
+        local sheet = sr.ActiveSheet()
+        if not sheet then return nil, "Start or import a sheet first." end
+        local lines, open = sr.LinkLines(sheet, nil, nil, nil, true)
+        local channel, reason = sr.PostChannel(open)
+        if not channel then return nil, reason end
+        return channel, lines, turnsOn() and "Also turns whispers on. You approve each request." or nil
     end)
     local function find()
         if not sr.ActiveSheet() then report(false, "Start or import a sheet first."); return end
@@ -4411,6 +4438,9 @@ local function buildPickManager(panel, summary)
             r.text:SetPoint("TOPRIGHT", 0, -4)
             r.first = createButton(r, "quiet", "", 76, 23)
             r.first:SetPoint("TOPRIGHT", -82, 0)
+            UI.PreviewPost(r.first, function()
+                if r.request then return "Whispers " .. displayName(r.request.player) .. ":", { sr.ApproveText(r.request) } end
+            end)
             r.last = createButton(r, "quiet", "", 76, 23)
             r.last:SetPoint("TOPRIGHT")
             page.rows[i] = r
@@ -4479,12 +4509,14 @@ local function buildPickManager(panel, summary)
             r.item:EnableMouse(item ~= nil)
             r.text:SetTextColor(unpack(color or C.ink))
             r.text:SetText(text)
+            r.request = nil
             r.first:SetShown(first ~= nil)
             r.first.label:SetText(first or "")
             r.first:SetScript("OnClick", onFirst)
             r.last:SetShown(last ~= nil)
             r.last.label:SetText(last or "")
             r.last:SetScript("OnClick", onLast)
+            return r
         end
         local member = sheet and not busy and SideQuest.PugRoster.Resolve(SideQuest.PugRoster.Members(), self.player:GetText())
         if member then
@@ -4529,7 +4561,7 @@ local function buildPickManager(panel, summary)
             local id = tonumber(request.query)
             local item = id and (sheet.items[id] or { id = id, name = SideQuest.ItemName(id) })
             local name = item and item.name or request.query
-            draw(displayName(request.player) .. " asks for   " .. name, item and "Approve" or "Find item", function()
+            local r = draw(displayName(request.player) .. " asks for   " .. name, item and "Approve" or "Find item", function()
                 if item then
                     report(sr.Approve(request))
                     return self:Refresh()
@@ -4546,6 +4578,7 @@ local function buildPickManager(panel, summary)
                 self:Refresh()
                 self.reason:SetFocus()
             end, C.gold, item)
+            r.request = item and request
         end
         local filter = self.filter:GetText():lower():gsub(" ", "-")
         if sheet and not swap then
@@ -4907,6 +4940,16 @@ function reserveUI.picker(panel, summary)
         if lr.IsOpen() then return report(lr.SetOpen(false)) end
         if lr.Theirs() or ensureSheet() then report(lr.SetOpen(true, defaults().timer)) end
     end)
+    reserveUI.preview(page.open, function()
+        if lr.IsOpen() then return lr.SetOpenLines(false) end
+        local view, d = current(), defaults()
+        local sheet = lr.Theirs() and sr.ActiveSheet() or view.mine and view.sheet
+        -- What ensureSheet would start. It has no link until the website has it.
+            or { create = {}, raid = view.raids[1], reserves = d.limit, allow_double = not d.single, copies = d.copies,
+                keep = d.keep, blind = d.blind, usable = d.usable, items = {}, itemOrder = {}, entries = {}, hard_reserves = {},
+                route = { hidden = {}, down = {}, folded = {} } }
+        return lr.SetOpenLines(true, sheet, d.timer)
+    end, true)
 
     -- Whole types and the reasons, for the leader.
     local paneScroll, pane = buildScroll(parent, -100)
@@ -5382,15 +5425,19 @@ local function buildSheetHistory(panel, summary)
         page.scroll:SetVerticalScroll(0)
         page:Refresh()
     end)
-    page.post:SetScript("OnClick", function()
+    local function chosen()
         local rows = {}
         for _, row in ipairs(page.listed) do
             if page.picked[row] or page.ticked == 0 then rows[#rows + 1] = row end
         end
-        local ok, message = sr.PostLoot(rows)
+        return rows
+    end
+    page.post:SetScript("OnClick", function()
+        local ok, message = sr.PostLoot(chosen())
         setStateText(page.status, message, not ok)
         if ok then page.picked = {}; page:Refresh() end
     end)
+    reserveUI.preview(page.post, function() return sr.LootLines(chosen()) end)
     function page:Open()
         self.picked, self.filterDE = {}, false
         self.all = sr.ActiveSheet() == nil
@@ -5677,6 +5724,12 @@ function UI.BuildReservesPanel(body)
             setStateText(importResult, "Join a group first.", true)
         end
     end)
+    UI.PreviewPost(postLinksBtn, function()
+        local lines, open = SideQuest.SoftRes.LinkLines(SideQuest.SoftRes.ActiveSheet())
+        local channel, reason = SideQuest.SoftRes.PostChannel(open)
+        if not channel then return nil, reason end
+        return channel, lines
+    end)
 
     chamber.editBox, chamber.importBtn, chamber.importResult = editBox, importBtn, importResult
     chamber.headerText = headerText
@@ -5750,6 +5803,7 @@ function UI.BuildReservesPanel(body)
     chamber.postNext = createButton(chamber.inner, "primary", "Post next", 96, 23)
     chamber.postNext:SetPoint("TOPRIGHT", -284, -65)
     chamber.postNext:SetScript("OnClick", function() reserveUI.post() end)
+    reserveUI.preview(chamber.postNext, function() return SideQuest.SoftRes.BossLines() end)
 
     local scroll, content = buildScroll(chamber.inner, -100)
     scroll:ClearAllPoints()
@@ -6006,8 +6060,13 @@ function UI.RefreshReserves()
     if not chamber.noReserveHeading then
         chamber.noReserveHeading = createSubHeading(chamber.roster, "No reserve")
         chamber.whisperAllBtn = createButton(chamber.roster, "quiet", "Whisper all", 92, 21)
+        UI.PreviewPost(chamber.whisperAllBtn, function()
+            local n = chamber.whisperCount
+            return "Whispers " .. n .. (n == 1 and " player:" or " players:"), { SoftRes.WhisperText(SoftRes.ActiveSheet()) }
+        end)
         chamber.noReserveEmptyText = makeFontString(chamber.roster, FONT_BODY, 12, C.mist, "LEFT")
     end
+    chamber.whisperCount = #noReserve
     local whisper = #noReserve > 0 and (sheet.url ~= nil or SoftRes.Listening())
     chamber.noReserveHeading:SetPoint("TOPLEFT", 0, -y - 3)
     chamber.noReserveHeading:SetPoint("TOPRIGHT", whisper and -100 or 0, -y - 3)
@@ -6032,12 +6091,16 @@ function UI.RefreshReserves()
         if not row then
             row = createNoReserveRow(chamber.roster)
             chamber.noReserveRows[i] = row
+            UI.PreviewPost(row.whisperBtn, function()
+                return "Whispers " .. displayName(row.character) .. ":", { SoftRes.WhisperText(SoftRes.ActiveSheet()) }
+            end)
         end
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 0, -y)
         row:SetPoint("TOPRIGHT", 0, -y)
         y = y + 38
         setNameRow(row.nameRow, m.character, m.class)
+        row.character = m.character
         row.whisperBtn:SetShown(sheet.url ~= nil or SoftRes.Listening())
         row.whisperBtn:SetScript("OnClick", function()
             SideQuest.SendWhisper(m.character, SoftRes.WhisperText(sheet))
@@ -8560,6 +8623,12 @@ function UI.BuildConsoleAnnounce(panel)
             editBox:SetText("")
             UI.RefreshConsoleAnnounce()
         end
+    end)
+    UI.PreviewPost(postBtn, function()
+        local text = editBox:GetText()
+        if not text or text == "" then return nil, "Write something first." end
+        return "GUILD", { SideQuest.Announce.Line(text) }, "Members also see it in their SideQuest window"
+            .. (discordCheck:GetChecked() and ", and it goes to Discord with your next sync." or ".")
     end)
 
     local recentHeading = createSubHeading(chamber.inner, "Recently posted")

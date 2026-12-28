@@ -468,6 +468,34 @@ local function createButton(parent, kind, text, width, height)
     return btn
 end
 
+local POSTS = { RAID_WARNING = "Posts as a raid warning:", RAID = "Posts in raid chat:", PARTY = "Posts in party chat:",
+    GUILD = "Posts in guild chat:" }
+
+--- Hovering `btn` shows what a click sends. `preview` returns the channel (or a heading of its own), the lines and an
+--- optional note, or nil and why it can't post.
+local function previewPost(btn, preview)
+    local function show()
+        if not btn.__enabled then return end
+        local where, lines, note = preview()
+        if not where and not lines then
+            if GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
+            return
+        end
+        GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+        if where then
+            GameTooltip:SetText(POSTS[where] or where, C.goldHi[1], C.goldHi[2], C.goldHi[3])
+            for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1, true) end
+            if note then GameTooltip:AddLine(note, C.mist[1], C.mist[2], C.mist[3], true) end
+        else
+            GameTooltip:SetText(lines)
+        end
+        GameTooltip:Show()
+    end
+    btn:HookScript("OnEnter", show)
+    -- A click often changes what the next one does.
+    btn:SetScript("PostClick", function() if btn:IsVisible() and GameTooltip:IsOwned(btn) then show() end end)
+end
+
 --------------------------------------------------------------------------
 -- Field wells (EditBoxes): a sunken chamfered well (FieldWell.tga,
 -- 3-sliced); the rim warms to gold while focused; placeholder text shows
@@ -609,6 +637,16 @@ end
 -- (ScrollThumb.tga) in a dark channel along the chamber's right inner edge.
 --------------------------------------------------------------------------
 
+-- The game's scroll range also counts hidden rows left over from a longer list. Go by the height the list was given.
+local function fitScrollBar(scroll)
+    local bar, height = scroll.ScrollBar, scroll.listHeight
+    if not bar or not height then return end
+    local range = math.max(0, height - scroll:GetHeight())
+    if range < 1 then range = 0 end
+    bar:SetMinMaxValues(0, range)
+    bar:SetShown(range > 0)
+end
+
 local function buildScroll(parent, top)
     local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 14, top or -14)
@@ -650,6 +688,8 @@ local function buildScroll(parent, top)
     if UI.ApplyPlaneSkin then
         UI.ApplyPlaneSkin("scroll", scroll)
     end
+    scroll:HookScript("OnScrollRangeChanged", fitScrollBar)
+    scroll:HookScript("OnSizeChanged", fitScrollBar)
     return scroll, content
 end
 
@@ -661,6 +701,8 @@ local function setScrollContentHeight(scroll, contentHeight)
     if scroll.UpdateScrollChildRect then
         scroll:UpdateScrollChildRect()
     end
+    scroll.listHeight = contentHeight or 0
+    fitScrollBar(scroll)
 end
 
 --------------------------------------------------------------------------
@@ -999,6 +1041,7 @@ UI.CreateChamber = createChamber
 UI.CreateRibbon = createRibbon
 UI.CreateSubHeading = createSubHeading
 UI.CreateButton = createButton
+UI.PreviewPost = previewPost
 UI.SkinEditBox = skinEditBox
 UI.CreateLinkBox = createLinkBox
 UI.CreateCheckbox = createCheckbox

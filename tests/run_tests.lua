@@ -62,6 +62,8 @@ end
 --------------------------------------------------------------------------
 
 local function resetAddon()
+    -- A window the last test left open would still take shift-clicks from this one.
+    if SideQuest.UI and SideQuest.UI.main then SideQuest.UI.main:Hide() end
     SideQuestDB = nil
     SideQuest.InitDB()
     SideQuest.Rules.active = nil
