@@ -25,6 +25,7 @@ read_globals = {
     StaticPopupDialogs = { fields = { SIDEQUEST_CALENDAR_PENDING = writable, SIDEQUEST_UPDATE_READY = writable } },
     "UISpecialFrames",
     -- WoW client API used by the addon
+    "UnitGroupRolesAssigned", "LOCALIZED_CLASS_NAMES_MALE", "C_TooltipInfo", "ITEM_CLASSES_ALLOWED",
     "CreateFrame", "UIParent", "GetServerTime", "GetTime", "GetNormalizedRealmName", "date",
     "PlaySoundFile", "StopSound",
     "UnitName", "UnitGUID", "UnitClass", "UnitLevel", "UnitRace", "UnitExists", "UnitIsPlayer", "IsInRaid", "IsInGroup",
@@ -286,7 +287,7 @@ files["tests/test_roll_window.lua"] = {
 }
 
 files["tests/test_pug_loot.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "GetCurrentRegion" },
+    globals = { "WowStub", "SideQuestDB", "GetCurrentRegion", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "LE_GAME_ERR_TRADE_COMPLETE" },
 }
 
 files["tests/test_loot_sessions.lua"] = {
@@ -318,7 +319,7 @@ files["tests/test_reserve_chat.lua"] = {
 }
 
 files["tests/test_loot_reserve.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "UnitIsGroupLeader", "C_Item" },
+    globals = { "WowStub", "SideQuestDB", "UnitIsGroupLeader", "C_Item", "C_TooltipInfo", "ITEM_CLASSES_ALLOWED", "RandomRoll" },
 }
 
 files["tests/test_softres.lua"] = {

@@ -110,6 +110,11 @@ return function(h)
         local gave, original = {}, SQ.Loot.GiveMasterLoot
         SQ.Loot.GiveMasterLoot = function(slot, index) gave[#gave + 1] = slot .. ":" .. index; return true end
         f.giveCheap:GetScript("OnClick")(f.giveCheap)
+        h.assertEq(#gave, 0)
+        h.assertEq(f.giveCheap:GetText(), "Confirm 2")
+        h.assertEq(f.hint:GetText(), "Click again to send 2 items to Red Fox.")
+        WowStub.Advance(1)
+        f.giveCheap:GetScript("OnClick")(f.giveCheap)
         h.assertEq(table.concat(gave, " "), "4:2 3:2")
         -- Kept for the group on purpose: still the ones to hand over, and the reason goes along.
         S.CycleKind(S.ActiveSheet(), "cheap")

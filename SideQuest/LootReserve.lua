@@ -11,10 +11,10 @@ local deflate = LibStub("LibDeflate")
 
 local PREFIX, PREFIXES = "LootReserve", 40 -- it spreads its messages over 41 prefixes: the game throttles each one
 local OP = { Version = 1, Hello = 3, SessionInfo = 4, SessionStop = 5, SessionReset = 6, ReserveItem = 7,
-    ReserveResult = 8, ReserveInfo = 9, CancelReserve = 10, CancelResult = 11, OptOut = 15, OptIn = 16,
-    OptResult = 17, OptInfo = 18, Totals = 20 }
+    ReserveResult = 8, ReserveInfo = 9, CancelReserve = 10, CancelResult = 11, RequestRoll = 12, PassRoll = 13, OptOut = 15, OptIn = 16,
+    OptResult = 17, OptInfo = 18, SendWinner = 19, Totals = 20 }
 local PLAIN = 3 -- opcodes up to here are sent uncompressed
-local RESERVE = { ok = 0, closed = 3, item = 5, already = 6, limit = 7, kept = 9, usable = 17 }
+local RESERVE = { ok = 0, closed = 3, item = 5, already = 6, limit = 7, kept = 9, copies = 11, class = 13, full = 15, usable = 17 }
 local CANCEL = { ok = 0, closed = 3, none = 6, forced = 7, kept = 8 }
 local REFUSED = { [1] = "You're not in the raid.", [2] = "No reserves are open.", [3] = "Picks are closed right now.",
     [4] = "You're not on the list for this raid.", [5] = "That item can't be reserved.", [6] = "You already have that one.",
@@ -180,6 +180,19 @@ local function shown(sheet, entry, character)
     return n == 0 and entry and sr.IsKept(sheet, character) and "#" or n
 end
 
+-- LootReserve's class numbers are the game's, as bits.
+local CLASS_BIT = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128, WARLOCK = 256, DRUID = 1024 }
+
+-- What LootReserve should know about one item, in its own shorthand: "-" can't be reserved, "+" isn't in its list,
+-- C = classes, L = most reserves. It counts reserves and we count players, so L only goes out when that's the same.
+local function condition(sheet, id, known)
+    if sr.IsHard(sheet, id) then return "-" end
+    local text, rule, mask = known and "" or "+", sheet.itemRules and sheet.itemRules[id], 0
+    for _, class in ipairs(rule and rule.classes or {}) do mask = mask + (CLASS_BIT[class] or 0) end
+    local cap = sr.CopyLimit(sheet) == 1 and sr.Cap(sheet, id)
+    return text .. (mask > 0 and "C" .. mask or "") .. (cap and "L" .. cap or "")
+end
+
 -- Everything a pick can change: each item's reservers (repeated for a double), what each member has left, and the
 -- rules (limit, hard reserves). Comparing two of these tells what to send.
 local function snapshot(sheet)
@@ -202,14 +215,15 @@ local function snapshot(sheet)
             table.insert(s.items[id], names[entry] or entry.character)
         end
     end
-    local rules = { tostring(sheet.allow_double), sheet.reserves or 2, tostring(sheet.blind), tostring(sheet.usable) }
+    local rules = { tostring(sheet.allow_double), sheet.reserves or 2, tostring(sheet.blind), tostring(sheet.usable), sheet.copies or 0 }
     s.conditions = {}
     local known = raidItems[sheet.raid] or {}
     for id in pairs(known) do
-        if sr.IsHard(sheet, id) then s.conditions[#s.conditions + 1] = id .. "=-" end
+        local text = condition(sheet, id, true)
+        if text ~= "" then s.conditions[#s.conditions + 1] = id .. "=" .. text end
     end
     for id in pairs(sheet.items) do
-        if not known[id] then s.conditions[#s.conditions + 1] = id .. (sr.IsHard(sheet, id) and "=-" or "=+") end
+        if not known[id] then s.conditions[#s.conditions + 1] = id .. "=" .. condition(sheet, id, false) end
     end
     table.sort(s.conditions)
     s.rules = table.concat(rules, "/") .. "/" .. table.concat(s.conditions, ";")
@@ -220,6 +234,9 @@ end
 function LR.Remaining()
     return host and host.ends and math.max(0, host.ends - GetServerTime()) or nil
 end
+
+-- Most reserves one player may put on an item.
+local function multi(sheet) return sheet.allow_double and (sheet.copies or sheet.reserves or 2) or 1 end
 
 local function sendInfo(target, starting)
     local sheet = hostSheet()
@@ -250,7 +267,7 @@ local function sendInfo(target, starting)
     end
     send(target and address(target), OP.SessionInfo, starting == true, host.start, host.accepting,
         table.concat(info, ";"), CATEGORY[sheet.raid] or "", string.format("%.2f", LR.Remaining() or 0), host.length or 0,
-        table.concat(items, ";"), table.concat(s.conditions, ";"), sheet.usable == true, sheet.blind == true, sheet.allow_double and (sheet.reserves or 2) or 1,
+        table.concat(items, ";"), table.concat(s.conditions, ";"), sheet.usable == true, sheet.blind == true, multi(sheet),
         table.concat(opt, ";"), s.total, s.missing)
 end
 
@@ -395,7 +412,7 @@ function LR.SetOpen(on, seconds, quiet)
     if again then
         host.accepting = true
     else
-        host = { code = sheet.code, start = GetServerTime(), accepting = true, out = {} }
+        host = { code = sheet.code, start = GetServerTime(), accepting = true, out = {}, chatting = {}, told = {} }
     end
     host.length = seconds and seconds > 0 and seconds or nil
     host.ends = host.length and GetServerTime() + host.length or nil
@@ -412,15 +429,32 @@ function LR.SetOpen(on, seconds, quiet)
     return true, "Picks are open. SideQuest and LootReserve players can pick now."
 end
 
+local WHY = { class = RESERVE.class, usable = RESERVE.usable, full = RESERVE.full }
+
+-- Players reserving in chat can't see who else wants their item, so tell them. Off unless the leader turned it on.
+local function tellOthers(sheet, character, id)
+    local once = character .. id -- someone who keeps changing their mind doesn't whisper everyone again
+    if not SideQuestDB.softres.contested or sheet.blind or host.told[once] then return end
+    host.told[once] = true
+    local reservers, name, link = sr.Reservers(sheet, id), SQ.GetItemInfo(id)
+    for _, r in ipairs(reservers) do
+        if r.character ~= character and host.chatting[r.character] then
+            SQ.SendWhisper(r.character, wire(character) .. " also reserved " .. (link or name or SQ.ItemName(id)) .. ". "
+                .. #reservers .. " of you have it now.")
+        end
+    end
+end
+
 -- (LootReserve result, message) for `character` taking `id`.
 local function take(character, id)
     local sheet = hostSheet()
     if not sheet or not host.accepting then return RESERVE.closed end
     if sr.IsHard(sheet, id) then return RESERVE.item end
     local member = memberOf(character)
-    if member and sr.Unusable(sheet, member, id) then return RESERVE.usable end
     local entry = sr.EntryFor(sheet, character)
-    if entry and not sheet.allow_double and count(entry.items, id) > 0 then return RESERVE.already end
+    local blocked = sr.Blocked(sheet, member or { class = entry and entry.class }, entry, id)
+    if blocked == "copies" then return sheet.allow_double and RESERVE.copies or RESERVE.already end
+    if blocked then return WHY[blocked] end
     if left(sheet, entry, character) == 0 then
         return entry and character ~= me() and sr.IsKept(sheet, character) and RESERVE.kept or RESERVE.limit
     end
@@ -428,6 +462,7 @@ local function take(character, id)
     host.asked = character
     local ok, message = sr.ChangePick(sheet, { id = id, name = SQ.ItemName(id) }, character, false, "Picked in game")
     host.asked = nil
+    if ok and not (entry and count(entry.items, id) > 1) then tellOthers(sheet, character, id) end
     return ok and RESERVE.ok or RESERVE.closed, message
 end
 
@@ -505,13 +540,14 @@ local function mirror()
 end
 
 local function conditions(text)
-    local hard, custom = {}, {}
+    local hard, custom, classes, caps = {}, {}, {}, {}
     for _, row in ipairs(list(text, ";")) do
         local id, packed = row:match("^(%d+)=(.*)$")
         id = tonumber(id)
         if id and packed:find("-", 1, true) then hard[id] = true elseif id and packed:find("+", 1, true) then custom[id] = true end
+        if id then classes[id], caps[id] = tonumber(packed:match("C(%d+)")), tonumber(packed:match("L(%d+)")) end
     end
-    return hard, custom
+    return hard, custom, classes, caps
 end
 
 local function onSessionInfo(member, raw, p)
@@ -546,7 +582,7 @@ local function onSessionInfo(member, raw, p)
             end
         end
     end
-    s.hard, s.custom = conditions(p[9] or "")
+    s.hard, s.custom, s.classes, s.caps = conditions(p[9] or "")
     for _, row in ipairs(list(p[13], ";")) do
         local name, out = row:match("^(.-)=(%d)")
         if name and SQ.NormalizeName(name) == mine then s.out = out == "1" end
@@ -609,6 +645,38 @@ local visiting = {
 }
 
 --------------------------------------------------------------------------
+-- Rolls: a popup for players who have LootReserve, and theirs for us.
+--------------------------------------------------------------------------
+
+local SELF = "SQ" -- a field LootReserve ignores, so SideQuest players don't get the same roll twice
+
+--- Shows LootReserve's roll popup. call = { id, players = { character, once per roll they have }, reserved, stages,
+-- seconds }. It takes a reserve roll only from the host of its session; anything else is an "offer" to roll.
+function LR.CallRoll(call)
+    local names, reserved = {}, call.reserved and hostSheet() ~= nil
+    for i, character in ipairs(call.players) do names[i] = wire(character) end
+    local stages = call.stages or call.reserved and not reserved and { "Reserved" } or {}
+    send(nil, OP.RequestRoll, call.id .. ",0", table.concat(names, ","), not reserved, string.format("%.2f", call.seconds),
+        call.seconds, table.concat(stages, ","), false, #stages > 1, false, SELF)
+end
+
+--- Closes that popup.
+function LR.EndRoll()
+    send(nil, OP.RequestRoll, "0,0", "", true, "0.00", 0, "", false, false, false, SELF)
+end
+
+--- Tells LootReserve players who won, for its win and loss messages.
+function LR.SayWinner(id, winner, losers, value, reserved)
+    local names = {}
+    for i, character in ipairs(losers) do names[i] = wire(character) end
+    reserved = reserved and hostSheet() ~= nil
+    send(nil, OP.SendWinner, id .. ",0", wire(winner), table.concat(names, ","), value or "", not reserved, "", false, SELF)
+end
+
+--- Passes on a roll a LootReserve host called.
+function LR.PassRoll(character, id) send(address(character), OP.PassRoll, id .. ",0") end
+
+--------------------------------------------------------------------------
 -- Receiving.
 --------------------------------------------------------------------------
 
@@ -640,6 +708,13 @@ local function onMessage(prefix, text, channel, sender)
         end
     elseif op == OP.SessionInfo then
         onSessionInfo(member, sender, params)
+    elseif op == OP.RequestRoll or op == OP.SendWinner then
+        -- LootReserve on this computer shows its own popup, and SideQuest's calls are read from chat (RollWatch.lua).
+        if not loaded() and params[op == OP.RequestRoll and 10 or 8] ~= SELF then
+            SQ.Fire(op == OP.RequestRoll and "SQ_LR_ROLL" or "SQ_LR_WINNER", member, params)
+        end
+    elseif op == OP.PassRoll then
+        SQ.Fire("SQ_LR_PASS", member.character, tonumber((params[1] or ""):match("^%d+")))
     elseif hosting[op] then
         if hostSheet() then hosting[op](member, sender, params) end
     elseif visiting[op] and session and session.host == member.character then
@@ -761,9 +836,10 @@ function LR.View()
         local s = host and host.sent or nil
         local entry = sr.EntryFor(sheet, me())
         return { mine = true, host = me(), sheet = sheet, accepting = LR.IsOpen(), raids = { sheet.raid },
-            left = left(sheet, entry, me()), max = sr.PickLimit(sheet, entry, me()), multi = sheet.allow_double and sheet.reserves or 1,
+            left = left(sheet, entry, me()), max = sr.PickLimit(sheet, entry, me()), multi = multi(sheet),
             ends = LR.IsOpen() and host.ends or nil, out = host and host.out[me()], total = s and s.total or 0, missing = s and s.missing or 0, custom = sheet.items,
             hard = function(id) return sr.IsHard(sheet, id) end,
+            classes = function(id) return sr.Classes(sheet, id) end, cap = function(id) return sr.Cap(sheet, id) end,
             names = function(id)
                 local names = {}
                 for _, r in ipairs(sr.Reservers(sheet, id)) do
@@ -778,7 +854,14 @@ function LR.View()
     return { host = session.host, accepting = session.accepting, raids = session.raids, left = session.left,
         max = session.max, locked = session.locked, out = session.out, multi = session.multi, total = session.total,
         missing = session.missing, blind = session.blind, custom = custom, ends = session.accepting and session.ends or nil,
-        hard = function(id) return session.hard[id] == true end,
+        hard = function(id) return session.hard[id] == true end, cap = function(id) return session.caps[id] end,
+        classes = function(id)
+            local mask, classes = session.classes[id] or 0, {}
+            for _, class in ipairs(SQ.PugRoster.CLASSES) do
+                if mask % (CLASS_BIT[class] * 2) >= CLASS_BIT[class] then classes[#classes + 1] = class end
+            end
+            return #classes > 0 and classes or SQ.PugRoster.ItemClasses(id)
+        end,
         names = function(id) return session.items[id] or {} end }
 end
 
@@ -857,6 +940,7 @@ function LR.Taking() return LR.IsOpen() or session ~= nil and session.accepting 
 
 --- Reserves or cancels one copy of `id` for a player who asked in chat: the same checks as their own click.
 function LR.Take(character, id)
+    if host then host.chatting[character] = true end
     local code, message = take(character, id)
     if code == RESERVE.ok then return true end
     return false, message or REFUSED[code]
@@ -919,7 +1003,7 @@ SQ.On("PLAYER_ENTERING_WORLD", function()
             SideQuestDB.softres.open = nil
             return
         end
-        host = { code = open.code, start = open.start, accepting = open.accepting, out = open.out or {},
+        host = { code = open.code, start = open.start, accepting = open.accepting, out = open.out or {}, chatting = {}, told = {},
             ends = open.ends, length = open.length }
         host.sent = snapshot(sheet)
         sendInfo()

@@ -35,6 +35,97 @@ local function rulesFrom(payload)
     return rules
 end
 
+local MAX_WHY = 40 -- it goes in front of an item link in a 255-letter line
+local function whyText(text)
+    text = SideQuest.Utf8Cut((type(text) == "string" and text or ""):gsub("[|%c()]", ""):match("^%s*(.-)%s*$"), MAX_WHY)
+    return text ~= "" and text or nil
+end
+
+-- The website's `limits` onto our fields. limitsFor writes them back.
+local function readLimits(sheet, limits)
+    local function number(value, most)
+        return type(value) == "number" and value >= 1 and value <= most and math.floor(value) or nil
+    end
+    local function rows(value) return type(value) == "table" and value or {} end
+    sheet.cap, sheet.copies, sheet.usable = number(limits.cap, 40), number(limits.copies, 12), limits.usable == true or nil
+    local why = rows(limits.why)
+    sheet.why = { hr = whyText(why.hr), de = whyText(why.de) }
+    if limits.cheap == "hr" or limits.cheap == "de" then sheet.own = { cheap = true } end
+    sheet.deKinds = { cheap = limits.cheap == "de" or nil }
+    for _, key in ipairs(rows(limits.de_kinds)) do if type(key) == "string" then sheet.deKinds[key] = true end end
+    sheet.de, sheet.itemRules, sheet.bonus, sheet.extra = {}, {}, {}, {}
+    for _, row in ipairs(rows(limits.items)) do
+        if type(row) == "table" and type(row.id) == "number" then
+            local classes = {}
+            for _, class in ipairs(rows(row.classes)) do if type(class) == "string" then classes[#classes + 1] = class end end
+            local rule = { cap = number(row.cap, 40), note = whyText(row.note), classes = #classes > 0 and classes or nil }
+            sheet.de[row.id] = row.de == true or nil
+            sheet.itemRules[row.id] = next(rule) and rule or nil
+        end
+    end
+    for _, row in ipairs(rows(limits.bonus)) do
+        local n = type(row) == "table" and type(row.name) == "string" and number(row.n, 8)
+        if n and row.who == "player" then sheet.extra[SideQuest.CanonicalName(row.name) or row.name] = n
+        elseif n and (row.who == "class" or row.who == "role") then sheet.bonus[row.who .. ":" .. row.name] = n end
+    end
+end
+
+-- The same rows in the same order as the website writes them, so equal limits compare equal.
+local function limitsFor(sheet)
+    local limits = { v = 1, cap = sheet.cap, copies = sheet.copies, usable = sheet.usable }
+    if sheet.own and sheet.own.cheap then limits.cheap = sheet.deKinds and sheet.deKinds.cheap and "de" or "hr" end
+    local kinds, ids, bonus = {}, {}, {}
+    for key in pairs(sheet.deKinds or {}) do
+        if key ~= "cheap" and sheet.rules and sheet.rules.hr[key] then kinds[#kinds + 1] = key end
+    end
+    table.sort(kinds)
+    if #kinds > 0 then limits.de_kinds = kinds end
+    if sheet.why and (sheet.why.hr or sheet.why.de) then limits.why = { hr = sheet.why.hr, de = sheet.why.de } end
+    for id, rule in pairs(sheet.itemRules or {}) do
+        if rule.cap or rule.note or rule.classes and #rule.classes > 0 then ids[id] = true end
+    end
+    for id in pairs(sheet.de or {}) do if sheet.hard_reserves[id] then ids[id] = true end end
+    local items = {}
+    for id in pairs(ids) do
+        local rule = sheet.itemRules and sheet.itemRules[id] or {}
+        items[#items + 1] = { id = id, cap = rule.cap, note = rule.note,
+            classes = rule.classes and #rule.classes > 0 and rule.classes or nil,
+            de = sheet.de and sheet.de[id] and sheet.hard_reserves[id] or nil }
+    end
+    table.sort(items, function(a, b) return a.id < b.id end)
+    if #items > 0 then limits.items = items end
+    for name, n in pairs(sheet.extra or {}) do bonus[#bonus + 1] = { who = "player", name = name, n = n } end
+    for key, n in pairs(sheet.bonus or {}) do
+        local who, name = key:match("^(%a+):(.+)$")
+        bonus[#bonus + 1] = { who = who, name = name, n = n }
+    end
+    table.sort(bonus, function(a, b) return a.who .. a.name < b.who .. b.name end)
+    if #bonus > 0 then limits.bonus = bonus end
+    return limits
+end
+
+-- Every limit in one string, or "" when there are none. Read in and written out first, so either side's order and
+-- leftovers don't count as a difference.
+local function limitsKey(payload)
+    if type(payload.limits) ~= "table" then return "" end
+    local sheet = { hard_reserves = {}, rules = rulesFrom(payload) }
+    for _, id in ipairs(payload.hard_reserves or {}) do sheet.hard_reserves[id] = true end
+    readLimits(sheet, payload.limits)
+    local limits = limitsFor(sheet)
+    local parts, why = {}, limits.why or {}
+    for _, key in ipairs({ "cap", "copies", "usable", "cheap" }) do
+        if limits[key] then parts[#parts + 1] = key .. "=" .. tostring(limits[key]) end
+    end
+    for _, key in ipairs({ "hr", "de" }) do if why[key] then parts[#parts + 1] = key .. "=" .. why[key] end end
+    if limits.de_kinds and #limits.de_kinds > 0 then parts[#parts + 1] = "de_kinds=" .. table.concat(limits.de_kinds, ",") end
+    for _, row in ipairs(limits.items or {}) do
+        parts[#parts + 1] = table.concat({ row.id, row.cap or "", row.note or "", table.concat(row.classes or {}, ","),
+            row.de and "de" or "" }, ":")
+    end
+    for _, row in ipairs(limits.bonus or {}) do parts[#parts + 1] = row.who .. ":" .. row.name:lower() .. ":" .. row.n end
+    return table.concat(parts, ";")
+end
+
 local function buildSheet(payload)
     local items, itemOrder = {}, {}
     for _, it in ipairs(payload.items or {}) do
@@ -63,10 +154,11 @@ local function buildSheet(payload)
             character = e.name,
             class = e.class,
             items = itemIds,
+            role = e.role,
             verified = e.verified and true or false,
         })
     end
-    return {
+    local sheet = {
         code = payload.code,
         url = payload.url,
         discord = type(payload.discord) == "string" and payload.discord ~= "" and payload.discord or nil,
@@ -84,6 +176,8 @@ local function buildSheet(payload)
         entries = entries,
         imported_at = now(),
     }
+    if type(payload.limits) == "table" then readLimits(sheet, payload.limits) end
+    return sheet
 end
 
 --- True when two SQS1 `boss_plan` values ({order, skipped} or nil) describe
@@ -247,6 +341,21 @@ local function describe(before, after)
         local a, b = (before.why or {})[mark[1]], (after.why or {})[mark[1]]
         if a ~= b then add("%s for: %s", mark[2], b or "no reason given") end
     end
+    if before.cap ~= after.cap then add(after.cap and "Up to %d players per item" or "Any number of players per item", after.cap) end
+    if before.copies ~= after.copies then add(after.copies and "Up to %d reserves on one item" or "Any number of reserves on one item", after.copies) end
+    local hadBonus, hasBonus = before.bonus or {}, after.bonus or {}
+    for _, key in ipairs(sortedKeys(hadBonus, hasBonus)) do
+        if hadBonus[key] ~= hasBonus[key] then add("%s: %d extra SR", key:match(":(.+)$"):lower(), hasBonus[key] or 0) end
+    end
+    local hadRules, hasRules = before.itemRules or {}, after.itemRules or {}
+    for _, id in ipairs(sortedKeys(hadRules, hasRules)) do
+        local a, b = hadRules[id] or {}, hasRules[id] or {}
+        if a.cap ~= b.cap then add(b.cap and "%s: up to %d players" or "%s: no player limit of its own", itemName(id), b.cap) end
+        if a.note ~= b.note then add("%s: %s", itemName(id), b.note and "note \"" .. b.note .. "\"" or "note removed") end
+        if table.concat(a.classes or {}, ",") ~= table.concat(b.classes or {}, ",") then
+            add("%s: %s", itemName(id), b.classes and #b.classes > 0 and "only " .. table.concat(b.classes, ", "):lower() or "any class")
+        end
+    end
     if (before.usable or false) ~= (after.usable or false) then add(after.usable and "Usable items only" or "Any item") end
     if (before.blind or false) ~= (after.blind or false) then add(after.blind and "Names hidden" or "Names shown") end
     if before.reserves ~= after.reserves then add("SR limit %d, was %d", after.reserves, before.reserves) end
@@ -374,8 +483,9 @@ function SoftRes.Restore(entry)
     return true, SoftRes.Syncing(sheet) and "Restored. The website gets this copy on your next /reload." or "Restored."
 end
 
--- What the leader sets in game that the website doesn't know.
-local OWN_FIELDS = { "extra", "keep", "freed", "blind", "usable", "de", "own", "deKinds", "why" }
+-- What the leader sets in game that the website doesn't know, and its `limits`, which a website from before them leaves out.
+local OWN_FIELDS = { "keep", "freed", "blind" }
+local LIMIT_FIELDS = { "extra", "usable", "de", "own", "deKinds", "why", "cap", "copies", "itemRules", "bonus" }
 
 --- Apply a decoded SQS1 payload: rejects any version but 1 (the contract's
 -- only shape so far), keeps the newest MAX_SHEETS sheets (by code), and
@@ -420,6 +530,7 @@ function SoftRes.Import(payload, replace, keepActive)
     if before then
         sheet.ended_at, sheet.paused, sheet.mine = before.ended_at, before.paused, before.mine
         for _, key in ipairs(OWN_FIELDS) do sheet[key] = before[key] end
+        if not payload.limits then for _, key in ipairs(LIMIT_FIELDS) do sheet[key] = before[key] end end
     end
     claim(sheet)
     sheet.siteState = SoftRes.PicksKey(payload)
@@ -762,6 +873,17 @@ local function changed()
     SideQuest.Fire("SQ_SOFTRES_CHANGED")
 end
 
+-- Saves a change the website should get too.
+local function edited(sheet)
+    if not sheet.live then
+        sheet.edited = true
+        claim(sheet)
+        sheet.revision = (sheet.revision or 1) + 1
+    end
+    record(sheet)
+    changed()
+end
+
 -- The website exports only picked items. Index the complete raid so a local
 -- pick or a drop nobody reserved can still identify its encounter.
 local drops, raidByBoss, rank = {}, {}, {}
@@ -878,9 +1000,11 @@ function SoftRes.PicksKey(payload)
     local plan, rules = payload.boss_plan, payload.rules or {}
     local kinds = sorted(rules.hr_kinds)
     local extra = (rules.late or "full") ~= "full" and rules.late or ""
+    local limits = limitsKey(payload)
     return table.concat({ table.concat(parts, ";"), sorted(payload.hard_reserves), sorted(payload.downed_bosses),
         plan and table.concat(plan.order or {}, ",") .. "/" .. sorted(plan.skipped) or "" }, "|")
         .. ((extra ~= "" or kinds ~= "") and ("|" .. extra .. "/" .. kinds) or "")
+        .. (limits ~= "" and "|" .. limits or "")
 end
 
 local function updatePayload(sheet)
@@ -902,7 +1026,7 @@ local function updatePayload(sheet)
     local payload = {
         v = 1, code = sheet.code, generated_at = sheet.generated_at, raid = sheet.raid,
         seq = sheet.revision or 1, entries = asList(entries), hard_reserves = asList(hard),
-        downed_bosses = asList(down), revived_bosses = asList(revived),
+        downed_bosses = asList(down), revived_bosses = asList(revived), limits = limitsFor(sheet),
     }
     if sheet.rules then
         local kinds = {}
@@ -1102,10 +1226,15 @@ function SoftRes.Why(sheet, fate)
     return why and " (" .. why .. ")" or ""
 end
 
+--- " (for Legs)": the item's own note, or else the reason for its fate.
+function SoftRes.WhyItem(sheet, id)
+    local rule = sheet.itemRules and sheet.itemRules[id]
+    return rule and rule.note and " (" .. rule.note .. ")" or SoftRes.Why(sheet, SoftRes.Fate(sheet, id) or "hr")
+end
+
 --- "Hard reserved" or "For disenchant", with the reason.
 function SoftRes.HardLabel(sheet, id)
-    local fate = SoftRes.Fate(sheet, id) or "hr"
-    return (fate == "de" and "For disenchant" or "Hard reserved") .. SoftRes.Why(sheet, fate)
+    return (SoftRes.Fate(sheet, id) == "de" and "For disenchant" or "Hard reserved") .. SoftRes.WhyItem(sheet, id)
 end
 
 --- Hard reserved on its own, or by type. A pick already on the sheet beats a type rule, so it still goes to a roll.
@@ -1128,8 +1257,7 @@ function SoftRes.ToggleKind(sheet, key)
         if kind.key == key and kind.own then
             sheet.own = sheet.own or {}
             sheet.own[key] = not sheet.own[key] or nil
-            record(sheet)
-            changed()
+            edited(sheet)
             return
         end
     end
@@ -1142,21 +1270,17 @@ function SoftRes.CycleKind(sheet, key)
     if not on or de then return SoftRes.ToggleKind(sheet, key) end
     sheet.deKinds = sheet.deKinds or {}
     sheet.deKinds[key] = true
-    record(sheet)
-    changed()
+    edited(sheet)
 end
 
-local MAX_WHY = 40 -- it goes in front of an item link in a 255-letter line
 
 --- Why things are hard reserved ("hr") or disenchanted ("de"), posted with them. Empty clears it.
 function SoftRes.SetWhy(sheet, fate, text)
-    text = SideQuest.Utf8Cut((text or ""):gsub("[|%c()]", ""):match("^%s*(.-)%s*$"), MAX_WHY)
-    text = text ~= "" and text or nil
+    text = whyText(text)
     sheet.why = sheet.why or {}
     if sheet.why[fate] == text then return end
     sheet.why[fate] = text
-    record(sheet)
-    changed()
+    edited(sheet)
 end
 SoftRes.MAX_WHY = MAX_WHY
 
@@ -1174,19 +1298,130 @@ function SoftRes.LateLimit(sheet)
     return rule == "half" and math.ceil(full / 2) or rule == "one" and 1 or rule == "none" and 0 or full
 end
 
---- How many picks a player may have now, with the extra ones the leader gave them. After the first kill they keep
--- what they had, or get the late allowance. `character` is the group member; without one it's the sheet's own limit.
-function SoftRes.PickLimit(sheet, entry, character)
-    local started, extra = false, sheet.extra and sheet.extra[character] or 0
-    for _, down in pairs(sheet.route and sheet.route.down or {}) do started = started or down end
-    if not started then return (sheet.reserves or 2) + extra end
-    return math.max(SoftRes.LateLimit(sheet) + extra, entry and #entry.items or 0)
-end
-
 -- A sheet LootReserve collects on this computer becomes ours with the first change.
 local function own(sheet)
     if not sheet.live then return true end
     return SideQuest.LootReserve.TakeOver()
+end
+
+local MAX_PICKS = 12 -- per player, on the website too
+
+--- Extra reserves for this player: their own, their class's and their role's, added up.
+function SoftRes.Bonus(sheet, entry, character, member)
+    local extra, bonus = sheet.extra and sheet.extra[character] or 0, sheet.bonus
+    if not character or not bonus or not next(bonus) then return extra end
+    member = member or SideQuest.PugRoster.Resolve(SideQuest.PugRoster.Members(), character)
+    local class = member and member.class or entry and entry.class
+    local role = entry and entry.role or member and SideQuest.PugRoster.Role(member)
+    return extra + (class and bonus["class:" .. class] or 0) + (role and bonus["role:" .. role] or 0)
+end
+
+--- A player's reserves on one item can't pass this.
+function SoftRes.CopyLimit(sheet)
+    return not sheet.allow_double and 1 or sheet.copies or MAX_PICKS
+end
+
+--- How many players may reserve this item, or nil for any number.
+function SoftRes.Cap(sheet, id)
+    local rule = sheet.itemRules and sheet.itemRules[id]
+    return rule and rule.cap or sheet.cap
+end
+
+--- The only classes that may reserve it, or nil for all: the leader's choice, or what the item itself says.
+function SoftRes.Classes(sheet, id)
+    local rule = sheet.itemRules and sheet.itemRules[id]
+    return rule and rule.classes or SideQuest.PugRoster.ItemClasses(id)
+end
+
+--- Why this group member can't reserve one more of `id`: "class", "usable", "copies" or "full". The leader can still
+-- add it for them.
+function SoftRes.Blocked(sheet, member, entry, id)
+    local classes, has = SoftRes.Classes(sheet, id), 0
+    if classes and member.class then
+        local fits = false
+        for _, class in ipairs(classes) do fits = fits or class == member.class end
+        if not fits then return "class" end
+    end
+    if SoftRes.Unusable(sheet, member, id) then return "usable" end
+    for _, pick in ipairs(entry and entry.items or {}) do if pick == id then has = has + 1 end end
+    if has >= SoftRes.CopyLimit(sheet) then return "copies" end
+    local cap = SoftRes.Cap(sheet, id)
+    if cap and has == 0 and #SoftRes.Reservers(sheet, id) >= cap then return "full" end
+end
+
+-- Gives a class ("class:PALADIN") or role ("role:healer") more reserves: none, 1, 2, 3 and back.
+function SoftRes.CycleBonus(sheet, key)
+    local ok, reason = own(sheet)
+    if not ok then return false, reason end
+    sheet.bonus = sheet.bonus or {}
+    local n = ((sheet.bonus[key] or 0) + 1) % 4
+    sheet.bonus[key] = n > 0 and n or nil
+    edited(sheet)
+    return true
+end
+
+--- Sets how many reserves one player may put on an item: 1 is no doubles, the sheet's whole limit is no limit.
+function SoftRes.SetCopies(sheet, n)
+    local limit = sheet.reserves or 2
+    n = math.max(1, math.min(limit, n))
+    local double = n > 1
+    if double ~= sheet.allow_double then
+        local ok, reason = SoftRes.SetLimits(sheet, limit, double)
+        if not ok then return false, reason end
+    else
+        local ok, reason = own(sheet)
+        if not ok then return false, reason end
+    end
+    sheet.copies = double and n < limit and n or nil
+    edited(sheet)
+    return true
+end
+
+--- Sets how many players may reserve one item. 0 is any number.
+function SoftRes.SetCap(sheet, n)
+    local ok, reason = own(sheet)
+    if not ok then return false, reason end
+    sheet.cap = n > 0 and math.min(40, n) or nil
+    edited(sheet)
+    return true
+end
+
+--- Changes one item's own rules: `cap` (0 is the sheet's), `class` (toggled) or `note`.
+function SoftRes.SetItemRule(sheet, id, key, value)
+    local ok, reason = own(sheet)
+    if not ok then return false, reason end
+    sheet.itemRules = sheet.itemRules or {}
+    local rule = sheet.itemRules[id] or {}
+    if key == "cap" then rule.cap = value > 0 and math.min(40, value) or nil
+    elseif key == "note" then
+        value = whyText(value)
+        if rule.note == value then return true end
+        rule.note = value
+    else
+        local classes, had = {}, false
+        for _, class in ipairs(rule.classes or {}) do
+            if class == value then had = true else classes[#classes + 1] = class end
+        end
+        if not had then classes[#classes + 1] = value end
+        table.sort(classes)
+        rule.classes = #classes > 0 and classes or nil
+    end
+    sheet.itemRules[id] = next(rule) and rule or nil
+    if not sheet.items[id] then
+        sheet.items[id] = { id = id, name = SideQuest.ItemName(id) }
+        sheet.itemOrder[#sheet.itemOrder + 1] = id
+    end
+    edited(sheet)
+    return true
+end
+
+--- How many picks a player may have now, with the extra ones the leader gave them. After the first kill they keep
+-- what they had, or get the late allowance. `character` is the group member; without one it's the sheet's own limit.
+function SoftRes.PickLimit(sheet, entry, character, member)
+    local started, extra = false, SoftRes.Bonus(sheet, entry, character, member)
+    for _, down in pairs(sheet.route and sheet.route.down or {}) do started = started or down end
+    if not started then return math.min(MAX_PICKS, (sheet.reserves or 2) + extra) end
+    return math.max(math.min(MAX_PICKS, SoftRes.LateLimit(sheet) + extra), entry and #entry.items or 0)
 end
 
 local MAX_EXTRA = 8 -- the website takes 12 picks per player, and a sheet's limit goes up to 4
@@ -1199,8 +1434,7 @@ function SoftRes.AddExtra(sheet, character, delta)
     local extra = math.max(0, math.min(MAX_EXTRA, (sheet.extra and sheet.extra[character] or 0) + delta))
     sheet.extra = sheet.extra or {}
     sheet.extra[character] = extra > 0 and extra or nil
-    record(sheet)
-    changed()
+    edited(sheet)
     return true, character:gsub("-", " ", 1) .. " can reserve " .. SoftRes.PickLimit(sheet, nil, character) .. "."
 end
 
@@ -1224,8 +1458,7 @@ end
 function SoftRes.ToggleUsable(sheet)
     if not own(sheet) then return end
     sheet.usable = not sheet.usable or nil
-    record(sheet)
-    changed()
+    edited(sheet)
 end
 
 --- Whether the sheet's usable-items rule keeps this group member from reserving `id`.
@@ -1245,6 +1478,7 @@ function SoftRes.SetLimits(sheet, reserves, double)
     local ok, reason = own(sheet)
     if not ok then return false, reason end
     sheet.reserves, sheet.allow_double = math.max(1, math.min(4, reserves)), double
+    if not double or sheet.copies and sheet.copies >= sheet.reserves then sheet.copies = nil end
     if sheet.create then sheet.create.reserves, sheet.create.allow_double = sheet.reserves, double end
     record(sheet)
     changed()
@@ -1276,6 +1510,12 @@ function SoftRes.RulesText(sheet)
             or "Late joiners: " .. late .. " SR."
     end
     if sheet.keep then parts[#parts + 1] = "Picks lock once made." end
+    if sheet.cap then parts[#parts + 1] = "Up to " .. sheet.cap .. (sheet.cap == 1 and " player" or " players") .. " per item." end
+    if sheet.usable then parts[#parts + 1] = "Only items your class can use." end
+    local bonus = {}
+    for key, n in pairs(sheet.bonus or {}) do bonus[#bonus + 1] = key:match(":(.+)$"):lower() .. "s +" .. n end
+    table.sort(bonus)
+    if #bonus > 0 then parts[#parts + 1] = "Extra SR: " .. table.concat(bonus, ", ") .. "." end
     return table.concat(parts, " ")
 end
 
@@ -1363,7 +1603,29 @@ function SoftRes.LogAward(code, award)
         award.src = old.src
         award.received = award.received or carried ~= nil
     end
+    -- Not handed out by the game: whoever has it still has to trade it over.
+    if award.handOver and (award.de or award.character == me or old and old.kind == "looted" and old.character == award.character) then
+        award.handOver = nil
+    end
     addLoot(award)
+end
+
+--- Items won but not traded to their winner yet, oldest first, while they can still be traded.
+function SoftRes.Owed()
+    local rows = {}
+    for _, row in ipairs(lootLog()) do
+        if row.handOver and now() - row.at < LOOT_WINDOW then table.insert(rows, 1, row) end
+    end
+    return rows
+end
+
+--- Seconds left to trade it.
+function SoftRes.TradeLeft(row) return math.max(0, row.at + LOOT_WINDOW - now()) end
+
+--- Ticks one off by hand.
+function SoftRes.HandedOver(row)
+    row.handOver = nil
+    changed()
 end
 
 local function logReceived(sheet, character, id, name)
@@ -1377,7 +1639,11 @@ local function logReceived(sheet, character, id, name)
             end
         end
     end
-    if awarded then awarded.received = true; return end
+    if awarded then
+        if awarded.character == character then awarded.handOver = nil end
+        awarded.received = true
+        return
+    end
     if dropped then dropped.kind, dropped.character = "looted", character; return end
     addLoot({ code = sheet.code, kind = "looted", id = id, name = name, character = character, at = now() })
 end
@@ -1471,6 +1737,9 @@ end
 -- A hand trade moves an item nobody rolled for.
 local trade
 local function movedInTrade(id, from, to)
+    for _, row in ipairs(SoftRes.Owed()) do
+        if row.id == id and row.character == to then row.handOver = nil; return true end
+    end
     for _, row in ipairs(lootLog()) do
         if row.id == id and row.character == from and now() - row.at < LOOT_WINDOW
             and (row.kind == "looted" or row.kind == "traded") then
@@ -1498,6 +1767,17 @@ SideQuest.On("UI_INFO_MESSAGE", function(kind)
     end
     if moved then changed() end
 end)
+SideQuest.On("TRADE_SHOW", function()
+    local with, items = SideQuest.NormalizeUnit("NPC"), {}
+    for _, row in ipairs(SoftRes.Owed()) do
+        if row.character == with then
+            local name, link = SideQuest.GetItemInfo(row.id)
+            items[#items + 1] = link or name or row.name
+        end
+    end
+    if #items > 0 then SideQuest.Print("Still to hand over to " .. with:gsub("-", " ", 1) .. ": " .. table.concat(items, ", ") .. ".") end
+end)
+SideQuest.RegisterGameEvent("TRADE_SHOW")
 SideQuest.RegisterGameEvent("TRADE_ACCEPT_UPDATE")
 SideQuest.RegisterGameEvent("UI_INFO_MESSAGE")
 
@@ -1904,7 +2184,7 @@ function SoftRes.ChangePick(sheet, item, player, remove, label)
         if twice then return false, "Multiple entries match this player. Resolve the duplicate first." end
         ok, message = canReserve(sheet, existing, id)
         if not ok then return false, message end
-        local limit = SoftRes.PickLimit(sheet, existing, member.character)
+        local limit = SoftRes.PickLimit(sheet, existing, member.character, member)
         if (existing and #existing.items or 0) >= limit then
             if limit >= sheet.reserves then return false, "At the SR limit. Click Swap beside the pick to replace." end
             return false, "The raid has started. Late players get " .. (limit == 0 and "no SR" or limit .. " SR")
@@ -1929,8 +2209,7 @@ function SoftRes.CycleItem(sheet, item)
     if not ok then return false, message end
     sheet.de = sheet.de or {}
     sheet.de[id] = true
-    record(sheet)
-    changed()
+    edited(sheet)
     return true, "For disenchant: " .. (item.name or SideQuest.ItemName(id))
 end
 
@@ -2049,6 +2328,12 @@ end
 
 local MAX_HARD_LINES = 4
 
+-- A hard-reserved item, with its own note when it has one.
+local function hardItem(sheet, id, name)
+    local rule = sheet.itemRules and sheet.itemRules[id]
+    return chatItem(id, name) .. (rule and rule.note and " (" .. rule.note .. ")" or "")
+end
+
 local function hardPrefix(sheet, fate)
     return (fate == "de" and "FOR DISENCHANT" or "HARD RESERVED") .. SoftRes.Why(sheet, fate) .. ": "
 end
@@ -2063,7 +2348,7 @@ function SoftRes.HardLines(sheet)
     for _, group in ipairs(SoftRes.BossGroups(sheet, true)) do
         for _, hit in ipairs(group.hits) do
             if hit.hard and not group.hidden and not group.down then
-                table.insert(parts[SoftRes.Fate(sheet, hit.item.id) or "hr"], chatItem(hit.item.id, hit.item.name))
+                table.insert(parts[SoftRes.Fate(sheet, hit.item.id) or "hr"], hardItem(sheet, hit.item.id, hit.item.name))
             end
         end
     end
@@ -2087,7 +2372,7 @@ function SoftRes.OpenLines(sheet, again)
     local url = not (sheet.create and not sheet.sent) and sheet.url or nil
     return {
         "Soft reserves are open" .. (again and " again" or "") .. (sheet.raid and " for " .. chatText(sheet.raid) or "") .. ": " .. n .. " each"
-            .. (sheet.allow_double and n > 1 and ", the same item twice is fine" or n > 1 and ", one per item" or "") .. "."
+            .. (sheet.allow_double and n > 1 and ", up to " .. math.min(n, SoftRes.CopyLimit(sheet)) .. " on the same item" or n > 1 and ", one per item" or "") .. "."
             .. (left and " Closes in " .. SoftRes.Clock(left) .. "." or ""),
         "To reserve: use the SideQuest or LootReserve addon, or whisper me !reserve [item]." .. (url and " Or " .. url or ""),
         sheet.blind and "Picks are hidden from each other. To see yours: !myreserves"
@@ -2152,13 +2437,13 @@ local function pullLines(sheet, group)
     local lines, line, hard, soft, had = {}, prefix, { hr = {}, de = {} }, {}, {}
     for _, hit in ipairs(group.hits) do
         had[hit.item.id] = true
-        if hit.hard then table.insert(hard[SoftRes.Fate(sheet, hit.item.id) or "hr"], chatItem(hit.item.id, hit.item.name))
+        if hit.hard then table.insert(hard[SoftRes.Fate(sheet, hit.item.id) or "hr"], hardItem(sheet, hit.item.id, hit.item.name))
         else soft[#soft + 1] = hit end
     end
     -- What a type rule ("all BoE epics") takes from this boss.
     for _, boss in ipairs(SideQuest.Data.RAID_DROPS[raidFor(sheet)] or {}) do
         for _, id in ipairs(boss.name == group.name and boss.items or {}) do
-            if not had[id] and SoftRes.IsHard(sheet, id) then table.insert(hard[SoftRes.Fate(sheet, id)], chatItem(id)) end
+            if not had[id] and SoftRes.IsHard(sheet, id) then table.insert(hard[SoftRes.Fate(sheet, id)], hardItem(sheet, id)) end
         end
     end
     for _, fate in ipairs({ "hr", "de" }) do
@@ -2235,7 +2520,7 @@ local function announceItem(sheet, itemId, itemLink, quality)
         if send and channel then
             local fate = SoftRes.Fate(sheet, itemId)
             send((fate == "de" and "DE " or "HR ") .. itemLink .. (fate == "de" and ": for disenchant" or ": hard reserved by the raid leader")
-                .. SoftRes.Why(sheet, fate), channel)
+                .. SoftRes.WhyItem(sheet, itemId), channel)
         end
     elseif #reservers > 0 then
         local parts = {}

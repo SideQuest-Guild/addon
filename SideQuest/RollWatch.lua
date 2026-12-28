@@ -65,6 +65,25 @@ local function finish(line)
     changed()
 end
 
+-- Rolls on things you reserved, by themselves. Off unless the player asked for it.
+local function autoRoll()
+    local mine = SideQuestDB.softres.autoRoll and current.restricted and not current.tie and current.allowed
+        and current.allowed[SQ.NormalizeUnit("player")]
+    if not mine or not RandomRoll then return end
+    SQ.Print("Rolling for " .. (current.link or current.name) .. ", which you reserved.")
+    for _ = 1, mine do RandomRoll(1, 100) end
+end
+
+local function follow(call)
+    current = call
+    if not call.untimed then
+        C_Timer.After(call.deadline - now(), function()
+            if current == call and not call.closed and now() >= call.deadline then finish() end
+        end)
+    end
+    autoRoll()
+end
+
 local function onChat(message, sender)
     message, sender = SQ.Unsecret(message), SQ.Unsecret(sender)
     if not message or not sender then return end
@@ -75,11 +94,7 @@ local function onChat(message, sender)
         if current and not current.closed and current.name == call.name and current.instruction == call.instruction then
             current.deadline = call.deadline
         else
-            current = call
-            local watched = call
-            C_Timer.After(call.deadline - now(), function()
-                if current == watched and not watched.closed and now() >= watched.deadline then finish() end
-            end)
+            follow(call)
         end
         return changed()
     end
@@ -100,6 +115,44 @@ for _, event in ipairs({ "CHAT_MSG_RAID_WARNING", "CHAT_MSG_RAID", "CHAT_MSG_RAI
     SQ.RegisterGameEvent(event)
     SQ.On(event, onChat)
 end
+
+-- A LootReserve host's roll: its popup message instead of a chat line. Item 0 closes it.
+local latest
+local function onForeign(sender, p, tries)
+    if tries and latest ~= p or not callsRolls(sender) then return end -- another message came while the item loaded
+    latest = p
+    local id = tonumber((p[1] or ""):match("^%d+"))
+    if not id then return end
+    if id == 0 then
+        if current and current.foreign and not current.closed then finish() end
+        return changed()
+    end
+    local name, link = SQ.GetItemInfo(id)
+    if not name and (tries or 0) < 4 then
+        if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        C_Timer.After(0.5, function() onForeign(sender, p, (tries or 0) + 1) end)
+        return
+    end
+    local allowed, seconds, stages = {}, tonumber(p[4]) or 0, {}
+    for who in (p[2] or ""):gmatch("[^,]+") do
+        local character = SQ.NormalizeName(who)
+        if character then allowed[character] = (allowed[character] or 0) + 1 end
+    end
+    for stage in (p[6] or ""):gmatch("[^,]+") do stages[#stages + 1] = stage end
+    follow({ foreign = sender, link = link, id = id, name = name or SQ.ItemName(id), copies = 1, restricted = p[3] ~= "1",
+        off = p[8] == "1" and #stages > 1, allowed = allowed, instruction = "LootReserve", untimed = seconds <= 0,
+        deadline = now() + math.floor(seconds), rolls = {}, passed = {}, results = {} })
+    changed()
+end
+SQ.On("SQ_LR_ROLL", function(member, p) onForeign(member.character, p) end)
+SQ.On("SQ_LR_WINNER", function(member, p)
+    if not current or current.foreign ~= member.character or not callsRolls(member.character) then return end
+    if tonumber((p[1] or ""):match("^%d+")) ~= current.id then return end
+    local value = tonumber(p[4])
+    for who in (p[2] or ""):gmatch("[^,]+") do
+        finish({ character = SQ.NormalizeName(who) or who, how = value and tostring(value) or p[7] == "1" and "raid roll" or "awarded" })
+    end
+end)
 
 --- How many times this character may roll: 0 when the call names others, nil when it doesn't say.
 function W.Allowed(character)
@@ -157,7 +210,8 @@ function W.Pass()
     if not current or current.closed then return false end
     local me = SQ.NormalizeUnit("player")
     current.passed[me] = true
-    if current.id then SQ.Comm.SendRaw("PUG_PASS|" .. current.id, IsInRaid() and "RAID" or "PARTY") end
+    if current.foreign then SQ.LootReserve.PassRoll(current.foreign, current.id)
+    elseif current.id then SQ.Comm.SendRaw("PUG_PASS|" .. current.id, IsInRaid() and "RAID" or "PARTY") end
     changed()
     return true
 end

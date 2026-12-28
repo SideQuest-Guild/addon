@@ -4047,6 +4047,7 @@ function reserveUI.itemButton(parent, width, height)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetHyperlink("item:" .. self.itemID)
+        for _, line in ipairs(self.lines or {}) do GameTooltip:AddLine(line, C.goldHi[1], C.goldHi[2], C.goldHi[3], true) end
         GameTooltip:Show()
     end)
     local function leave(self)
@@ -4658,6 +4659,7 @@ function reserveUI.picker(panel, summary)
         if target then d.limit, d.single = target.reserves or 2, not target.allow_double end
         change(d)
         d.limit = math.max(1, math.min(4, d.limit))
+        if d.copies and d.copies >= d.limit then d.copies = nil end
         local ok, message = true, nil
         if target then ok, message = sr.SetLimits(target, d.limit, not d.single) end
         report(ok, message)
@@ -4669,8 +4671,29 @@ function reserveUI.picker(panel, summary)
     host.more = option(106, 24, function() return "More reserves for each player." .. websiteLimit() end,
         function() limits(function(d) d.limit = d.limit + 1 end) end)
     host.more.label:SetText("+")
-    host.double = option(140, 118, function() return "Whether a player may put two reserves on the same item." .. websiteLimit() end,
-        function() limits(function(d) d.single = not d.single end) end)
+    text(host, 13, C.mist, "TOPLEFT", 142, -5):SetText("Per item")
+    host.copies = text(host, 14, C.ink, "TOPLEFT", 226, -4)
+    -- Most reserves one player may put on an item: 1 is no doubles.
+    local function perItem()
+        local d = defaults()
+        if target then return math.min(sr.CopyLimit(target), target.reserves or 2) end
+        return d.single and 1 or math.min(d.copies or d.limit, d.limit)
+    end
+    local function setPerItem(n)
+        local d = defaults()
+        if target then
+            local ok, message = sr.SetCopies(target, n)
+            if not ok then return report(ok, message) end
+        end
+        d.single, d.copies = n == 1, n > 1 and n < (target and target.reserves or d.limit) and n or nil
+        report(true)
+    end
+    host.fewer = option(197, 24, function() return "How often one player may reserve the same item. 1 is no doubles." .. websiteLimit() end,
+        function() setPerItem(perItem() - 1) end)
+    host.fewer.label:SetText("-")
+    host.further = option(239, 24, function() return "How often one player may reserve the same item. 1 is no doubles." .. websiteLimit() end,
+        function() setPerItem(perItem() + 1) end)
+    host.further.label:SetText("+")
     local function toggle(key, onSheet)
         return function()
             local d = defaults()
@@ -4678,15 +4701,15 @@ function reserveUI.picker(panel, summary)
             page:Refresh()
         end
     end
-    host.keep = option(264, 88, "Players can't take back a pick they made in game. You still can, and Manage picks can unlock one player.",
+    host.keep = option(272, 84, "Players can't take back a pick they made in game. You still can, and Manage picks can unlock one player.",
         toggle("keep", sr.ToggleKeep))
     host.keep.label:SetText("Lock picks")
-    host.blind = option(358, 92, "In game, players only see their own picks. You see them all. The website still shows everyone's.",
+    host.blind = option(362, 90, "In game, players only see their own picks. You see them all. The website still shows everyone's.",
         toggle("blind", sr.ToggleBlind))
     host.blind.label:SetText("Hide names")
-    host.usable = option(456, 96, "Players can't reserve armor or weapons their class can't use.", toggle("usable", sr.ToggleUsable))
+    host.usable = option(458, 96, "Players can't reserve armor or weapons their class can't use.", toggle("usable", sr.ToggleUsable))
     host.usable.label:SetText("Usable only")
-    host.timer = option(558, 100, "Closes picks by itself after this long.", function()
+    host.timer = option(560, 98, "Closes picks by itself after this long.", function()
         local d = defaults()
         for i, seconds in ipairs(TIMERS) do
             if seconds == d.timer then d.timer = TIMERS[i % #TIMERS + 1]; break end
@@ -4727,9 +4750,9 @@ function reserveUI.picker(panel, summary)
         page.scroll:ClearAllPoints()
         page.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
         page.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
-        page.rules:ClearAllPoints()
-        page.rules:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
-        page.rules:SetPoint("BOTTOMRIGHT", -24, 12)
+        page.rules.scroll:ClearAllPoints()
+        page.rules.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
+        page.rules.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
     end
     page.rows, page.bosses = {}, {}
     page.empty = text(page.content, 13, C.mist, "TOPLEFT", 0, -6)
@@ -4762,6 +4785,9 @@ function reserveUI.picker(panel, summary)
         r.who:SetPoint("TOPRIGHT", 0, -20)
         r.hr = createButton(r, "quiet", "", 108, 22)
         r.hr:SetPoint("RIGHT")
+        r.more = createButton(r, "quiet", "...", 26, 22)
+        r.more:SetPoint("RIGHT", -112, 0)
+        tip(r.more, "This item's own note, classes and number of players.")
         r.last = createButton(r, "quiet", "Remove", 70, 22)
         r.pick = createButton(r, "quiet", "", 74, 22)
         page.rows[i] = r
@@ -4845,6 +4871,8 @@ function reserveUI.picker(panel, summary)
         return { browsing = true, open = view, raids = { raid }, left = 0, max = 0, multi = 0, total = 0, missing = 0,
             custom = sheet and sheet.items or {}, hosting = lr.CanHost() and not lr.IsOpen(),
             sheet = sheet, hard = function(id) return sheet ~= nil and sr.IsHard(sheet, id) end,
+            classes = function(id) if sheet then return sr.Classes(sheet, id) end return SideQuest.PugRoster.ItemClasses(id) end,
+            cap = function(id) return sheet and sr.Cap(sheet, id) end,
             names = function(id)
                 local names = {}
                 for _, r in ipairs(sr.Reservers(sheet, id)) do
@@ -4872,6 +4900,7 @@ function reserveUI.picker(panel, summary)
         if d.keep then sr.ToggleKeep(sheet) end
         if d.blind then sr.ToggleBlind(sheet) end
         if d.usable then sr.ToggleUsable(sheet) end
+        if d.copies then sr.SetCopies(sheet, d.copies) end
         return sheet
     end
     page.open:SetScript("OnClick", function()
@@ -4880,9 +4909,10 @@ function reserveUI.picker(panel, summary)
     end)
 
     -- Whole types and the reasons, for the leader.
-    local pane = CreateFrame("Frame", nil, parent)
-    pane:Hide()
-    page.rules = pane
+    local paneScroll, pane = buildScroll(parent, -100)
+    fitListWidth(paneScroll, pane)
+    paneScroll:Hide()
+    page.rules, pane.scroll = pane, paneScroll
     text(pane, 13, C.goldHi, "TOPLEFT", 0, -2):SetText("Every drop of a type")
     pane.kinds = {}
     for i, rule in ipairs(sr.KINDS) do
@@ -4918,11 +4948,48 @@ function reserveUI.picker(panel, summary)
         box:HookScript("OnEditFocusLost", save)
         pane.why[mark[1]] = box
     end
-    local note = text(pane, 12, C.mist, "TOPLEFT", 0, below - 72)
-    note:SetPoint("TOPRIGHT", 0, below - 72)
+    below = below - 72
+    text(pane, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Players per item")
+    pane.cap = text(pane, 14, C.ink, "TOPLEFT", 180, below + 1)
+    local function stepCap(delta)
+        return function()
+            local sheet = ensureSheet()
+            if sheet then report(sr.SetCap(sheet, math.max(0, (sheet.cap or 0) + delta))) end
+        end
+    end
+    pane.capLess = createButton(pane, "quiet", "-", 24, 23)
+    pane.capLess:SetPoint("TOPLEFT", 150, below + 4)
+    pane.capLess:SetScript("OnClick", stepCap(-1))
+    pane.capMore = createButton(pane, "quiet", "+", 24, 23)
+    pane.capMore:SetPoint("TOPLEFT", 212, below + 4)
+    pane.capMore:SetScript("OnClick", stepCap(1))
+    tip(pane.capMore, "How many players may reserve the same item. Click the dots beside an item to give it its own number.")
+    below = below - 34
+    text(pane, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Extra reserves")
+    pane.bonus = {}
+    local bonuses = { { "role:tank", "Tanks" }, { "role:healer", "Healers" }, { "role:dps", "Damage" } }
+    for _, class in ipairs(SideQuest.PugRoster.CLASSES) do
+        bonuses[#bonuses + 1] = { "class:" .. class, SideQuest.PugRoster.ClassName(class) }
+    end
+    for i, bonus in ipairs(bonuses) do
+        local b = createButton(pane, "quiet", "", 126, 23)
+        b:SetPoint("TOPLEFT", (i - 1) % 3 * 132, below - 20 - math.floor((i - 1) / 3) * 27)
+        b:SetScript("OnClick", function()
+            local sheet = ensureSheet()
+            if sheet then report(sr.CycleBonus(sheet, bonus[1])) end
+        end)
+        tip(b, "Click for 1, 2 or 3 more reserves each. A role and a class add up. For one player, use Manage picks.")
+        b.key, b.name = bonus[1], bonus[2]
+        pane.bonus[i] = b
+    end
+    below = below - 136
+    local note = text(pane, 12, C.mist, "TOPLEFT", 0, below)
+    note:SetPoint("TOPRIGHT", 0, below)
     note:SetWordWrap(true)
     note:SetText("The reason is posted with your instructions, before each boss and when the item drops. To mark a single item, "
-        .. "pick its boss on the left and click Reservable: once for hard reserved, twice for disenchant.")
+        .. "pick its boss on the left and click Reservable: once for hard reserved, twice for disenchant. The dots beside it hold "
+        .. "that item's own note, classes and number of players.")
+    setScrollContentHeight(paneScroll, 60 - below)
     function pane:Refresh()
         for i, rule in ipairs(sr.KINDS) do
             local on, de = false, false
@@ -4930,9 +4997,94 @@ function reserveUI.picker(panel, summary)
             self.kinds[i].label:SetText(de and "Disenchant" or on and "Hard reserved" or "Reservable")
             self.kinds[i]:SetSelected(on)
         end
+        local cap = target and target.cap
+        self.cap:SetText(cap and tostring(cap) or "any")
+        self.capLess:SetEnabled(cap ~= nil)
+        self.capMore:SetEnabled((cap or 0) < 40)
+        for _, b in ipairs(self.bonus) do
+            local n = target and target.bonus and target.bonus[b.key]
+            b.label:SetText(b.name .. (n and "  +" .. n or ""))
+            b:SetSelected(n ~= nil)
+        end
         for fate, box in pairs(self.why) do
             if not box:HasFocus() then box:SetText(target and target.why and target.why[fate] or "") end
         end
+    end
+
+    -- One item's own rules, opened under its row.
+    local editor = CreateFrame("Frame", nil, page.content)
+    editor:SetHeight(56)
+    editor:Hide()
+    page.editor = editor
+    editor.note = CreateFrame("EditBox", nil, editor, "InputBoxTemplate")
+    editor.note:SetSize(218, 22)
+    editor.note:SetPoint("TOPLEFT", 6, -2)
+    editor.note:SetAutoFocus(false)
+    editor.note:SetMaxLetters(sr.MAX_WHY)
+    skinEditBox(editor.note, "Note: who or what it's for")
+    local function change(key, value)
+        local sheet = target or ensureSheet()
+        if sheet then report(sr.SetItemRule(sheet, editor.id, key, value)) end
+    end
+    editor.note:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    -- The item it was typed for: the editor may have moved on when the box loses focus.
+    editor.note:HookScript("OnEditFocusGained", function(self) self.id = editor.id end)
+    editor.note:HookScript("OnEditFocusLost", function(self)
+        local typed, id = self:GetText(), self.id
+        self.id = nil
+        local rule = target and id and target.itemRules and target.itemRules[id]
+        if not id or typed:match("^%s*(.-)%s*$") == (rule and rule.note or "") then return end
+        local sheet = target or ensureSheet()
+        if sheet then report(sr.SetItemRule(sheet, id, "note", typed)) end
+    end)
+    text(editor, 13, C.mist, "TOPLEFT", 236, -6):SetText("Players")
+    editor.cap = text(editor, 14, C.ink, "TOPLEFT", 316, -5)
+    editor.less = createButton(editor, "quiet", "-", 24, 22)
+    editor.less:SetPoint("TOPLEFT", 288, -2)
+    editor.more = createButton(editor, "quiet", "+", 24, 22)
+    editor.more:SetPoint("TOPLEFT", 346, -2)
+    for _, step in ipairs({ { editor.less, -1 }, { editor.more, 1 } }) do
+        step[1]:SetScript("OnClick", function()
+            local rule = target and target.itemRules and target.itemRules[editor.id]
+            change("cap", math.max(0, (rule and rule.cap or 0) + step[2]))
+        end)
+        tip(step[1], "How many players may reserve this item. \"all\" uses the sheet's number.")
+    end
+    editor.classes = {}
+    for i, class in ipairs(SideQuest.PugRoster.CLASSES) do
+        local name = SideQuest.PugRoster.ClassName(class)
+        local b = createButton(editor, "quiet", class == "WARLOCK" and "Lock" or name:sub(1, 3), 40, 22)
+        b:SetPoint("TOPLEFT", (i - 1) * 43, -29)
+        b:SetScript("OnClick", function() change("class", class) end)
+        tip(b, "Only the classes you pick can reserve this item. With none picked, every class can. " .. name .. ".")
+        b.class = class
+        editor.classes[i] = b
+    end
+    function editor:Refresh()
+        local rule = target and target.itemRules and target.itemRules[self.id] or {}
+        if not self.note:HasFocus() then self.note:SetText(rule.note or "") end
+        self.cap:SetText(rule.cap and tostring(rule.cap) or "all")
+        self.less:SetEnabled(rule.cap ~= nil)
+        for _, b in ipairs(self.classes) do
+            local on = false
+            for _, class in ipairs(rule.classes or {}) do on = on or class == b.class end
+            b:SetSelected(on)
+        end
+    end
+
+    -- "Paladin only", "2 of 3 players", "main tank first"
+    local function rulesOf(view, id, players)
+        local parts, classes = {}, view.classes and view.classes(id)
+        if classes then
+            local names = {}
+            for i, class in ipairs(classes) do names[i] = SideQuest.PugRoster.ClassName(class) end
+            parts[1] = table.concat(names, "/") .. " only"
+        end
+        local cap = view.cap and view.cap(id)
+        if cap then parts[#parts + 1] = (view.blind and "" or players .. " of ") .. cap .. (cap == 1 and " player" or " players") end
+        local rule = view.sheet and view.sheet.itemRules and view.sheet.itemRules[id]
+        if rule and rule.note and not view.hard(id) then parts[#parts + 1] = rule.note end
+        return parts
     end
 
     function page:Refresh()
@@ -4945,13 +5097,15 @@ function reserveUI.picker(panel, summary)
         if leads then
             local d, open = defaults(), lr.IsOpen()
             local can = not target or sr.CanSetLimits(target)
-            local limit, single = d.limit, d.single
-            if target then limit, single = target.reserves or 2, not target.allow_double end
+            local limit = target and target.reserves or d.limit
             host.count:SetText(tostring(limit))
             host.less:SetEnabled(can and limit > 1)
             host.more:SetEnabled(can and limit < 4)
-            host.double.label:SetText(single and "One per item" or "Doubles allowed")
-            host.double:SetEnabled(can)
+            local per = perItem()
+            host.copies:SetText(tostring(per))
+            -- The website decides whether doubles are allowed at all, not how many.
+            host.fewer:SetEnabled(per > (can and 1 or 2))
+            host.further:SetEnabled(per < limit and (can or per > 1))
             local from = target or d
             host.keep:SetSelected(from.keep == true)
             host.blind:SetSelected(from.blind == true)
@@ -4967,7 +5121,7 @@ function reserveUI.picker(panel, summary)
         self:Clock()
         self.pass.label:SetText(view.out and "Pick after all" or "No reserves for me")
         self.left:SetText(view.browsing and "" or view.locked and "Your picks are locked in"
-            or string.format("%d of %d left%s", view.left, view.max, view.multi > 1 and "  /  doubles allowed" or ""))
+            or string.format("%d of %d left%s", view.left, view.max, view.multi > 1 and "  /  up to " .. view.multi .. " per item" or ""))
         local waiting = view.total > 0 and view.missing > 0 and string.format("%d of %d still picking.", view.missing, view.total) or ""
         setStateText(self.status, lr.note or view.browsing and (view.hosting and "Mark what's hard reserved, then open picks. That starts a new sheet."
             or view.open and "Just looking. Picks are for " .. (view.open.raids[1] or "another raid") .. "."
@@ -4980,6 +5134,7 @@ function reserveUI.picker(panel, summary)
         local wanted = tonumber(query) or tonumber(query:match("item:(%d+)"))
         local needle = not wanted and query:lower() or ""
         local n, y, found = 0, 0, false
+        local editing = false
         local function next_(height)
             n = n + 1
             local r = row(n)
@@ -5012,9 +5167,15 @@ function reserveUI.picker(panel, summary)
             end
             local what = kind(id)
             local who = hard and (view.sheet and sr.HardLabel(view.sheet, id) or "Hard reserved") or view.blind and (mine > 0 and "You" or "") or table.concat(names, ", ")
-            r.who:SetText(what .. (what ~= "" and who ~= "" and "  ·  " or "") .. who)
+            -- The names come first: the row is cut where it runs out of room, and the tooltip has the rules too.
+            local rules, parts = hard and {} or rulesOf(view, id, #names), {}
+            r.item.lines = rules
+            if #rules == 0 or who == "" then parts[1] = what ~= "" and what or nil end
+            if who ~= "" then parts[#parts + 1] = who end
+            for _, rule in ipairs(rules) do parts[#parts + 1] = rule end
+            r.who:SetText(table.concat(parts, "  ·  "))
             r.who:SetTextColor(unpack(hard and C.gold or mine > 0 and C.ink or C.mist))
-            local edge = leads and 116 or 0
+            local edge = leads and 146 or 0
             local canPick = not hard and (view.accepting or view.mine) and not view.locked and not lr.Pending(id)
             r.pick:SetShown(not hard and not view.browsing)
             r.pick:ClearAllPoints()
@@ -5040,7 +5201,23 @@ function reserveUI.picker(panel, summary)
                 if not sheet then return end
                 report(sr.CycleItem(sheet, sheet.items[id] or { id = id, name = name }))
             end)
-            r.item:SetPoint("BOTTOMRIGHT", -(view.browsing and (leads and 116 or 0) or edge + 154), 0)
+            r.more:SetShown(leads == true)
+            r.more:SetSelected(self.edit == id)
+            r.more:SetScript("OnClick", function()
+                editor.note:ClearFocus()
+                self.edit = self.edit ~= id and id or nil
+                self:Refresh()
+            end)
+            if leads and self.edit == id and not editing then
+                editing, editor.id = true, id
+                editor:ClearAllPoints()
+                editor:SetPoint("TOPLEFT", 0, -y)
+                editor:SetPoint("TOPRIGHT", 0, -y)
+                editor:Show()
+                editor:Refresh()
+                y = y + 60
+            end
+            r.item:SetPoint("BOTTOMRIGHT", -(view.browsing and edge or edge + 154), 0)
         end
         local bosses, mine, hard = groups(view)
         local list = {}
@@ -5071,7 +5248,7 @@ function reserveUI.picker(panel, summary)
         setScrollContentHeight(self.rail, (#list + 1) * 21)
         local onRules = chosen == rules and not searching
         self.scroll:SetShown(not onRules)
-        self.rules:SetShown(onRules)
+        self.rules.scroll:SetShown(onRules)
         if onRules then return self.rules:Refresh() end
         for _, group in ipairs(chosen and not searching and { chosen } or list) do
             local show = {}
@@ -5091,6 +5268,7 @@ function reserveUI.picker(panel, summary)
                 r.pick:Hide()
                 r.last:Hide()
                 r.hr:Hide()
+                r.more:Hide()
                 for _, id in ipairs(show) do itemRow(id) end
             end
         end
@@ -5099,6 +5277,7 @@ function reserveUI.picker(panel, summary)
             itemRow(wanted)
             found = true
         end
+        editor:SetShown(editing)
         self.empty:SetText(found and "" or query ~= "" and "Nothing in this raid matches. Try a link or an item ID."
             or "This raid isn't in the loot list. Search by link or item ID.")
         for i = n + 1, #self.rows do self.rows[i]:Hide() end
@@ -5632,6 +5811,8 @@ function UI.BuildReservesPanel(body)
         { "rollPopup", "Show the roll window when your group's leader calls a roll", true },
         { "lookup", "Reply to !sr and !softres with the sender's picks while whispers are on", true },
         { "openPicker", "Open the pick window when your group's leader opens reserves", true },
+        { "autoRoll", "Roll for me when an item I reserved comes up", false },
+        { "contested", "Whisper players who reserve in chat when someone else reserves their item", false },
     }) do
         local box = createCheckbox(chamber.options, 17)
         box:SetPoint("TOPLEFT", 0, -28 * (i - 1))

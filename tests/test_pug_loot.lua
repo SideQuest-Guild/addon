@@ -202,6 +202,106 @@ return function(h)
         h.assertEq(P.Run().wins["Red-Fox"], nil)
     end)
 
+    h.test("PUG: a reserve roll closes itself once every reserver has rolled or passed", function()
+        setup()
+        sheet("auto")
+        assert(P.Start("sr"))
+        assert(P.Open(100)) -- Blue Moon x2, Legs x1
+        roll("Legs Behindhead", 65)
+        roll("Red Fox", 100)
+        roll("Blue Moon", 2)
+        h.assertTrue(not P.Run().round.closed, "one of two rolls is still to come")
+        roll("Blue Moon", 88)
+        h.assertTrue(P.Run().round.closed)
+        P.Cancel()
+        assert(P.Open(100))
+        roll("Legs Behindhead", 65)
+        SQ.Fire("SQ_LR_PASS", "Blue-Moon", 999)
+        h.assertTrue(not P.Run().round.closed, "that pass was for something else")
+        SQ.Fire("SQ_LR_PASS", "Blue-Moon", 100)
+        h.assertTrue(P.Run().round.closed)
+        h.assertEq(winner(), "Legs-Behindhead")
+        P.Cancel()
+        assert(P.Open(100))
+        SQ.Fire("SQ_LR_PASS", "Blue-Moon", 100)
+        SQ.Fire("SQ_LR_PASS", "Legs-Behindhead", 100)
+        h.assertTrue(P.Run().round.closed, "everyone passed")
+        P.Cancel()
+        WowStub.items[104] = linkedItem(104, "Open item")
+        assert(P.Open(104))
+        roll("Legs Behindhead", 65); roll("Red Fox", 100); roll("Blue Moon", 2)
+        h.assertTrue(not P.Run().round.closed, "an open roll runs its time")
+        P.Cancel()
+    end)
+
+    h.test("PUG: a win that wasn't master looted stays to hand over until it's traded", function()
+        setup()
+        sheet("trade")
+        assert(P.Start("sr"))
+        assert(P.Open(100))
+        assert(P.Award("Red-Fox", false, true))
+        assert(P.Open(100))
+        assert(P.Award("Legs-Behindhead", false, true))
+        local owed = SQ.SoftRes.Owed()
+        h.assertEq(#owed, 1, "your own needs no trade")
+        h.assertEq(owed[1].character, "Red-Fox")
+        local real, given = SQ.NormalizeUnit, GetTradePlayerItemLink
+        local with = "Blue-Moon"
+        SQ.NormalizeUnit = function(unit) return unit == "NPC" and with or real(unit) end
+        GetTradePlayerItemLink = function(slot) return slot == 1 and "|Hitem:100|h[Token]|h" or nil end
+        GetTradeTargetItemLink = GetTradeTargetItemLink or function() end
+        LE_GAME_ERR_TRADE_COMPLETE = 77
+        local function trade() SQ.Fire("TRADE_ACCEPT_UPDATE", 1, 1); SQ.Fire("UI_INFO_MESSAGE", 77) end
+        trade()
+        h.assertEq(#SQ.SoftRes.Owed(), 1, "someone else got it")
+        with = "Red-Fox"
+        SQ.Fire("TRADE_SHOW")
+        trade()
+        h.assertEq(#SQ.SoftRes.Owed(), 0)
+        SQ.NormalizeUnit, GetTradePlayerItemLink = real, given
+    end)
+
+    h.test("PUG: to the disenchanter, for marked items and unclaimed rolls, after a confirm", function()
+        setup()
+        sheet("shards")
+        WowStub.items[103] = linkedItem(103, "Reserved")
+        WowStub.items[104] = linkedItem(104, "Open item")
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Red Fox" }
+        WowStub.lootItems = { { link = WowStub.items[103].link, sourceGuid = "BossA" }, { link = WowStub.items[104].link, sourceGuid = "BossA" } }
+        assert(P.Start("sr"))
+        assert(P.SetDisenchanter("Red Fox"))
+        SQ.Fire("LOOT_OPENED")
+        local rows = SQ.UI.quickLoot.rows
+        local function click(row) row.button:GetScript("OnClick")(row.button) end
+        h.assertEq(rows[1].button:GetText(), "Call HR", "hard reserved isn't for disenchant")
+        local s = SQ.SoftRes.ActiveSheet()
+        s.de = { [103] = true }
+        SQ.Fire("SQ_PUG_CHANGED")
+        h.assertEq(rows[1].button:GetText(), "Give to DE")
+        WowStub.lastGive = nil
+        click(rows[1])
+        h.assertTrue(WowStub.lastGive == nil and rows[1].button:GetText() == "Confirm")
+        WowStub.Advance(1)
+        click(rows[1])
+        h.assertEq(WowStub.lastGive.candidate, 2)
+        h.assertEq(rows[1].button:GetText(), "Sent to DE")
+        h.assertTrue(WowStub.chatLog[#WowStub.chatLog].msg:find("goes to Red-Fox · for disenchanting", 1, true) ~= nil)
+        h.assertTrue(not P.SendDE("Red-Fox", 104, 2), "nobody has had the chance to roll on it")
+        assert(P.Open(104, 2))
+        P.Close()
+        h.assertEq(rows[2].button:GetText(), "Give to DE")
+        click(rows[2])
+        WowStub.Advance(1)
+        click(rows[2])
+        h.assertEq(WowStub.lastGive.slot, 2)
+        h.assertEq(P.Run().round, nil)
+        h.assertEq(#SQ.SoftRes.Owed(), 0)
+        SQ.Fire("LOOT_CLOSED")
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
+        WowStub.lootItems = {}
+    end)
+
     h.test("PUG UI: click a player to give them the item, back out, or confirm a disenchant", function()
         setup()
         sheet("click")
@@ -225,8 +325,14 @@ return function(h)
         click(player("Red-Fox"))
         click(board.record)
         h.assertEq(P.Run().history[1].character, "Red-Fox")
+        h.assertEq(board.rows[1][4]:GetText(), "2h 0m left", "it wasn't master looted, so it still has to be traded")
+        click(board.rows[1].hit)
+        h.assertEq(#SQ.SoftRes.Owed(), 1, "one click never ticks it off")
+        WowStub.Advance(1)
+        click(board.rows[1].hit)
+        h.assertEq(#SQ.SoftRes.Owed(), 0)
         h.assertEq(board.rows[1][4]:GetText(), "Given")
-        h.assertTrue(not board.rows[1].hit:IsShown(), "history rows are not buttons")
+        h.assertTrue(not board.rows[1].hit:IsShown(), "other history rows are not buttons")
 
         assert(P.Open(100))
         click(board.force)
@@ -475,6 +581,11 @@ return function(h)
         h.assertEq(WowStub.lastGive, nil)
         WowStub.lootItems[3].sourceGuid = "BossB"
         b:GetScript("OnClick")(b, "LeftButton")
+        b:GetScript("OnClick")(b, "LeftButton")
+        h.assertEq(WowStub.lastGive, nil, "a double click is still one click")
+        h.assertEq(b.button:GetText() .. ": " .. b.detail:GetText(), "Confirm: Give to Red Fox?")
+        WowStub.Advance(1)
+        b:GetScript("OnClick")(b, "LeftButton")
         _G.IsAltKeyDown, _G.IsShiftKeyDown = oldAlt, oldShift
         h.assertEq(WowStub.lastGive.slot, 3)
         h.assertEq(WowStub.lastGive.candidate, 2)
@@ -484,6 +595,100 @@ return function(h)
         h.assertTrue(not f:IsShown())
         WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
         WowStub.lootItems = {}
+    end)
+
+    h.test("PUG drop list: a drop with one reserver can be given without a roll, after a confirm", function()
+        setup()
+        SQ.SoftRes.Import({ v = 1, code = "single", title = "Test raid", allow_double = true, hard_reserves = {},
+            entries = { { name = "Blue-Moon", items = { 100 } }, { name = "Red-Fox", items = { 101 } },
+                { name = "Legs-Behindhead", items = { 101 } } } })
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Blue Moon", "Red Fox" }
+        WowStub.lootItems = { { link = WowStub.items[100].link, sourceGuid = "BossA" }, { link = WowStub.items[101].link, sourceGuid = "BossA" },
+            { link = WowStub.items[100].link, sourceGuid = "BossA" } }
+        WowStub.lastGive = nil
+        assert(P.Start("sr"))
+        SQ.Fire("LOOT_OPENED")
+        local rows = SQ.UI.quickLoot.rows
+        local function click(row) row.button:GetScript("OnClick")(row.button) end
+        h.assertEq(rows[1].button:GetText() .. ": " .. rows[1].detail:GetText(), "Give: Only reserver: Blue Moon")
+        h.assertEq(rows[2].action, "roll", "two reservers still roll")
+        click(rows[1])
+        click(rows[1])
+        h.assertEq(WowStub.lastGive, nil)
+        h.assertEq(rows[1].button:GetText() .. ": " .. rows[1].detail:GetText(), "Confirm: Give to Blue Moon?")
+        h.assertEq(rows[3].button:GetText(), "Give", "only the drop you clicked")
+        WowStub.Advance(1)
+        click(rows[3])
+        h.assertEq(WowStub.lastGive, nil, "another drop starts its own question")
+        h.assertEq(rows[1].button:GetText(), "Give")
+        click(rows[1])
+        WowStub.Advance(1)
+        WowStub.chatLog = {}
+        click(rows[1])
+        h.assertEq(WowStub.lastGive.slot .. ":" .. WowStub.lastGive.candidate, "1:2")
+        h.assertEq(#WowStub.chatLog, 1, "no roll was called")
+        h.assertTrue(WowStub.chatLog[1].msg:find("won by Blue-Moon · only reserver", 1, true) ~= nil)
+        h.assertEq(P.Run().history[1].character, "Blue-Moon")
+        h.assertEq(SQ.SoftRes.LootLog()[1].character, "Blue-Moon")
+        h.assertEq(rows[1].button:GetText(), "Awarded")
+        h.assertEq(rows[3].action, "roll", "their reserve is used, so the second copy is open to all")
+
+        WowStub.lastGive = nil
+        h.assertTrue(not P.GiveReserver("Blue-Moon", 100, 3))
+        h.assertTrue(not P.GiveReserver("Red-Fox", 101, 2))
+        h.assertEq(WowStub.lastGive, nil)
+        -- Out of range, or not on master loot: nothing to give with, so it rolls like before.
+        SQ.SoftRes.Import({ v = 1, code = "single", title = "Test raid", allow_double = true, hard_reserves = {},
+            entries = { { name = "Red-Fox", items = { 101 } } } }, SQ.SoftRes.ActiveSheet())
+        h.assertEq(rows[2].action, "give")
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Blue Moon" }
+        SQ.Fire("SQ_PUG_CHANGED")
+        h.assertEq(rows[2].action, "roll")
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Blue Moon", "Red Fox" }
+        SQ.Fire("SQ_PUG_CHANGED")
+        local alt = _G.IsAltKeyDown
+        _G.IsAltKeyDown = function() return true end
+        rows[2]:GetScript("OnClick")(rows[2], "LeftButton")
+        _G.IsAltKeyDown = alt
+        h.assertEq(P.Run().round.id, 101, "Alt-click rolls it anyway")
+        P.Cancel()
+        SQ.Fire("LOOT_CLOSED")
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
+        WowStub.lootItems = {}
+    end)
+
+    h.test("PUG UI: Give & record asks first, and choosing someone else asks again", function()
+        setup()
+        WowStub.lootMethod, WowStub.masterRaidIndex = 2, 1
+        WowStub.masterLootCandidates = { "Legs Behindhead", "Blue Moon", "Red Fox" }
+        WowStub.lootItems = { { link = WowStub.items[100].link, sourceGuid = "BossA" } }
+        WowStub.inCombat, WowStub.lastGive = false, nil
+        SQ.UI.main = nil
+        SQ.UI.Show()
+        SQ.UI.main.pageButtons["PUG Loot"]:GetScript("OnClick")()
+        local board = SQ.UI.panels["PUG Loot"].board
+        local function click(btn) btn:GetScript("OnClick")(btn) end
+        assert(P.Start("msos"))
+        assert(P.Open(100, 1))
+        roll("Blue Moon", 83)
+        P.Close()
+        click(board.give)
+        h.assertEq(board.give:GetText(), "Confirm give")
+        h.assertTrue(board.reason:GetText():find("Blue Moon", 1, true) ~= nil)
+        for _, row in ipairs(board.rows) do if row.hit.character == "Red-Fox" then click(row.hit) end end
+        h.assertEq(board.give:GetText(), "Give & record")
+        WowStub.Advance(1)
+        click(board.give)
+        h.assertEq(WowStub.lastGive, nil)
+        WowStub.Advance(1)
+        click(board.give)
+        h.assertEq(WowStub.lastGive.candidate, 3)
+        h.assertEq(P.Run().history[1].character, "Red-Fox")
+        SQ.UI.main:Hide()
+        WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
+        WowStub.lootItems = {}
+        h.resetAddon()
     end)
 
     h.test("PUG drop list: no rolls for HR, show doubled SR, mark only an unclaimed item for DE", function()

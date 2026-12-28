@@ -1361,6 +1361,17 @@ local VIEWS = {
         page.boss = "Bandalar"
         page:Refresh()
     end },
+    { name = "reserves-item", setup = function()
+        local sr, page = SideQuest.SoftRes, UI.panels.Reserves.picker
+        local sheet, id = sr.ActiveSheet(), page.rows[3].item.itemID
+        sr.SetItemRule(sheet, id, "note", "main tank first")
+        sr.SetItemRule(sheet, id, "class", "PALADIN")
+        sr.SetItemRule(sheet, id, "class", "WARRIOR")
+        sr.SetItemRule(sheet, id, "cap", 2)
+        page.edit = id
+        page:Refresh()
+        page.editor.note:GetScript("OnTextChanged")(page.editor.note) -- the stub's SetText doesn't tell the placeholder
+    end },
     { name = "reserves-rules", setup = function()
         local sr, page = SideQuest.SoftRes, UI.panels.Reserves.picker
         local sheet = sr.ActiveSheet()
@@ -1370,7 +1381,11 @@ local VIEWS = {
         sr.CycleKind(sheet, "cheap")
         sr.CycleKind(sheet, "cheap")
         sr.SetWhy(sheet, "de", "shards for the repair bot")
+        sr.SetCap(sheet, 3)
+        sr.CycleBonus(sheet, "role:healer")
         page:Refresh()
+        page.rules.why.de:GetScript("OnTextChanged")(page.rules.why.de)
+        page.rules.scroll:SetVerticalScroll(170)
     end },
     { name = "reserves-extra", setup = function()
         local sr, sheet = SideQuest.SoftRes, SideQuest.SoftRes.ActiveSheet()

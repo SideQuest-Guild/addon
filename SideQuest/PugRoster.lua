@@ -24,6 +24,16 @@ function R.Spec(character)
     return specs[character]
 end
 
+local TANK = { Protection = true }
+local HEALER = { Holy = true, Discipline = true, Restoration = true }
+
+--- "tank", "healer" or "dps": the role they set in the group, or else what their spec is for. Nil when neither is known.
+function R.Role(member)
+    local set = UnitGroupRolesAssigned and SQ.Unsecret(UnitGroupRolesAssigned(member.unit))
+    if set == "TANK" then return "tank" elseif set == "HEALER" then return "healer" elseif set == "DAMAGER" then return "dps" end
+    return TANK[member.spec] and "tank" or HEALER[member.spec] and "healer" or member.spec and "dps" or nil
+end
+
 -- Never retry an unmatched full name as a first name: two people can share it.
 function R.Resolve(members, name)
     if not name then return end
@@ -156,6 +166,33 @@ local weapons = {
     [13] = { WARRIOR = true, HUNTER = true, ROGUE = true, SHAMAN = true, DRUID = true },
     [19] = { PRIEST = true, MAGE = true, WARLOCK = true }, -- wand
 }
+
+R.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
+local onlyFor = {}
+
+function R.ClassName(class)
+    return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[class] or class:sub(1, 1) .. class:sub(2):lower()
+end
+
+--- The classes on an item's own "Classes:" line, or nil when it has none or the client hasn't loaded it yet.
+function R.ItemClasses(id)
+    if onlyFor[id] ~= nil then return onlyFor[id] or nil end
+    if not (C_TooltipInfo and C_TooltipInfo.GetItemByID and ITEM_CLASSES_ALLOWED and SQ.GetItemInfo(id)) then return end
+    local data = C_TooltipInfo.GetItemByID(id)
+    if not data or not data.lines or #data.lines < 2 then return end
+    local prefix, found = ITEM_CLASSES_ALLOWED:match("^(.-)%%s"), nil
+    for _, line in ipairs(data.lines) do
+        local text = SQ.Unsecret(line.leftText)
+        if text and prefix and prefix ~= "" and text:sub(1, #prefix) == prefix then
+            found = {}
+            for _, class in ipairs(R.CLASSES) do
+                if text:find(R.ClassName(class), #prefix + 1, true) then found[#found + 1] = class end
+            end
+        end
+    end
+    onlyFor[id] = found and #found > 0 and found or false
+    return onlyFor[id] or nil
+end
 
 -- The second return distinguishes another master looter from group loot.
 function R.MasterLoot()

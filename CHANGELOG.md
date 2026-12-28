@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.27.0 (2026-12-27)
+
+### New
+
+- **Give** on the drop list hands an item straight to the only player who reserved it, without a roll.
+- **Give**, **Give all** and **Give & record** now ask you to confirm before they hand anything out.
+- Limit how many players may reserve an item, for the whole sheet or one item.
+- Choose how often one player may reserve the same item, not just whether doubles are allowed.
+- Reserve an item for certain classes. Items that name a class are limited to it by themselves.
+- Give a class or role extra reserves.
+- Put a note on any item, like who a hard reserve is for. It's posted with the item.
+- These limits sync with the website, both ways.
+- Your rolls open a popup for players using LootReserve, and a LootReserve leader's rolls open one in SideQuest.
+- A roll between reservers ends once they've all rolled or passed.
+- **History** shows the items you still have to hand over and how long you can trade them. A trade ticks them off.
+- Choose a **Disenchanter** on the drop list, then send them items nobody wants or that are marked for disenchant.
+- Optional: roll for you when an item you reserved comes up. It's off until you turn it on.
+- Optional: whisper players who reserve in chat when someone else reserves their item. It's off until you turn it on.
+
 ## v0.26.0 (2026-12-27)
 
 ### New

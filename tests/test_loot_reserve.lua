@@ -468,11 +468,12 @@ return function(h)
         h.assertEq(sr.ActiveSheet(), nil)
         h.assertTrue(page.host:IsShown() and page.open:IsShown())
         click(page.host.more)
-        click(page.host.double)
+        click(page.host.fewer)
+        click(page.host.fewer)
         click(page.host.keep)
         click(page.host.timer)
-        h.assertEq(page.host.count:GetText() .. page.host.double.label:GetText() .. page.host.timer.label:GetText(),
-            "3One per itemTimer: 3 min")
+        h.assertEq(page.host.count:GetText() .. page.host.copies:GetText() .. page.host.timer.label:GetText(),
+            "31Timer: 3 min")
         local rail = {}
         for _, b in ipairs(page.bosses) do if b:IsShown() then rail[b.name:GetText()] = b end end
         local group = SideQuest.Data.RAID_DROPS["Hyjal Summit"][2]
@@ -492,7 +493,7 @@ return function(h)
         h.assertTrue(s.reserves == 3 and not s.allow_double and s.keep)
         h.assertTrue(not lr.IsOpen())
         click(rail["Rules and reasons"])
-        h.assertTrue(page.rules:IsShown() and not page.scroll:IsShown())
+        h.assertTrue(page.rules.scroll:IsShown() and not page.scroll:IsShown())
         local cheap = page.rules.kinds[5]
         click(cheap)
         click(cheap)
@@ -514,6 +515,182 @@ return function(h)
         h.assertTrue(lr.noteBad)
         WowStub.pendingTimers = nil
         SideQuestDB.softres.hosting = nil
+    end)
+
+    test("limits: players per item, copies, classes and bonuses, and what LootReserve is told", function()
+        local sr, lr = start(1)
+        local s = sheet(sr, { allow_double = true, reserves = 3 })
+        s.create = {}
+        assert(sr.SetItemRule(s, 278202, "cap", 1))
+        assert(sr.SetItemRule(s, 278203, "class", "PALADIN"))
+        assert(sr.SetItemRule(s, 278203, "class", "DRUID"))
+        assert(sr.SetItemRule(s, 278208, "note", "for (Legs)|cff "))
+        assert(sr.SetCopies(s, 2))
+        assert(sr.CycleBonus(s, "class:MAGE"))
+        assert(lr.SetOpen(true))
+        local info = find(sent(), 4)
+        h.assertEq(info.p[12], "2", "two of the same at most")
+        h.assertTrue(info.p[4]:find("Zed Zeta=4,4", 1, true) ~= nil, info.p[4])
+        h.assertTrue(info.p[4]:find("Legs Behindhead=3,3", 1, true) ~= nil, info.p[4])
+        local rules = ";" .. info.p[9] .. ";"
+        h.assertTrue(rules:find(";278203=%+?C1026;") ~= nil, rules)
+        h.assertTrue(not rules:find("L", 1, true), "with doubles its limit would count reserves, not players")
+        local function ask(who, id) hear(who, 7, id); return tonumber(sent()[1].p[2]) end
+        h.assertEq(ask("Zed Zeta", 278203), 13)
+        h.assertEq(ask("Zed Zeta", 278202), 0)
+        h.assertEq(ask("Legs Behindhead", 278202), 15)
+        h.assertEq(ask("Zed Zeta", 278202), 0, "whoever has it may take a second one")
+        h.assertEq(ask("Zed Zeta", 278202), 11)
+        h.assertTrue(sr.ChangePick(s, { id = 278202 }, LEGS), "the leader can still add someone")
+        h.assertEq(sr.HardLabel(s, 278208), "Hard reserved (for Legscff)")
+        assert(sr.SetCopies(s, 1))
+        info = find(sent(), 4)
+        h.assertTrue((";" .. info.p[9] .. ";"):find(";278202=%+?L1;") ~= nil, info.p[9])
+    end)
+
+    test("limits: a class the item itself names, and the role a spec gives", function()
+        local sr = start(1)
+        local s = sheet(sr)
+        WowStub.items[278209] = { name = "Libram", quality = 4 }
+        C_TooltipInfo = { GetItemByID = function(id)
+            return { lines = { { leftText = "Item" }, { leftText = id == 278209 and "Classes: Paladin, Druid" or "Binds" } } }
+        end }
+        ITEM_CLASSES_ALLOWED = "Classes: %s"
+        h.assertEq(table.concat(sr.Classes(s, 278209) or {}, ","), "PALADIN,DRUID")
+        h.assertEq(sr.Blocked(s, { class = "MAGE" }, nil, 278209), "class")
+        h.assertEq(sr.Blocked(s, { class = "DRUID" }, nil, 278209), nil)
+        C_TooltipInfo, ITEM_CLASSES_ALLOWED = nil, nil
+        s.bonus = { ["role:healer"] = 1, ["class:PALADIN"] = 1 }
+        local member = { character = LEGS, class = "PALADIN", unit = "raid2", spec = "Holy" }
+        h.assertEq(sr.PickLimit(s, nil, LEGS, member), 4)
+        member.spec = "Protection"
+        h.assertEq(sr.PickLimit(s, nil, LEGS, member), 3)
+        s.extra = { [LEGS] = 8 }
+        s.bonus["class:PALADIN"] = 8
+        h.assertEq(sr.PickLimit(s, nil, LEGS, member), 12, "never more than the website takes")
+    end)
+
+    test("limits: there and back through a website update, and an older website leaves them alone", function()
+        local sr = start(1)
+        local limits = { v = 1, cap = 3, copies = 2, usable = true, cheap = "de", de_kinds = { "boe" },
+            why = { hr = "bot", de = "shards" }, items = { { id = 278202, cap = 1, classes = { "PALADIN" }, note = "tank" },
+                { id = 278208, de = true } },
+            bonus = { { who = "class", name = "PALADIN", n = 1 }, { who = "player", name = "Legs-Behindhead", n = 2 },
+                { who = "role", name = "healer", n = 1 } } }
+        local payload = { v = 1, code = "abcdefgh", title = "Hyjal", raid = "Hyjal Summit", size = 20, reserves = 3, allow_double = true,
+            items = {}, hard_reserves = { 278208 }, entries = {}, generated_at = "2026-12-27T00:00:00Z", downed_bosses = {},
+            rules = { late = "full", hr_kinds = { "boe" } }, limits = limits }
+        assert(sr.Import(payload))
+        local s = sr.ActiveSheet()
+        h.assertEq(sr.Fate(s, 278208), "de")
+        h.assertTrue(select(2, sr.KindOn(s, "cheap")) and select(2, sr.KindOn(s, "boe")))
+        s.edited = true
+        local back = SideQuestJSON.decode(SideQuestBase64.decode(sr.WebsiteExport(s):sub(6)))
+        s.edited = nil
+        h.assertEq(sr.PicksKey({ limits = back.limits, hard_reserves = back.hard_reserves, rules = back.rules }),
+            sr.PicksKey({ limits = limits, hard_reserves = { 278208 }, rules = payload.rules }), "what we send back is the same")
+        h.assertTrue(not s.edited)
+        limits.bonus[2].name = "Legs Behindhead" -- how the website writes it
+        h.assertEq(sr.PicksKey({ limits = back.limits, hard_reserves = back.hard_reserves, rules = back.rules }),
+            sr.PicksKey({ limits = limits, hard_reserves = { 278208 }, rules = payload.rules }))
+        assert(sr.Import(payload))
+        s = sr.ActiveSheet()
+        h.assertEq(s.extra[LEGS], 2)
+        assert(sr.SetCap(s, 5))
+        h.assertTrue(s.edited, "the website gets the change")
+        s.edited = false
+        payload.limits = nil
+        assert(sr.Import(payload))
+        s = sr.ActiveSheet()
+        h.assertEq(s.cap, 5)
+        h.assertEq(s.itemRules[278202].note, "tank")
+        payload.limits = { v = 1 }
+        assert(sr.Import(payload))
+        s = sr.ActiveSheet()
+        h.assertTrue(not s.cap and not s.itemRules[278202] and not s.usable, "cleared on the website")
+        payload.limits = { v = 1, cap = "x", copies = -1, why = 3, items = { 1, { id = "a" }, { id = 278202, cap = 99, classes = 4, note = {} } },
+            bonus = { false, { who = "class", name = 3, n = 1 }, { who = "boss", name = "x", n = 1 } }, de_kinds = { {} } }
+        assert(sr.Import(payload))
+        s = sr.ActiveSheet()
+        h.assertTrue(not s.cap and not s.copies and not next(s.itemRules) and not next(s.bonus), "damaged input is dropped")
+    end)
+
+    test("someone else reserved your item: only when turned on, only to players reserving in chat", function()
+        local sr, lr = start(1)
+        local s = sheet(sr)
+        assert(lr.SetOpen(true))
+        assert(lr.Take(ZED, 278202))
+        WowStub.whispers = {}
+        local said = {}
+        local real = SideQuest.SendWhisper
+        SideQuest.SendWhisper = function(who, text) said[#said + 1] = who .. ": " .. text end
+        hear("Legs Behindhead", 7, 278202)
+        h.assertEq(#said, 0)
+        assert(lr.Drop(LEGS, 278202))
+        SideQuestDB.softres.contested = true
+        hear("Legs Behindhead", 7, 278202)
+        h.assertEq(#said, 1)
+        h.assertTrue(said[1]:find("^Zed%-Zeta: Legs Behindhead also reserved .*2 of you") ~= nil, said[1])
+        assert(lr.Drop(LEGS, 278202))
+        hear("Legs Behindhead", 7, 278202)
+        h.assertEq(#said, 1, "changing your mind doesn't whisper everyone again")
+        s.blind = true
+        assert(lr.Take(ZED, 278203))
+        hear("Legs Behindhead", 7, 278203)
+        h.assertEq(#said, 1, "names stay hidden")
+        SideQuest.SendWhisper, SideQuestDB.softres.contested = real, nil
+    end)
+
+    test("a LootReserve host's roll: the popup, a pass back, the winner", function()
+        start(2)
+        local W = SideQuest.RollWatch
+        WowStub.items[278202] = { name = "Dreampiercer", quality = 4 }
+        hear("Zed Zeta", 12, "278202,0", "Legs Behindhead,Legs Behindhead", false, "30.00", 30, "", false, false, false)
+        h.assertTrue(not W.Current() or W.Current().id ~= 278202, "only from someone who runs loot")
+        hear("Warren Buffetts", 12, "278202,0", "Legs Behindhead,Legs Behindhead", false, "30.00", 30, "", false, false, false)
+        local roll = W.Current()
+        h.assertEq(roll.id, 278202)
+        h.assertTrue(roll.restricted and W.Allowed(LEGS) == 2)
+        sent()
+        W.Pass()
+        local pass = find(sent(), 13)
+        h.assertEq(pass.p[1], "278202,0")
+        h.assertEq(pass.target, "Warren Buffetts")
+        hear("Warren Buffetts", 19, "278202,0", "Zed Zeta", "Legs Behindhead", 88, false, "", false)
+        h.assertTrue(roll.closed)
+        h.assertEq(roll.results[1].character, "Zed-Zeta")
+        hear("Warren Buffetts", 12, "278202,0", "Legs Behindhead", true, "0.00", 0, "Main Spec,Off Spec", false, true, false)
+        roll = W.Current()
+        h.assertTrue(roll.off and roll.untimed and not roll.restricted and not roll.closed)
+        hear("Warren Buffetts", 12, "0,0", "", true, "0.00", 0, "", false, false, false)
+        h.assertTrue(roll.closed)
+        local pending = {}
+        WowStub.pendingTimers = pending
+        hear("Warren Buffetts", 12, "278299,0", "Legs Behindhead", true, "30.00", 30, "", false, false, false)
+        hear("Warren Buffetts", 12, "0,0", "", true, "0.00", 0, "", false, false, false)
+        WowStub.pendingTimers = nil
+        WowStub.items[278299] = { name = "Slow", quality = 4 }
+        for _, timer in ipairs(pending) do (type(timer) == "table" and (timer.fn or timer.callback or timer[2]) or timer)() end
+        h.assertEq(W.Current(), roll, "closed while its item was still loading")
+        hear("Warren Buffetts", 12, "278203,0", "Legs Behindhead", true, "30.00", 30, "", false, false, false, "SQ")
+        h.assertEq(W.Current(), roll, "a SideQuest host's own chat call covers us")
+    end)
+
+    test("auto-roll: only on what you reserved, only when turned on", function()
+        start(2)
+        local rolled, real = 0, RandomRoll
+        RandomRoll = function() rolled = rolled + 1 end
+        local function call(custom, who) hear("Warren Buffetts", 12, "278202,0", who, custom, "30.00", 30, "", false, false, false) end
+        WowStub.items[278202] = { name = "Dreampiercer", quality = 4 }
+        call(false, "Legs Behindhead,Legs Behindhead")
+        h.assertEq(rolled, 0)
+        SideQuestDB.softres.autoRoll = true
+        call(false, "Zed Zeta")
+        call(true, "Legs Behindhead")
+        h.assertEq(rolled, 0)
+        call(false, "Legs Behindhead,Legs Behindhead")
+        h.assertEq(rolled, 2)
+        RandomRoll, SideQuestDB.softres.autoRoll = real, nil
     end)
 
     test("Pick items: reserve, hard reserve and remove from the window", function()

@@ -158,11 +158,16 @@ its original rules. The next roll uses the new picks.
 
 **Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`), choose the raid at the top and set up the run:
 
-- **SRs each** and **Doubles allowed** set the limits. A sheet that's already on the website takes them from there.
+- **SRs each** sets the picks per player. **Per item** is how often one player may reserve the same item: 1 is no
+  doubles. A sheet that's already on the website takes its SR limit, and whether doubles are allowed, from there.
 - Click **Reservable** beside an item once for **Hard reserved**, twice for **Disenchant**. The list on the left jumps
   to a boss and counts its HRs.
 - **Rules and reasons** does the same for every pattern, crystal, mount, BoE epic, or green and blue. Say why in a few
   words, like "repair bot and flasks", and the reason is posted with them.
+- **Players per item**, on the same page, stops an item once that many players have it. **Extra reserves** gives a role
+  or a class 1 to 3 more each. A player's role is the one set in the group, or else what their spec is for.
+- The dots beside an item hold its own note, number of players and classes. A note like "main tank first" shows in the
+  list and is posted when the item is hard reserved. Items that name a class are limited to it by themselves.
 - **Usable only** stops players from reserving armor and weapons their class can't use.
 - **Lock picks** stops players from taking a pick back. **Hide names** shows players only their own picks in game.
 - The timer closes picks by itself after 3 to 15 minutes.
@@ -182,10 +187,13 @@ party or raid chat. Whoever gets the whisper passes it to the one with the sheet
 | `!reserves [item]` | Says who reserved it. |
 | `!opt out`, `!opt in` | You don't want a reserve, or you do after all. |
 
-After a pick, the reply says who else wants the item. If the leader runs LootReserve and you whisper a SideQuest master looter, it tells you to whisper the leader instead.
+After a pick, the reply says who else wants the item. To also whisper them when someone reserves it later, turn that on
+under **Reserves → Options**. It never happens with **Hide names** on. If the leader runs LootReserve and you whisper a SideQuest master looter, it tells you to whisper the leader instead.
 
 **Winning uses a reserve up.** In a SoftRes run, someone who wins an item isn't called for a second copy unless they
 reserved it twice. The sheet still shows every pick. When only one player reserved a drop, the award says `only reserver`.
+
+You can add a pick for anyone in **Manage picks**, whatever these limits say.
 
 **Extra reserves for one player:** in **Manage picks**, click their name or type it under **Player for SR**, then
 **Extra SR**. With **Lock picks** on, **Unlock** there lets that one player change their picks.
@@ -194,7 +202,8 @@ reserved it twice. The sheet still shows every pick. When only one player reserv
 nobody picking. **Loot** beside the raid of a new sheet opens the same list.
 
 **Players:** the window opens by itself when your leader opens picks. Click **Reserve** or **Remove**, or **No
-reserves for me** so the leader stops waiting. To stop it opening by itself, use **Reserves → Options**.
+reserves for me** so the leader stops waiting. To stop it opening by itself, use **Reserves → Options**. You can also
+have SideQuest roll for you there when an item you reserved comes up.
 
 **[LootReserve](https://www.curseforge.com/wow/addons/lootreserve) works too, both ways.** Players who have that addon
 instead of SideQuest get your open picks in LootReserve's own window. You don't need it yourself: if it's collecting
@@ -202,6 +211,9 @@ picks on your computer, the first thing you change, post or open in SideQuest mo
 time left, and its players keep picking. If another leader runs LootReserve, you can still
 pick in SideQuest, and the raid's picks are saved as a sheet, so tooltips, drop calls and PUG Loot use them. Those
 picks are changed in LootReserve until its session ends.
+
+Rolls work across both too. Players with LootReserve get its roll popup when you start a roll, and you get SideQuest's
+when their leader starts one. A pass reaches the leader either way.
 
 **No website needed:** open `/sq sr` → **Manage picks** as leader or master looter. Use the active sheet,
 or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
@@ -276,9 +288,18 @@ there first. You don't need to focus the item field. **Alt-click** a bag item to
 As master looter, click **Greens & blues to** on the drop list and pick a player, for repair costs or disenchanting.
 **Give all** hands them every green and blue in the window. Reserved items and the one being rolled stay put.
 
+On a SoftRes run, a drop only one player reserved shows **Only reserver** and a **Give** button, so nobody has to roll.
+You need to be the master looter and they need to be in range. **Alt-click** the drop to roll it anyway.
+
+**Disenchanter** picks who gets what nobody wants. Then an item marked for disenchant, or a roll that closed with nobody
+on it, shows **Give to DE**. Without one, **Mark DE** sets it aside and you hand it over yourself.
+
+Every button that hands out loot asks first: it changes to **Confirm**, and the second click sends the item.
+
 **Timer** cycles through 15, 30, 45 and 60 seconds.
 **Start roll** waits for the item link, then posts the rules and time left. Raid leaders and assistants
 can switch between raid warning and raid chat. Other master looters use group chat.
+A roll between reservers, or a tiebreak, ends by itself once everyone in it has rolled or passed.
 **Warn again** repeats the call without resetting the timer. The last five seconds count down in chat
 unless you turn off **Countdown**. **Stop roll** closes early and keeps the results. Check the winner,
 class, spec and eligibility. An unknown spec means SideQuest could not confirm it. It does not block a win.
@@ -297,6 +318,10 @@ Bids don't open the window. Turn it off under **Raids → Reserves → Options**
 
 Use **Roll off tie** for tied winners. **Record win** logs a manual handoff. **Give & record** also requests
 a master-loot transfer when the game offers one. Check that the item arrived.
+
+Anything you didn't master loot has to be traded within two hours. **History** counts those down in the Result column. A
+trade with the winner ticks the item off, and opening the trade window says what you owe them. If you handed it over
+another way, click its row twice.
 
 To overrule the rolls, click any player in the list, then **Award**. **Back** returns to the roll. **Disenchant** sets
 the item aside instead and asks you to confirm. Both work before or after the roll closes, tell the group, and

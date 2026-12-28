@@ -141,7 +141,7 @@ function UI.RefreshRollPopup()
     local left = math.max(0, watched.deadline - GetServerTime())
     f.rule:SetText((watched.tie and "Tie: roll again" or watched.restricted and "Reserved" or watched.off and "Main spec beats off spec"
         or "Highest roll wins") .. (watched.copies > 1 and ", top " .. watched.copies .. " win" or "")
-        .. (watched.closed and "" or "   /   " .. left .. "s"))
+        .. ((watched.closed or watched.untimed) and "" or "   /   " .. left .. "s"))
     f.said:SetText(mine and ("You rolled " .. mine.value .. (mine.off and " off spec" or ""))
         or watched.passed[me] and "You passed"
         or watched.closed and "You didn't roll"

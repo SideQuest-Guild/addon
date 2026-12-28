@@ -525,6 +525,15 @@ local function startWindow(round, instruction)
         if current() and now() >= round.deadline then P.Close() end
     end)
     P.Warn()
+    if not round.auction then
+        local players, reserved = {}, round.restricted and not round.runoff
+        for _, member in ipairs(R.Members()) do
+            local key = member.character
+            for _ = 1, round.won[key] and 0 or rollLimit(round, key) do players[#players + 1] = key end
+        end
+        SQ.LootReserve.CallRoll({ id = round.id, players = players, reserved = reserved and run.mode == "sr", seconds = duration,
+            stages = round.msos and not round.runoff and { "Main Spec", "Off Spec" } or nil })
+    end
     changed()
 end
 
@@ -576,6 +585,25 @@ function P.Open(id, slots, copies)
     return true
 end
 
+-- Everyone who may still roll has used all of theirs or passed. Only when that's a known few: reservers, or a tie.
+local function allAnswered(round)
+    if round.auction or not (round.restricted or round.runoff) or not (next(round.rolls) or next(round.passed)) then return false end
+    for _, member in ipairs(R.Members()) do
+        local key = member.character
+        if member.online and not round.won[key] and not round.passed[key]
+            and (round.rolls[key] and round.rolls[key].count or 0) < rollLimit(round, key) then
+            return false
+        end
+    end
+    return true
+end
+
+local function passed(round, key)
+    if not round or round.closed or round.rolls[key] then return end
+    round.passed[key] = true
+    if allAnswered(round) then P.Close() else changed() end
+end
+
 local function countRoll(round, key, value, high)
     local entry = round.rolls[key]
     if entry then
@@ -597,7 +625,7 @@ local function countRoll(round, key, value, high)
             remaining = remaining - 1
         end
     end
-    changed()
+    if not round.closed and allAnswered(round) then P.Close() else changed() end
     return true
 end
 
@@ -676,10 +704,11 @@ SQ.On("SQ_COMM_MESSAGE", function(kind, payload, sender)
     local round = kind == "PUG_PASS" and active and active.round
     if not round or round.closed or tonumber(payload) ~= round.id then return end
     local member = R.Resolve(R.Members(), sender)
-    if member and not round.rolls[member.character] then
-        round.passed[member.character] = true
-        changed()
-    end
+    if member then passed(round, member.character) end
+end)
+SQ.On("SQ_LR_PASS", function(character, id)
+    local round = active and active.round
+    if round and round.id == id then passed(round, character) end
 end)
 SQ.RegisterGameEvent("CHAT_MSG_SYSTEM")
 for _, event in ipairs({ "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER" }) do
@@ -824,7 +853,10 @@ function P.Close()
     if run and run.round and not run.round.closed then
         run.round.closed = true
         run.round.closedAt = math.min(now(), run.round.deadline)
-        if canLead() then announce(run.round.auction and "Bidding closed." or "Rolls closed.") end
+        if canLead() then
+            announce(run.round.auction and "Bidding closed." or "Rolls closed.")
+            if not run.round.auction then SQ.LootReserve.EndRoll() end
+        end
         changed()
     end
 end
@@ -834,6 +866,7 @@ function P.Cancel()
     if run and run.round then
         if not run.round.closed and canLead() then
             announce(run.round.auction and "Bidding cancelled." or "Roll cancelled.")
+            if not run.round.auction then SQ.LootReserve.EndRoll() end
         end
         run.round = nil
         changed()
@@ -871,6 +904,99 @@ end
 local function onlyReserver(run, round, key)
     return run.mode == "sr" and round.restricted and round.missing == 0 and round.rules[key] ~= nil
         and next(round.rules, next(round.rules)) == nil
+end
+
+--- The one group member with a claim on this drop, when nobody else has any, and their master loot index.
+function P.OnlyReserver(id, slot)
+    local run = P.Run()
+    if not run or run.mode ~= "sr" or run.round then return end
+    local round, members = { id = id, rules = {}, missing = 0 }, R.Members()
+    if not sheetRules(round, run, members) or not round.restricted or round.missing > 0 then return end
+    local key = next(round.rules)
+    if next(round.rules, key) then return end
+    local candidates = R.Eligibility(id, slot, members).candidates
+    return key, candidates and candidates[key]
+end
+
+--- Who disenchants for this run. Empty clears it.
+function P.SetDisenchanter(character)
+    local run = P.Run()
+    if not run then return false, "Start a run first." end
+    local member = character and R.Resolve(R.Members(), character)
+    if character and not member then return false, "Pick someone in your group." end
+    run.disenchanter = member and member.character or nil
+    changed()
+    return true
+end
+
+--- The disenchanter, and their place in the loot list, when `id` in this slot can go to them: it's marked for disenchant,
+-- or its roll closed with nobody left.
+function P.ToDisenchant(id, slot)
+    local run = P.Run()
+    if not run or not run.disenchanter or not slot then return end
+    if run.round then
+        if run.round.id ~= id or not P.CanMarkDE(run.round) then return end
+        slot = run.round.slot
+        if not slot then return end
+    else
+        local sheet = run.mode == "sr" and SQ.SoftRes.ActiveSheet()
+        if not sheet or sheet.code ~= run.sheet or not SQ.SoftRes.IsHard(sheet, id) or SQ.SoftRes.Fate(sheet, id) ~= "de" then return end
+    end
+    local candidates = R.Eligibility(id, slot, R.Members()).candidates
+    return run.disenchanter, candidates and candidates[run.disenchanter], slot
+end
+
+--- Master-loots the item to the disenchanter and records it.
+function P.SendDE(expected, id, slot)
+    local ok, reason = canLead()
+    if not ok then return false, reason end
+    local key, index, from = P.ToDisenchant(id, slot)
+    if not key or key ~= expected then return false, "That changed. Check it again." end
+    if not index then return false, "The game won't let you give it to them. Check that they're close enough." end
+    local link, message = safeLink(id, from)
+    if not link then return false, message end
+    if not SQ.Loot.GiveMasterLoot(from, index) then return false, "Give failed. Hand it out manually." end
+    local run = P.Run()
+    run.history[#run.history + 1] = { id = id, character = key, de = true, given = true, at = now() }
+    SQ.SoftRes.LogAward(run.sheet, { id = id, name = SQ.ItemName(id), character = key, de = true, at = now() })
+    if run.round then settle(run, run.round) end
+    announce(link .. " goes to " .. key .. " · for disenchanting")
+    changed()
+    return true
+end
+
+--- Hands a drop straight to its only reserver. There is nobody to roll against.
+function P.GiveReserver(expected, id, slot)
+    local ok, reason = canLead()
+    if not ok then return false, reason end
+    local run = P.Run()
+    if not run then return false, "Start a run first." end
+    if run.round then return false, "Finish the current roll first." end
+    local key, index = P.OnlyReserver(id, slot)
+    if not key or key ~= expected then return false, "The reserves changed. Check them again." end
+    if not index then return false, "The game won't let you give it to them. Check that they're close enough." end
+    local link, message = safeLink(id, slot)
+    if not link then return false, message end
+    if not SQ.Loot.GiveMasterLoot(slot, index) then return false, "Give failed. Hand it out manually." end
+    local member = R.Resolve(R.Members(), key)
+    run.history[#run.history + 1] = { id = id, character = key, class = member.class, spec = member.spec,
+        score = 0, given = true, at = now() }
+    SQ.SoftRes.LogAward(run.sheet, { id = id, name = SQ.ItemName(id), character = key, at = now(), detail = "Only reserver" })
+    SQ.LootReserve.SayWinner(id, key, {}, nil, true)
+    announce(link .. " won by " .. key .. " · only reserver")
+    changed()
+    return true
+end
+
+-- LootReserve cheers the winner and tells the others they lost.
+local function tellWinner(round, key, value)
+    if round.auction then return end
+    local losers = {}
+    for name in pairs(round.rolls) do
+        if name ~= key and not round.won[name] then losers[#losers + 1] = name end
+    end
+    table.sort(losers)
+    SQ.LootReserve.SayWinner(round.id, key, losers, value, round.restricted)
 end
 
 function P.Runoff()
@@ -923,9 +1049,10 @@ function P.Award(expected, give, override)
         run.history[#run.history + 1] = { id = round.id, character = key, class = winner.class, spec = winner.spec,
             score = 0, given = true, at = now() }
         SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), character = key, at = now(),
-            detail = only and "Only reserver" or "Given by the leader" })
+            handOver = not give or nil, detail = only and "Only reserver" or "Given by the leader" })
         local copy = which(round)
         settle(run, round, key)
+        tellWinner(round, key)
         announce(round.link .. (only and " won by " .. key .. " · only reserver" or " goes to " .. key .. " · leader's choice") .. copy)
         changed()
         return true
@@ -943,12 +1070,13 @@ function P.Award(expected, give, override)
     elseif run.mode == "gold" then run.pot = run.pot + score end
     run.history[#run.history + 1] = { id = round.id, character = key, class = winner.class, spec = winner.spec,
         score = score, off = off, at = now(), runoff = round.runoff and winner.value }
-    SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), character = key, at = now(),
+    SQ.SoftRes.LogAward(run.sheet, { id = round.id, name = SQ.ItemName(round.id), character = key, at = now(), handOver = not give or nil,
         detail = (run.mode == "gold" or run.mode == "dkp") and result
             or (run.mode == "sr" and round.restricted and "SR roll " or off and "OS roll "
                 or round.msos and "MS roll " or "Roll ") .. score })
     local copy = which(round)
     settle(run, round, key)
+    tellWinner(round, key, winner.value)
     announce(round.link .. " won by " .. key .. " · " .. (only and "only reserver" or result) .. copy)
     changed()
     return true
