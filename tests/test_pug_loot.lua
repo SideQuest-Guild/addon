@@ -53,6 +53,85 @@ return function(h)
         h.assertEq(P.Run().history[1].score, 50)
     end)
 
+    local function uploaded()
+        local update = SQ.SoftRes.PendingUpload()
+        return update and SideQuestJSON.decode(SideQuestBase64.decode(update:sub(6)))
+    end
+
+    h.test("PUG: a run with no sheet for its raid still sends its loot to the website", function()
+        setup()
+        local saved = WowStub.instance
+        WowStub.instance = { inInstance = true, instanceType = "raid", name = "Barrow Deeps" }
+        -- The last raid's local sheet is still open, as it is after a LootReserve session.
+        assert(SQ.SoftRes.Import({ v = 1, code = "local-1", title = "Hyjal", raid = "Hyjal Summit", entries = {} }))
+        assert(P.Start("msos"))
+        local function link(id) return "|cnIQ4:|Hitem:" .. id .. "|h[Drop " .. id .. "]|h|r" end
+        WowStub.items = { [278960] = { name = "Crown of the Blackmaw", link = link(278960), quality = 4 },
+            [14047] = { name = "Runecloth", link = "|cnIQ1:|Hitem:14047|h[Runecloth]|h|r", quality = 1 } }
+        WowStub.lootItems = { { link = WowStub.items[14047].link, sourceGuid = "Trash" } }
+        SQ.Fire("LOOT_OPENED")
+        h.assertEq(#SQ.SoftRes.Sheets(), 1, "trash starts no sheet")
+
+        WowStub.lootItems = { { link = link(278960), sourceGuid = "Boss" }, { link = link(278920), sourceGuid = "Boss" } }
+        SQ.Fire("LOOT_OPENED")
+        h.assertEq(#SQ.SoftRes.Sheets(), 2)
+        h.assertEq(SQ.SoftRes.ActiveSheet().code, "local-1", "the open sheet stays open")
+        assert(P.Open(278960))
+        roll("Red Fox", 66)
+        P.Close()
+        assert(P.Award("Red-Fox"))
+
+        local first = uploaded()
+        h.assertEq(first.raid, "Barrow Deeps")
+        h.assertTrue(first.create ~= nil and first.code:match("^%w%w%w%w%w%w%w%w$") ~= nil)
+        h.assertEq(#first.loot, 2, "the award replaces its drop, and the other drop still shows")
+        local crown
+        for _, row in ipairs(first.loot) do if row.id == 278960 then crown = row end end
+        h.assertEq(crown.kind .. " " .. crown.to .. " " .. crown.how, "award Red-Fox MS roll 66")
+        SQ.Fire("SQ_READY")
+        h.assertEq(#uploaded().loot, 2, "filing the run again adds nothing")
+
+        -- The website took it. Later drops follow as loot alone, on the same sheet.
+        local own = SQ.SoftRes.Sheets()[1]
+        SQ.SoftRes.ReceiveSheets({ { v = 1, code = own.code, title = own.title, raid = own.raid, reserves = 1, size = 3,
+            entries = {}, hard_reserves = {}, downed_bosses = {}, generated_at = "2026-12-30T00:00:00Z",
+            addon = { generated_at = own.generated_at, seq = own.revision or 1, changed = false } } })
+        SQ.Fire("CHAT_MSG_LOOT", "Blue Moon receives loot: " .. link(278931) .. ".")
+        local later = uploaded()
+        h.assertTrue(later.loot_only)
+        h.assertEq(later.code, first.code)
+        h.assertEq(#later.loot, 3)
+        WowStub.instance, WowStub.lootItems = saved, nil
+    end)
+
+    h.test("PUG: loot handed out before a run had a sheet is filed under its raid", function()
+        setup()
+        local at = WowStub.time - 3600
+        local function saved(started)
+            SideQuestDB.softres.sheets, SideQuestDB.softres.loot = {}, {}
+            SideQuestDB.pugRuns = { ["Legs-Behindhead"] = { mode = "msos", started = started, history = {
+                { id = 5760, character = "Blue-Moon", given = true, score = 0, at = at },
+                { id = 278966, character = "Red-Fox", off = true, score = 80, at = at + 60 },
+                { id = 278931, character = "Blue-Moon", off = false, score = 90, at = at + 120 },
+            } } }
+        end
+        saved(WowStub.time - 8 * 86400)
+        h.assertEq(uploaded(), nil, "last week's run is left alone")
+        saved(at)
+        local update = uploaded()
+        h.assertEq(update.raid, "Barrow Deeps")
+        h.assertEq(#update.loot, 3)
+        h.assertEq(update.loot[1].how, "MS roll 90")
+        h.assertEq(update.loot[2].how, "OS roll 80")
+        h.assertEq(update.loot[3].how, "Given by the leader")
+        h.assertEq(update.loot[3].at, at)
+        -- A dungeon's handouts belong to no raid.
+        SideQuestDB.softres.sheets, SideQuestDB.softres.loot = {}, {}
+        SideQuestDB.pugRuns["Legs-Behindhead"] = { mode = "msos", started = at,
+            history = { { id = 5760, character = "Blue-Moon", given = true, score = 0, at = at } } }
+        h.assertEq(uploaded(), nil)
+    end)
+
     h.test("PUG: the website's actual SQS1 export gates the winner and blocks a hard reserve", function()
         setup()
         local file = assert(io.open("tests/fixtures/softres_v1.txt", "r"))

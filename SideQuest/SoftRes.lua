@@ -886,7 +886,7 @@ end
 
 -- The website exports only picked items. Index the complete raid so a local
 -- pick or a drop nobody reserved can still identify its encounter.
-local drops, raidByBoss, rank = {}, {}, {}
+local drops, raidByBoss, raidByItem, rank = {}, {}, {}, {}
 for raid, bosses in pairs(SideQuest.Data.RAID_DROPS) do
     for i, boss in ipairs(bosses) do
         if boss.name ~= "Trash" and boss.name ~= "Unassigned" then
@@ -894,6 +894,7 @@ for raid, bosses in pairs(SideQuest.Data.RAID_DROPS) do
         end
         for _, id in ipairs(boss.items) do
             if drops[id] == nil then drops[id] = boss.name else drops[id] = false end
+            raidByItem[id] = (raidByItem[id] == nil or raidByItem[id] == raid) and raid
         end
     end
 end
@@ -970,7 +971,7 @@ local function lootRows(sheet)
     local loot = {}
     for _, row in ipairs(SoftRes.LootLog()) do
         if row.code == sheet.code and #loot < MAX_EXPORT_LOOT then
-            loot[#loot + 1] = { id = row.id, name = row.name, kind = row.kind, to = row.character, from = row.from,
+            loot[#loot + 1] = { id = row.id, name = row.name or SideQuest.GetItemInfo(row.id), kind = row.kind, to = row.character, from = row.from,
                 how = row.detail, at = row.at }
         end
     end
@@ -1060,15 +1061,18 @@ function SoftRes.WebsiteExport(sheet)
 end
 
 --- The loot of a sheet with no edits to send. The site keeps it for the sheet's creator and touches nothing else.
+-- One sheet goes per /reload: the one with the newest loot.
 local function lootExport()
-    local sheets, active = { SoftRes.ActiveSheet() }, SoftRes.ActiveSheet()
-    for _, sheet in ipairs(SoftRes.Sheets()) do if sheet ~= active then sheets[#sheets + 1] = sheet end end
-    for _, sheet in ipairs(sheets) do
-        local loot = SoftRes.CanExport(sheet) and not sheet.paused and lootRows(sheet) or {}
-        if #loot > 0 then
+    local sheets = {}
+    for _, sheet in ipairs(SoftRes.Sheets()) do
+        if SoftRes.CanExport(sheet) and not sheet.paused then sheets[sheet.code] = sheet end
+    end
+    for _, row in ipairs(SoftRes.LootLog()) do
+        local sheet = sheets[row.code]
+        if sheet then
             return encodeUpdate({ v = 1, code = sheet.code, generated_at = sheet.generated_at, raid = sheet.raid, seq = 1,
                 entries = SideQuestJSON.EMPTY_ARRAY, hard_reserves = SideQuestJSON.EMPTY_ARRAY, loot_only = true,
-                loot = loot })
+                loot = lootRows(sheet) })
         end
     end
 end
@@ -1089,15 +1093,27 @@ function SoftRes.EndRaid(sheet, on)
         or "Raid reopened. Type /reload to update the website."
 end
 
---- What the next /reload or logout sends to the website: this sheet's edits, or just loot when it has none.
+local function unsent(sheet)
+    return sheet and SoftRes.Syncing(sheet) and not sheet.site
+        and (sheet.create or sheet.edited or sheet.routeEdited or sheet.ended_at) and true or false
+end
+
+--- What the next /reload or logout sends to the website: a sheet's edits, or just loot when there are none.
 function SoftRes.PendingUpload()
-    local sheet = SoftRes.ActiveSheet()
-    if sheet and SoftRes.Syncing(sheet) and not sheet.site
-        and (sheet.create or sheet.edited or sheet.routeEdited or sheet.ended_at) then
-        sheet.sent = true
-        return SoftRes.WebsiteExport(sheet)
+    local run, active = SideQuest.PugLoot.Saved(), SoftRes.ActiveSheet()
+    SoftRes.FileRun(run)
+    local logs = {}
+    for _, sheet in ipairs(SoftRes.Sheets()) do
+        if sheet ~= active and unsent(sheet) and run and run.logs and run.logs[sheet.raid] == sheet.code then
+            logs[#logs + 1] = sheet
+        end
     end
-    return lootExport()
+    -- A run's own sheet goes once before the open one, then waits its turn, so neither can hold the other up.
+    local pick = unsent(active) and active or logs[1]
+    for _, sheet in ipairs(logs) do if not sheet.sent then pick = sheet; break end end
+    if not pick then return lootExport() end
+    pick.sent = true
+    return SoftRes.WebsiteExport(pick)
 end
 
 --- Takes the leader's own sheets from the site. Whichever side changed last wins on its own; if picks changed on
@@ -1541,13 +1557,69 @@ local function activeRaid(sheet)
     return SideQuest.Unsecret(kind) == "raid" and SideQuest.Unsecret(zone) == raidFor(sheet)
 end
 
+local CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+-- A sheet with its website code and link. The website adds it on the next /reload.
+local function siteSheet(raid, at, limit, double, code, keepActive)
+    if not code then
+        code = ""
+        for _ = 1, 8 do
+            local n = math.random(#CODE_CHARS)
+            code = code .. CODE_CHARS:sub(n, n)
+        end
+    end
+    local title = raid .. " " .. date("%b %d", at)
+    SoftRes.Import({ v = 1, code = code, title = title, raid = raid, size = GetNumGroupMembers(), reserves = limit,
+        allow_double = double, url = SideQuest.Herald.SITE_URL .. "/softres/sheet/?id=" .. code,
+        -- A minute back, so a slightly fast realm clock is never in the site's future.
+        generated_at = date("!%Y-%m-%dT%H:%M:%SZ", now() - 60) }, nil, keepActive)
+    local sheet = SoftRes.Sheets()[1]
+    sheet.create = { title = title, reserves = limit, allow_double = double }
+    return sheet
+end
+
+local function sheetByCode(code)
+    for _, sheet in ipairs(SoftRes.Sheets()) do if sheet.code == code then return sheet end end
+end
+
+-- Keeps the loot of a run that has no sheet for `raid`, so the website's Ledger still gets it. The open sheet stays open.
+local function runSheet(run, raid)
+    run.logs = run.logs or {}
+    local code = run.logs[raid]
+    local sheet = code and sheetByCode(code)
+    if not sheet then
+        sheet = siteSheet(raid, run.started, 1, false, code, true)
+        sheet.mine = true
+        run.logs[raid] = sheet.code
+        if not code then
+            SideQuest.Print("This run's " .. raid .. " loot goes in the website's Ledger. Type /reload after the raid to send it.")
+        end
+    end
+    return sheet
+end
+
+local function openSheet()
+    local sheet = SoftRes.ActiveSheet()
+    return sheet and activeRaid(sheet) and sheet or nil
+end
+
+-- Where a drop in this raid is logged: the open sheet, or else the run's own.
+local function lootSheet()
+    local sheet, run = openSheet(), SideQuest.PugLoot.Run()
+    if sheet or not run then return sheet end
+    local zone, kind = GetInstanceInfo()
+    zone = SideQuest.Unsecret(zone)
+    if SideQuest.Unsecret(kind) == "raid" and zone and SideQuest.Data.RAID_DROPS[zone] then return runSheet(run, zone) end
+end
+
 SideQuest.On("ENCOUNTER_END", function(id, name, _, _, success)
     success = SideQuest.Unsecret(success)
     name = SideQuest.Data.RAID_ENCOUNTERS[SideQuest.Unsecret(id)] or SideQuest.Unsecret(name)
     if not name or not (success == true or success == 1) then return end
-    local sheet = SoftRes.ActiveSheet()
-    local run = SideQuest.PugLoot.Run()
-    if not sheet or (run and run.sheet ~= sheet.code) or not activeRaid(sheet) then return end
+    local sheet, run = openSheet(), SideQuest.PugLoot.Run()
+    if sheet and run and run.sheet ~= sheet.code then return end
+    sheet = sheet or lootSheet()
+    if not sheet then return end
     for _, g in ipairs(SoftRes.BossGroups(sheet, true)) do
         if g.boss and g.name == name and not g.down then
             SoftRes.SetBossDown(sheet, name, true, true)
@@ -1577,15 +1649,13 @@ local function addLoot(entry)
     for i = #log, MAX_LOOT + 1, -1 do log[i] = nil end
 end
 
-local function lootSheet()
-    local sheet = SoftRes.ActiveSheet()
-    return sheet and activeRaid(sheet) and sheet.code or nil
-end
-
---- An award from a SideQuest roll or Gargul. `code` nil means the active sheet, in its raid.
+--- An award from a SideQuest roll or Gargul. `code` nil means the sheet for the raid you're in.
 function SoftRes.LogAward(code, award)
-    code = code or lootSheet()
-    if not code then return end
+    if not code then
+        local sheet = lootSheet()
+        if not sheet then return end
+        code = sheet.code
+    end
     award.code, award.kind = code, award.de and "de" or "award"
     -- It is no longer just "looted" by whoever carried it.
     local log, me, carried, dropped = lootLog(), SideQuest.NormalizeUnit("player"), nil, nil
@@ -1608,6 +1678,33 @@ function SoftRes.LogAward(code, award)
         award.handOver = nil
     end
     addLoot(award)
+end
+
+local FILE_WITHIN = 7 * 86400 -- a raid week
+
+--- Logs what a run handed out in a raid while no sheet was open for it.
+function SoftRes.FileRun(run)
+    if not run or now() - run.started > FILE_WITHIN then return end
+    local missing, raid = {}, nil
+    for _, won in ipairs(run.history or {}) do
+        local logged = false
+        for _, row in ipairs(lootLog()) do
+            if row.id == won.id and math.abs(row.at - won.at) <= 5 then logged = true; break end
+        end
+        if not logged then
+            missing[#missing + 1] = won
+            raid = raid or raidByItem[won.id]
+        end
+    end
+    if not raid then return end
+    for _, won in ipairs(missing) do
+        -- An item no raid claims dropped in the same raid as the one before it.
+        raid = raidByItem[won.id] or raid
+        local bid = run.mode == "gold" or run.mode == "dkp"
+        SoftRes.LogAward(runSheet(run, raid).code, { id = won.id, name = SideQuest.GetItemInfo(won.id), character = won.character,
+            de = won.de, at = won.at, detail = not won.de and (won.given and "Given by the leader"
+                or not bid and (won.off and "OS roll " or run.mode == "msos" and "MS roll " or "Roll ") .. won.score) or nil })
+    end
 end
 
 --- Items won but not traded to their winner yet, oldest first, while they can still be traded.
@@ -1667,8 +1764,9 @@ SideQuest.On("CHAT_MSG_LOOT", function(text)
     text = SideQuest.Unsecret(text)
     local id = text and tonumber(text:match("|Hitem:(%d+)"))
     if not id then return end
-    local sheet = SoftRes.ActiveSheet()
-    if not sheet or not activeRaid(sheet) or not worthLogging(sheet, id, text) then return end
+    if not worthLogging(openSheet(), id, text) then return end
+    local sheet = lootSheet()
+    if not sheet then return end
     local character
     if text:match(selfLoot) then character = SideQuest.NormalizeUnit("player")
     else character = SideQuest.CanonicalName((text:match(otherLoot))) end
@@ -1679,17 +1777,19 @@ end)
 
 -- Everything on a corpse gets a row when it is opened, so a drop nobody awards still shows.
 -- `src` keeps a reopened corpse from adding it twice.
-local function logDrops(sheet)
-    local onCorpse, added = {}, false
+local function logDrops()
+    local open, onCorpse, added = openSheet(), {}, false
     for slot = 1, GetNumLootItems and GetNumLootItems() or 0 do
         local link = SideQuest.Unsecret(GetLootSlotLink(slot))
         local id, src = parseItemId(link), GetLootSourceInfo and SideQuest.Unsecret(GetLootSourceInfo(slot))
-        if id and src and worthLogging(sheet, id, link) then
+        if id and src and worthLogging(open, id, link) then
             local key = src .. "|" .. id
             onCorpse[key] = onCorpse[key] or { id = id, src = src, name = link:match("|h%[(.-)%]|h"), count = 0 }
             onCorpse[key].count = onCorpse[key].count + 1
         end
     end
+    local sheet = next(onCorpse) and lootSheet()
+    if not sheet then return end
     for _, drop in pairs(onCorpse) do
         for _, row in ipairs(lootLog()) do
             if row.id == drop.id and row.src == drop.src then drop.count = drop.count - 1 end
@@ -1838,6 +1938,8 @@ local function hookGargul()
     end)
 end
 SideQuest.On("PLAYER_ENTERING_WORLD", hookGargul)
+-- At login too, so the game has loaded the items' names by the next /reload.
+SideQuest.On("SQ_READY", function() SoftRes.FileRun(SideQuest.PugLoot.Saved()) end)
 
 --- Every logged drop, newest first. Picks up Gargul awards made before SideQuest was watching.
 function SoftRes.LootLog()
@@ -1851,8 +1953,6 @@ end
 function SoftRes.DropSource(id)
     return drops[id] or nil
 end
-
-local CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
 --- Raids whose sheets the website can host.
 function SoftRes.SiteRaids()
@@ -1870,18 +1970,7 @@ function SoftRes.NewSheet(limit, raid, single)
     local run = SideQuest.PugLoot.Run()
     if run and run.round then return false, "Finish the current roll first." end
     if raid then
-        local code = ""
-        for _ = 1, 8 do
-            local n = math.random(#CODE_CHARS)
-            code = code .. CODE_CHARS:sub(n, n)
-        end
-        local title = raid .. " " .. date("%b %d", now())
-        SoftRes.Import({ v = 1, code = code, title = title, raid = raid, size = GetNumGroupMembers(), reserves = limit,
-            allow_double = not single, url = SideQuest.Herald.SITE_URL .. "/softres/sheet/?id=" .. code,
-            -- A minute back, so a slightly fast realm clock is never in the site's future.
-            generated_at = date("!%Y-%m-%dT%H:%M:%SZ", now() - 60) })
-        local sheet = SoftRes.ActiveSheet()
-        sheet.create = { title = title, reserves = limit, allow_double = not single }
+        siteSheet(raid, now(), limit, not single)
         changed()
         return true, "Sheet started. Type /reload to put it on the website, then post its link."
     end
@@ -2629,6 +2718,7 @@ local function announceItem(sheet, itemId, itemLink, quality)
 end
 
 SideQuest.On("LOOT_OPENED", function()
+    logDrops()
     local sheet = SoftRes.ActiveSheet()
     local run = SideQuest.PugLoot and SideQuest.PugLoot.Run()
     if not sheet or (run and run.sheet ~= sheet.code) then
@@ -2640,7 +2730,6 @@ SideQuest.On("LOOT_OPENED", function()
         and (isMaster or (not usingMaster and SideQuest.IsGroupLeader()))
     local tracking = activeRaid(sheet)
     if not tracking and not announce then return end
-    if tracking then logDrops(sheet) end
     local count = GetNumLootItems and GetNumLootItems() or 0
     for slot = 1, count do
         local link = GetLootSlotLink and SideQuest.Unsecret(GetLootSlotLink(slot))
