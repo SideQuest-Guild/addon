@@ -484,7 +484,7 @@ function SoftRes.Restore(entry)
 end
 
 -- What the leader sets in game that the website doesn't know, and its `limits`, which a website from before them leaves out.
-local OWN_FIELDS = { "keep", "freed", "blind" }
+local OWN_FIELDS = { "keep", "freed", "blind", "ledger" }
 local LIMIT_FIELDS = { "extra", "usable", "de", "own", "deKinds", "why", "cap", "copies", "itemRules", "bonus" }
 
 --- Apply a decoded SQS1 payload: rejects any version but 1 (the contract's
@@ -568,6 +568,8 @@ local MIRROR = "local-lr-"
 function SoftRes.Mirror(m)
     local db, code, classes = SideQuestDB.softres, MIRROR .. m.start, {}
     for _, member in ipairs(SideQuest.PugRoster.Members()) do classes[member.character] = member.class end
+    -- LootReserve can hold on to a session after its raid. Its sheet has already gone to the website.
+    for _, sheet in ipairs(db.sheets) do if sheet.ledger == code then return end end
     local entries, hard = {}, {}
     for i, e in ipairs(m.entries) do entries[i] = { name = e.character, class = classes[e.character], items = e.items } end
     for id in pairs(m.hard) do hard[#hard + 1] = id end
@@ -1088,7 +1090,11 @@ function SoftRes.EndRaid(sheet, on)
     local linked = SoftRes.CanExport(sheet)
     if on and linked then SoftRes.SetSync(sheet, true) end
     SoftRes.Note(sheet, on and "Raid ended" or "Raid reopened")
-    if not linked then return true, on and "Raid ended. This sheet has no website copy." or "Raid reopened." end
+    if not linked then
+        return true, not on and "Raid reopened." or SideQuest.Data.RAID_DROPS[raidFor(sheet)]
+            and "Raid ended. Leave the group, then type /reload to send its loot to the website."
+            or "Raid ended. This sheet has no website copy."
+    end
     return true, on and "Raid ended. Type /reload and Companion sends the loot to the website."
         or "Raid reopened. Type /reload to update the website."
 end
@@ -1100,15 +1106,16 @@ end
 
 --- What the next /reload or logout sends to the website: a sheet's edits, or just loot when there are none.
 function SoftRes.PendingUpload()
-    local run, active = SideQuest.PugLoot.Saved(), SoftRes.ActiveSheet()
-    SoftRes.FileRun(run)
-    local logs = {}
+    SoftRes.FileRun(SideQuest.PugLoot.Saved())
+    SoftRes.PublishLocal()
+    local active, logs = SoftRes.ActiveSheet(), {}
     for _, sheet in ipairs(SoftRes.Sheets()) do
-        if sheet ~= active and unsent(sheet) and run and run.logs and run.logs[sheet.raid] == sheet.code then
+        -- The website doesn't answer about a sheet that has ended, so that one goes once.
+        if sheet ~= active and sheet.ledger and unsent(sheet) and not (sheet.ended_at and sheet.sent) then
             logs[#logs + 1] = sheet
         end
     end
-    -- A run's own sheet goes once before the open one, then waits its turn, so neither can hold the other up.
+    -- One of these goes once before the open sheet, then waits its turn, so neither can hold the other up.
     local pick = unsent(active) and active or logs[1]
     for _, sheet in ipairs(logs) do if not sheet.sent then pick = sheet; break end end
     if not pick then return lootExport() end
@@ -1559,20 +1566,26 @@ end
 
 local CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
+local function newCode()
+    local code = ""
+    for _ = 1, 8 do
+        local n = math.random(#CODE_CHARS)
+        code = code .. CODE_CHARS:sub(n, n)
+    end
+    return code
+end
+
+local function siteUrl(code) return SideQuest.Herald.SITE_URL .. "/softres/sheet/?id=" .. code end
+
+-- A minute back, so a slightly fast realm clock is never in the site's future.
+local function siteTime() return date("!%Y-%m-%dT%H:%M:%SZ", now() - 60) end
+
 -- A sheet with its website code and link. The website adds it on the next /reload.
 local function siteSheet(raid, at, limit, double, code, keepActive)
-    if not code then
-        code = ""
-        for _ = 1, 8 do
-            local n = math.random(#CODE_CHARS)
-            code = code .. CODE_CHARS:sub(n, n)
-        end
-    end
+    code = code or newCode()
     local title = raid .. " " .. date("%b %d", at)
     SoftRes.Import({ v = 1, code = code, title = title, raid = raid, size = GetNumGroupMembers(), reserves = limit,
-        allow_double = double, url = SideQuest.Herald.SITE_URL .. "/softres/sheet/?id=" .. code,
-        -- A minute back, so a slightly fast realm clock is never in the site's future.
-        generated_at = date("!%Y-%m-%dT%H:%M:%SZ", now() - 60) }, nil, keepActive)
+        allow_double = double, url = siteUrl(code), generated_at = siteTime() }, nil, keepActive)
     local sheet = SoftRes.Sheets()[1]
     sheet.create = { title = title, reserves = limit, allow_double = double }
     return sheet
@@ -1589,7 +1602,7 @@ local function runSheet(run, raid)
     local sheet = code and sheetByCode(code)
     if not sheet then
         sheet = siteSheet(raid, run.started, 1, false, code, true)
-        sheet.mine = true
+        sheet.mine, sheet.ledger = true, true
         run.logs[raid] = sheet.code
         if not code then
             SideQuest.Print("This run's " .. raid .. " loot goes in the website's Ledger. Type /reload after the raid to send it.")
@@ -1681,6 +1694,39 @@ function SoftRes.LogAward(code, award)
 end
 
 local FILE_WITHIN = 7 * 86400 -- a raid week
+
+--- Gives the sheets you ran without the website a code there once their raid dropped something, so the Ledger gets them.
+-- Only after you leave the group: until then LootReserve and open picks still know a sheet by its old code.
+function SoftRes.PublishLocal()
+    if IsInGroup() then return end
+    local db, me = SideQuestDB.softres, SideQuest.NormalizeUnit("player")
+    for _, sheet in ipairs(db.sheets) do
+        local old, raid, first, last = sheet.code, raidFor(sheet), nil, nil
+        if old:sub(1, 6) == "local-" and (sheet.host == nil or sheet.host == me) and SideQuest.Data.RAID_DROPS[raid] then
+            for _, row in ipairs(lootLog()) do -- newest first
+                if row.code == old then last, first = last or row.at, row.at end
+            end
+        end
+        if last and now() - last <= FILE_WITHIN then
+            local code = newCode()
+            for _, row in ipairs(lootLog()) do if row.code == old then row.code = code end end
+            for _, entry in ipairs(db.history or {}) do
+                if entry.code == old then
+                    entry.code = code
+                    if entry.sheet then entry.sheet.code = code end
+                end
+            end
+            for _, run in pairs(SideQuestDB.pugRuns or {}) do if run.sheet == old then run.sheet = code end end
+            db.aliases[code], db.aliases[old] = db.aliases[old], nil
+            if db.active == old then db.active = code end
+            sheet.code, sheet.url, sheet.generated_at, sheet.raid = code, siteUrl(code), siteTime(), raid
+            sheet.title = raid .. " " .. date("%b %d", first)
+            sheet.live, sheet.host, sheet.mine, sheet.ledger = nil, nil, true, old
+            sheet.create = { title = sheet.title, reserves = math.max(1, math.min(4, sheet.reserves)), allow_double = sheet.allow_double }
+            record(sheet, "Added to the website's Ledger")
+        end
+    end
+end
 
 --- Logs what a run handed out in a raid while no sheet was open for it.
 function SoftRes.FileRun(run)
@@ -1963,7 +2009,7 @@ function SoftRes.SiteRaids()
 end
 
 --- Starts a sheet. One for a raid the site knows gets its website code and link now, and goes up on the next
---- /reload. Any other group's sheet stays in the addon.
+--- /reload. Any other group's sheet stays in the addon, unless it's used in one of those raids.
 function SoftRes.NewSheet(limit, raid, single)
     if not SideQuest.PugRoster.CanRunLoot() then return false, "Only the leader or master looter can start a sheet." end
     if not limit or limit < 1 or limit > 4 or limit ~= math.floor(limit) then return false, "Use 1 to 4 SRs." end

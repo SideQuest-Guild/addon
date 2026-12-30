@@ -119,7 +119,8 @@ skips. The sheet creator or a guild officer must be signed in to Companion. **Sh
 that sheet. Raiders who only hold a copy of the leader's sheet send nothing.
 Without Companion, copy the `SQR1:` text under **Sheet** and paste it into **From addon** on the same website sheet.
 If the site has newer edits, save your local text, compare both copies and reconcile the changes on the site
-before you re-import. A local-only sheet has no website destination.
+before you re-import. A sheet made without the website gets a page there once you've
+used it in a raid the website knows and left the group.
 
 **History** has three views. **Loot** shows who got each raid drop and how: the winning roll, a hand trade, or
 looted with no roll recorded. It includes awards made in Gargul for the same softres.it raid. Opening a boss's
@@ -129,7 +130,7 @@ the list to group chat; tick drops to post only some. **Changes** lists
 every edit with its time and character, plus approved whispers, name matches, sync changes, kills SideQuest
 detected, and when a loot run starts or ends. **Sheets** lists your other saved sheets. Click **Open** to return
 to one. The change log stays on your computer. The loot goes to the website on your next `/reload`, where the sheet
-shows it by boss. **End raid** closes the run and locks the website sheet. Type `/reload` to send it. **Reopen raid** undoes it. The website keeps its own change log under
+shows it by boss. A loot run with no sheet for its raid gets one of its own for the website's Ledger. **End raid** closes the run and locks the website sheet. Type `/reload` to send it. **Reopen raid** undoes it. The website keeps its own change log under
 **Leader tools → History**. Click **Go back** to restore the sheet as it was just before a change. The current version stays in History, so you can reverse that too. The website gets the restored
 copy on your next `/reload`. SideQuest keeps the last 300 changes, and up to 20 copies of each sheet.
 
@@ -217,7 +218,8 @@ when their leader starts one. A pass reaches the leader either way.
 
 **No website needed:** open `/sq sr` → **Manage picks** as leader or master looter. Use the active sheet,
 or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
-its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon. Click **Post instructions** to turn
+its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon,
+unless you use it in one of those raids. Click **Post instructions** to turn
 on whispers and tell the group how to reserve. A group member can whisper `!sr Dreampiercer`, `!sr 278202`
 or an item link. Click **Approve** or **Deny**. The player hears that you got it, then your answer, and a denial can include your reason.
 If they typed a name, click **Find item** and choose the match first. Until you open

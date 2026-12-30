@@ -104,6 +104,48 @@ return function(h)
         WowStub.instance, WowStub.lootItems = saved, nil
     end)
 
+    h.test("PUG: a sheet made without the website goes to its Ledger after the raid", function()
+        setup()
+        local sr, saved, code = SQ.SoftRes, WowStub.instance, "local-lr-1798413753"
+        local function mirror()
+            sr.Mirror({ start = 1798413753, host = "Legs-Behindhead", raid = "Hyjal Summit", reserves = 2, allow_double = true,
+                hard = {}, entries = { { character = "Red-Fox", items = { 278202 } } } })
+        end
+        local function others(host)
+            for _, s in ipairs(sr.Sheets()) do if s.code == code then s.host = host end end
+        end
+        WowStub.instance = { inInstance = true, instanceType = "raid", name = "Hyjal Summit" }
+        mirror()
+        assert(P.Start("sr"))
+        SQ.Fire("CHAT_MSG_LOOT", "Red Fox receives loot: |cnIQ4:|Hitem:278202|h[Dreampiercer]|h|r.")
+        h.assertEq(uploaded(), nil, "nothing moves while the raid is on")
+        h.assertEq(sr.ActiveSheet().code, code)
+
+        WowStub.instance = saved
+        WowStub.SetRaid({})
+        others("Warren-Buffetts")
+        h.assertEq(uploaded(), nil, "someone else's picks are theirs to send")
+        others("Legs-Behindhead")
+        local update = uploaded()
+        local own = sr.ActiveSheet()
+        h.assertEq(update.code, own.code)
+        h.assertTrue(own.code:match("^%w%w%w%w%w%w%w%w$") ~= nil)
+        h.assertEq(update.raid, "Hyjal Summit")
+        h.assertEq(update.create.reserves, 2)
+        h.assertEq(update.entries[1].name, "Red-Fox")
+        h.assertEq(update.loot[1].to, "Red-Fox")
+        h.assertEq(P.Saved().sheet, own.code, "the run follows its sheet")
+        mirror()
+        h.assertEq(#sr.Sheets(), 1, "a session LootReserve kept makes no second sheet")
+        h.assertEq(uploaded().code, own.code, "and the code stays the same")
+
+        -- A sheet that never saw a raid drop stays here.
+        SideQuestDB.softres.loot = {}
+        assert(sr.Import({ v = 1, code = "local-2", title = "In-game reserves", raid = "Hyjal Summit", entries = {} }))
+        uploaded()
+        h.assertEq(sr.ActiveSheet().code, "local-2")
+    end)
+
     h.test("PUG: loot handed out before a run had a sheet is filed under its raid", function()
         setup()
         local at = WowStub.time - 3600
