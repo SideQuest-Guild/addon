@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.28.1 (2026-12-30)
+
+### Fixed
+
+- Loot from a run with no reserve sheet for its raid now reaches the website's Ledger
+- A reserve sheet made without the website, or picked in LootReserve, is added to the Ledger once its raid drops something and you leave the group
+
 ## v0.28.0 (2026-12-28)
 
 ### New
