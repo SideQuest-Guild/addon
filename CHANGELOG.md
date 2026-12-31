@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.28.2 (2026-12-30)
+
+### Fixed
+
+- The Hyjal Summit loot list has Mossmane Groverunner, Valiant's Waistguard and Tome of Tranquilizing Shot, and Chaps of Faded Reverie is under Nythus the Dreambound
+- Searching raid loot finds items whose names the game hadn't loaded yet
+
 ## v0.28.1 (2026-12-30)
 
 ### Fixed
