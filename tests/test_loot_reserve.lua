@@ -731,5 +731,13 @@ return function(h)
         page.search:SetText("278271")
         page.search:GetScript("OnTextChanged")(page.search)
         h.assertTrue(rowFor(278271) ~= nil and rowFor(278217) == nil)
+        -- A drop the game hasn't loaded yet: the search asks for its name, then finds it.
+        WowStub.items[280603] = { name = "Mossmane Groverunner", quality = 4, uncached = true }
+        page.search:SetText("mossman")
+        page.search:GetScript("OnTextChanged")(page.search)
+        h.assertTrue(rowFor(280603) == nil and WowStub.items[280603].requested)
+        WowStub.items[280603].uncached = nil
+        page:Refresh()
+        h.assertTrue(rowFor(280603) ~= nil)
     end)
 end

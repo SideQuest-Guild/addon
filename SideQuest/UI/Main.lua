@@ -4787,7 +4787,7 @@ function reserveUI.picker(panel, summary)
         page.rules.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
         page.rules.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
     end
-    page.rows, page.bosses = {}, {}
+    page.rows, page.bosses, page.asked = {}, {}, {}
     page.empty = text(page.content, 13, C.mist, "TOPLEFT", 0, -6)
     page.pass:SetScript("OnClick", function()
         local view = lr.View()
@@ -5297,6 +5297,10 @@ function reserveUI.picker(panel, summary)
             local show = {}
             for _, id in ipairs(group.items) do
                 local name = SideQuest.GetItemInfo(id)
+                if needle ~= "" and not name and not self.asked[id] and C_Item.RequestLoadItemDataByID then
+                    self.asked[id] = true -- once: an item the game doesn't know would ask forever
+                    C_Item.RequestLoadItemDataByID(id)
+                end
                 if wanted and id == wanted or not wanted and (needle == "" or name and name:lower():find(needle, 1, true)) then
                     show[#show + 1] = id
                 end
