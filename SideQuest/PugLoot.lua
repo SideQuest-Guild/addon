@@ -372,7 +372,7 @@ local function cheapText(run, character)
     local sheet = SQ.SoftRes.ActiveSheet()
     local on, de = nil, nil
     if run.mode == "sr" and sheet and sheet.code == run.sheet then on, de = SQ.SoftRes.KindOn(sheet, "cheap") end
-    return "Greens and blues go to " .. character .. (on and SQ.SoftRes.Why(sheet, de and "de" or "hr") or "") .. "."
+    return "Greens and blues go to " .. character .. (on and SQ.SoftRes.Why(sheet, de and "de" or "hr", "cheap") or "") .. "."
 end
 
 --- Who gets the greens and blues, for repairs or disenchanting. Tells the group once. Empty clears it.
@@ -466,7 +466,7 @@ end
 local function hardText(link, id)
     local sheet = SQ.SoftRes.ActiveSheet()
     local fate = SQ.SoftRes.Fate(sheet, id)
-    return link .. (fate == "de" and " is for disenchant" or " is hard reserved") .. SQ.SoftRes.Why(sheet, fate) .. ". No rolls on this one."
+    return link .. (fate == "de" and " is for disenchant" or " is hard reserved") .. SQ.SoftRes.WhyItem(sheet, id) .. ". No rolls on this one."
 end
 
 --- Tells the group a drop is hard reserved, so nobody waits for a roll.

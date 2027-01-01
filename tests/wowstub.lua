@@ -1525,6 +1525,7 @@ local NUMERIC_GETTERS = {
     GetHeight = function(t) return lastSize(t, "h") end,
     GetStringWidth = stringWidth,
     GetEffectiveScale = function() return 1 end,
+    HasFocus = function(t) return WowStub.keyboardFocus == t end,
     GetStringHeight = function(t)
         local width = lastSize(t, "w")
         return 13 * (width > 0 and math.max(1, math.ceil(stringWidth(t) / width)) or 1)
@@ -1928,6 +1929,13 @@ function WowStub.FireEvent(eventName, ...)
             entry.scripts.OnEvent(entry.frame, eventName, ...)
         end
     end
+end
+
+--- Clicks one of the Reserves tabs: raid, picks, players, rules, history, sheets or options.
+function WowStub.ReservesTab(key)
+    local tab = SideQuest.UI.panels.Reserves.strip.tabs[key]
+    assert(tab:IsShown(), key .. " tab is hidden")
+    tab:GetScript("OnClick")(tab)
 end
 
 --- Clicks the row of the addon's open menu with this text. False when there isn't one.

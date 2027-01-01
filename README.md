@@ -96,14 +96,29 @@ solo). Logging back in with a new recap waiting prints a reminder with the `/sq 
 ## Soft reserves
 
 Before a PUG raid, its leader builds a soft reserve sheet on the website and shares the link so people can pick which
-drops they want. Open **Raids → Reserves**, paste the leader's `SQS1:` text there and click **Import**
-(or type `/sq sr <the pasted text>`) -- no officer rank needed, since a PUG leader is just a member. The tab then
-shows picks by boss, with double reserves marked `x2`. The right column scrolls separately. Under **Check names**,
+drops they want. Open **Raids → Reserves → Sheets**, paste the leader's `SQS1:` text there and click **Import**
+(or type `/sq sr <the pasted text>`) -- no officer rank needed, since a PUG leader is just a member.
+
+Every page of a sheet has its own tab, and the tabs stay where they are:
+
+| Tab | What's there |
+|---|---|
+| **Raid** | The bosses in order, who reserved what, and what to post before a pull. |
+| **Pick items** | The raid's loot. Reserve items, or hard reserve one. |
+| **Players** | Everyone's picks, swaps, extra reserves and whispered requests. |
+| **Rules** | How many reserves each, late players, and what's hard reserved and why. |
+| **History** | Who got what, and every change to the sheet. |
+| **Sheets** | Start, import, share or switch sheets, and the website sync. |
+| **Options** | What the addon does on your own screen and in chat. |
+
+**Players** and **Rules** are for whoever runs the loot. **Start loot** and **End raid** stay in the corner on every tab.
+
+**Raid** shows picks by boss, with double reserves marked `x2`. The right column scrolls separately. Under **Check names**,
 click **Use** to confirm a suggested match for a sheet entry. Under **No reserve**, whisper one player or
 click **Whisper all** to remind everyone who still needs a pick.
 
-**Plan run** lets you reorder bosses or skip one with **Not this run** without deleting picks. Use **Hide all**, then
-**Include** the bosses you want. **Done** returns to the list. A boss folds when you mark it down,
+**Change order** lets you reorder bosses or skip one with **Not this run** without deleting picks. Use **Hide all**, then
+**Include** the bosses you want. Click **Change order** again for the list. A boss folds when you mark it down,
 win the encounter or open loot with a known boss drop in that raid. Click its name to see picks again,
 or **Undo down** to correct it. Import **Copy for addon** to pick up a changed website plan.
 
@@ -111,24 +126,24 @@ or **Undo down** to correct it. Import **Copy for addon** to pick up a changed w
 A SoftRes run always uses the sheet open in Reserves.
 
 With Companion running, your own sheets stay in step. Raid loot goes to the website on every `/reload` or logout. An officer's website sheets, and the picks players make on them, arrive in game on `/reload`. Kills
-and boss order you changed in game are kept. If picks changed in both places, **Sheet** asks you to choose
+and boss order you changed in game are kept. If picks changed in both places, **Sheets** asks you to choose
 **Keep mine** or **Use website's**.
 
 Sync is on for every sheet you run. Type `/reload` or log out to send players, SRs, HRs, boss kills, order and
-skips. The sheet creator or a guild officer must be signed in to Companion. **Sheet → Pause sync** stops it for
+skips. The sheet creator or a guild officer must be signed in to Companion. **Sheets → Pause sync** stops it for
 that sheet. Raiders who only hold a copy of the leader's sheet send nothing.
-Without Companion, copy the `SQR1:` text under **Sheet** and paste it into **From addon** on the same website sheet.
+Without Companion, copy the `SQR1:` text under **Sheets** and paste it into **From addon** on the same website sheet.
 If the site has newer edits, save your local text, compare both copies and reconcile the changes on the site
 before you re-import. A sheet made without the website gets a page there once you've
 used it in a raid the website knows and left the group.
 
-**History** has three views. **Loot** shows who got each raid drop and how: the winning roll, a hand trade, or
+**History** has two views. **Loot** shows who got each raid drop and how: the winning roll, a hand trade, or
 looted with no roll recorded. It includes awards made in Gargul for the same softres.it raid. Opening a boss's
 corpse lists every raid drop on it, so nothing goes missing if nobody awards it. A drop you disenchant is marked
 for you if Berkshire is installed. Otherwise click **Mark DE**. **Disenchants** shows only those. **Post all** sends
 the list to group chat; tick drops to post only some. **Changes** lists
 every edit with its time and character, plus approved whispers, name matches, sync changes, kills SideQuest
-detected, and when a loot run starts or ends. **Sheets** lists your other saved sheets. Click **Open** to return
+detected, and when a loot run starts or ends. Your other saved sheets are under **Sheets**: click **Open** to return
 to one. The change log stays on your computer. The loot goes to the website on your next `/reload`, where the sheet
 shows it by boss. A loot run with no sheet for its raid gets one of its own for the website's Ledger. **End raid** closes the run and locks the website sheet. Type `/reload` to send it. **Reopen raid** undoes it. The website keeps its own change log under
 **Leader tools → History**. Click **Go back** to restore the sheet as it was just before a change. The current version stays in History, so you can reverse that too. The website gets the restored
@@ -139,10 +154,15 @@ beside a boss (`/sq sr boss Ancient of Decay`). This posts the boss's soft and h
 group without starting a roll. The next boss follows your route and skips hidden or defeated bosses.
 If nobody reserved a drop, the call says so. Posting does not advance the route.
 
-**Late players** sets what someone gets if they join after the first kill: full reserves, half (rounded up), 1 or
-none. With none, they roll MS > OS on items nobody reserved. Players already on the sheet keep their picks. **HR
-patterns**, **HR crystals**, **HR mounts** and **HR BoE epics** hard reserve every drop of that type, even ones the
-raid's loot table doesn't list. An item someone already reserved still goes to a roll. **Post rules** tells the group.
+Under **Rules**, set what someone gets if they join after the first kill: full reserves, half (rounded up), 1 or
+none. With none, they roll MS > OS on items nobody reserved. Players already on the sheet keep their picks. You can also
+hard reserve or disenchant every drop of a type there: patterns, crystals and mats, mounts, BoE epics, or greens and blues,
+even ones the raid's loot table doesn't list. An item someone already reserved still goes to a roll. **Post rules** tells the group.
+
+Say why in a few words, like "repair bot and flasks". Each type has its own reason, and so does each item you hard
+reserved on its own, like "main tank". Anything left empty uses the general reason. Reasons are posted with your
+instructions, before each boss and when the item drops.
+
 **Lock picks** stops players from taking back a pick they made in game. You still can.
 
 Everything hard reserved is called out by name. **Post instructions**, **Post to raid** and **Post rules** send a
@@ -151,21 +171,20 @@ Everything hard reserved is called out by name. **Post instructions**, **Post to
 Hover a reserve to inspect it, click to open the item or Shift-click to link it in chat. **Options**
 controls tooltip details, group filtering, names in roll calls, the roll window and personal `!sr` replies.
 
-After edits, click **Copy for addon** again on the same SideQuest sheet. Paste into **Raids → Reserves → Sheet**
+After edits, click **Copy for addon** again on the same SideQuest sheet. Paste into **Raids → Reserves → Sheets**
 and click **Import / Update**. This replaces the saved picks for that sheet. A roll already in progress keeps
 its original rules. The next roll uses the new picks.
 
 ### Pick in game
 
-**Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`), choose the raid at the top and set up the run:
+**Leader:** open **Raids → Reserves → Pick items** (`/sq sr pick`) and choose the raid at the top. Set up the run there
+and under **Rules**:
 
 - **SRs each** sets the picks per player. **Per item** is how often one player may reserve the same item: 1 is no
   doubles. A sheet that's already on the website takes its SR limit, and whether doubles are allowed, from there.
 - Click **Reservable** beside an item once for **Hard reserved**, twice for **Disenchant**. The list on the left jumps
   to a boss and counts its HRs.
-- **Rules and reasons** does the same for every pattern, crystal, mount, BoE epic, or green and blue. Say why in a few
-  words, like "repair bot and flasks", and the reason is posted with them.
-- **Players per item**, on the same page, stops an item once that many players have it. **Extra reserves** gives a role
+- **Players who may reserve the same item**, under **Rules**, stops an item once that many have it. **Extra reserves** gives a role
   or a class 1 to 3 more each. A player's role is the one set in the group, or else what their spec is for.
 - The dots beside an item hold its own note, number of players and classes. A note like "main tank first" shows in the
   list and is posted when the item is hard reserved. Items that name a class are limited to it by themselves.
@@ -194,9 +213,9 @@ under **Reserves → Options**. It never happens with **Hide names** on. If the 
 **Winning uses a reserve up.** In a SoftRes run, someone who wins an item isn't called for a second copy unless they
 reserved it twice. The sheet still shows every pick. When only one player reserved a drop, the award says `only reserver`.
 
-You can add a pick for anyone in **Manage picks**, whatever these limits say.
+You can add a pick for anyone under **Players**, whatever these limits say.
 
-**Extra reserves for one player:** in **Manage picks**, click their name or type it under **Player for SR**, then
+**Extra reserves for one player:** under **Players**, click their name or type it under **Player for SR**, then
 **Extra SR**. With **Lock picks** on, **Unlock** there lets that one player change their picks.
 
 **Raid loot:** the raid button at the top of **Pick items** shows any raid's drops by boss, even with no sheet and
@@ -216,10 +235,10 @@ picks are changed in LootReserve until its session ends.
 Rolls work across both too. Players with LootReserve get its roll popup when you start a roll, and you get SideQuest's
 when their leader starts one. A pass reaches the leader either way.
 
-**No website needed:** open `/sq sr` → **Manage picks** as leader or master looter. Use the active sheet,
-or set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
+**No website needed:** use the active sheet, or open `/sq sr` → **Sheets** as leader or master looter,
+set a limit of 1–4 SRs per player, pick the raid and click **New sheet**. For a raid the website knows, the sheet gets
 its link right away and goes online on your next `/reload`. **Other group** keeps it in the addon,
-unless you use it in one of those raids. Click **Post instructions** to turn
+unless you use it in one of those raids. Under **Players**, click **Post instructions** to turn
 on whispers and tell the group how to reserve. A group member can whisper `!sr Dreampiercer`, `!sr 278202`
 or an item link. Click **Approve** or **Deny**. The player hears that you got it, then your answer, and a denial can include your reason.
 If they typed a name, click **Find item** and choose the match first. Until you open

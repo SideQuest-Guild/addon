@@ -1375,9 +1375,10 @@ local VIEWS = {
     { name = "reserves-rules", setup = function()
         local sr, page = SideQuest.SoftRes, UI.panels.Reserves.picker
         local sheet = sr.ActiveSheet()
-        page:Open("Hyjal Summit")
-        page.boss = "Rules and reasons"
+        WowStub.ReservesTab("rules")
         sr.ToggleKind(sheet, "patterns")
+        sr.SetWhy(sheet, "patterns", "guild crafters")
+        sr.SetWhy(sheet, "cheap", "repair bots")
         sr.CycleKind(sheet, "cheap")
         sr.CycleKind(sheet, "cheap")
         sr.SetWhy(sheet, "de", "shards for the repair bot")
@@ -1385,25 +1386,25 @@ local VIEWS = {
         sr.CycleBonus(sheet, "role:healer")
         page:Refresh()
         page.rules.why.de:GetScript("OnTextChanged")(page.rules.why.de)
-        page.rules.scroll:SetVerticalScroll(170)
+        for _, box in pairs(page.rules.kindWhy) do box:GetScript("OnTextChanged")(box) end
+        for _, row in ipairs(page.rules.items) do row.why:GetScript("OnTextChanged")(row.why) end
     end },
     { name = "reserves-extra", setup = function()
         local sr, sheet = SideQuest.SoftRes, SideQuest.SoftRes.ActiveSheet()
         local page, who = UI.panels.Reserves.manager, SideQuest.PugRoster.Members()[1].character
         if not sheet.keep then sr.ToggleKeep(sheet) end
         sr.AddExtra(sheet, who, 1)
-        UI.panels.Reserves.picker:Hide()
-        page:Show()
-        page:Refresh() -- a new sheet clears the fields
+        WowStub.ReservesTab("players")
         page.player:SetText(who)
         page:Refresh()
     end },
     { name = "reserves-plan", setup = function()
-        UI.panels.Reserves.manager:Hide()
-        UI.panels.Reserves.chamber:Show()
-        UI.panels.Reserves.chamber.planning = true
-        UI.RefreshReserves()
+        WowStub.ReservesTab("raid")
+        UI.panels.Reserves.chamber.orderBtn:GetScript("OnClick")(UI.panels.Reserves.chamber.orderBtn)
     end },
+    { name = "reserves-sheets", setup = function() WowStub.ReservesTab("sheets") end },
+    { name = "reserves-history", setup = function() WowStub.ReservesTab("history") end },
+    { name = "reserves-options", setup = function() WowStub.ReservesTab("options") end },
     { name = "pug-setup", setup = function() UI.ShowTab("PUG Loot") end },
     { name = "pug-loot", setup = function()
         local bid = SideQuest.Loot.activeBid

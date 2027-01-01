@@ -36,9 +36,9 @@ return function(h)
         h.assertTrue(chamber.headerText:GetText():find("Hyjal Summit PUG", 1, true) ~= nil, "header names the sheet")
         h.assertTrue(chamber.meta:GetText():find("Locked", 1, true) ~= nil, "header shows locked")
         h.assertTrue(chamber.scroll:IsShown() and chamber.rail:IsShown() and not chamber.tools:IsShown())
-        chamber.sheetBtn:GetScript("OnClick")()
+        WowStub.ReservesTab("sheets")
         h.assertTrue(chamber.tools:IsShown() and not chamber.scroll:IsShown() and not chamber.rail:IsShown())
-        chamber.sheetBtn:GetScript("OnClick")()
+        WowStub.ReservesTab("raid")
         h.assertTrue(chamber.rail:IsShown() and chamber.scroll:IsShown())
     end)
 
@@ -58,14 +58,14 @@ return function(h)
         assert(sr.Import(base))
         local sheet = sr.ActiveSheet()
         assert(sr.ChangePick(sheet, { id = 278208 }, "Leader-Of"))
-        click(c.planBtn)
+        click(c.orderBtn)
         click(c.plan.rows[2].up)
         click(c.plan.rows[2].include)
-        click(c.planBtn)
+        click(c.orderBtn)
         sr.SetBossDown(sheet, "Ancient of Decay", true)
         h.assertTrue(sr.PendingUpload() ~= nil, "a sheet you run syncs without being asked")
-        h.assertTrue(c.exportBtn:IsShown())
-        click(c.exportBtn)
+        WowStub.ReservesTab("sheets")
+        h.assertTrue(c.outgoing:IsShown())
         local manual = decode(c.outgoing.box:GetText())
         h.assertEq(manual.generated_at, base.generated_at)
         h.assertEq(manual.entries[1].items[2], 278208)
@@ -99,8 +99,38 @@ return function(h)
         h.assertTrue(sr.ActiveSheet().route.folded.Bandalar)
         h.assertEq(sr.ActiveSheet().route.down["Ancient of Decay"], nil)
         assert(sr.NewSheet(2))
-        h.assertTrue(not c.exportBtn:IsShown())
+        h.assertTrue(not c.outgoing:IsShown())
         h.assertEq(sr.PendingUpload(), nil)
+    end)
+
+    h.test("Reserves tabs: same names and places on every page, one page open at a time", function()
+        local chamber = open()
+        chamber.editBox:SetText(SR_STRING)
+        chamber.importBtn:GetScript("OnClick")()
+        local panel = SideQuest.UI.panels.Reserves
+        local function row()
+            local out = {}
+            for _, key in ipairs({ "raid", "picks", "players", "rules", "history", "sheets", "options" }) do
+                local tab = panel.strip.tabs[key]
+                out[#out + 1] = tab.label:GetText() .. (tab:IsShown() and "" or "-")
+            end
+            return table.concat(out, ",")
+        end
+        local names = "Raid,Pick items,Players,Rules,History,Sheets,Options"
+        local open_ = {
+            raid = function() return chamber.scroll end, picks = function() return panel.picker.scroll end,
+            players = function() return panel.manager end, rules = function() return panel.picker.rules.scroll end,
+            history = function() return panel.history end, sheets = function() return chamber.tools end,
+            options = function() return chamber.options end,
+        }
+        for key in pairs(open_) do
+            WowStub.ReservesTab(key)
+            h.assertEq(row(), names)
+            for other, frame in pairs(open_) do
+                h.assertEq(frame():IsVisible(), other == key, other .. " while " .. key .. " is open")
+                h.assertEq(panel.strip.tabs[other].on:IsShown(), other == key)
+            end
+        end
     end)
 
     h.test("Reserves tab: a second paste updates the active sheet instead of adding a duplicate", function()
@@ -126,10 +156,10 @@ return function(h)
         })
         local sr = SideQuest.SoftRes
         WowStub.items = { [100] = { name = "Test Blade" }, [101] = { name = "Test Mask" } }
-        chamber.manage:GetScript("OnClick")()
+        chamber.newSheet.choice = false
+        chamber.newSheet.start:GetScript("OnClick")()
+        WowStub.ReservesTab("players")
         local page = SideQuest.UI.panels.Reserves.manager
-        page.newSheet.choice = false
-        page.newSheet.start:GetScript("OnClick")()
         local sheet = sr.ActiveSheet()
         h.assertEq(sheet.reserves, 2)
         h.assertTrue(not sr.CanExport(sheet), "another group's sheet stays in the addon")
@@ -369,7 +399,7 @@ return function(h)
         local text = sr.WhisperText(sr.ActiveSheet())
         h.assertTrue(text:find("id=postwing", 1, true) and text:find("!sr [item link]", 1, true) and #text <= 255)
 
-        click(c.planBtn)
+        click(c.orderBtn)
         click(c.plan.rows[1].include)
         sr.SetBossDown(sr.ActiveSheet(), "Ancient of Decay", true)
         local from = #WowStub.chatLog
@@ -383,7 +413,7 @@ return function(h)
             sr.LogAward("postwing", { id = 5000 + i, name = "Very Long Pauldrons of the Hollow God " .. i, at = GetServerTime() - 100 + i,
                 character = i ~= 3 and "Somebody-Longsurname" or nil, de = i == 3 or nil, detail = i ~= 3 and "MS roll " .. i or nil })
         end
-        click(c.historyBtn)
+        WowStub.ReservesTab("history")
         local page = SideQuest.UI.panels.Reserves.history
         h.assertEq(page.post.label:GetText(), "Post all")
         from = #WowStub.chatLog
@@ -432,8 +462,8 @@ return function(h)
         _G.Gargul = nil
     end)
 
-    h.test("Manage picks: group the full sheet by player and replace only the selected double SR", function()
-        local c = open()
+    h.test("Players: group the full sheet by player and replace only the selected double SR", function()
+        open()
         WowStub.isGroupLeader = true
         local sr = SideQuest.SoftRes
         assert(sr.Import({ v = 1, code = "swap", raid = "Hyjal Summit", reserves = 2, allow_double = true,
@@ -443,7 +473,7 @@ return function(h)
             hard_reserves = { 278208 } }))
         local sheet = sr.ActiveSheet()
         sr.SetBossDown(sheet, "Bandalar", true)
-        c.manage:GetScript("OnClick")()
+        WowStub.ReservesTab("players")
         local page = SideQuest.UI.panels.Reserves.manager
         h.assertTrue(page.rows[1].player:GetText():find("Blue", 1, true) ~= nil)
         h.assertEq(page.rows[2].slot:GetText(), "2/2")
@@ -499,14 +529,15 @@ return function(h)
         -- Starting another sheet used to leave no visible way back.
         assert(sr.NewSheet(2))
         local localCode = sr.ActiveSheet().code
-        click(c.historyBtn)
+        WowStub.ReservesTab("history")
         local page = SideQuest.UI.panels.Reserves.history
         h.assertTrue(page:IsShown() and not c:IsShown())
         h.assertEq(page.view, "loot")
-        click(page.tabs.sheets)
-        h.assertEq(page.rows[1].text:GetText(), "Wing")
-        click(page.rows[1].button)
+        WowStub.ReservesTab("sheets")
+        h.assertEq(c.savedRows[1].text:GetText(), "Wing")
+        click(c.savedRows[1].button)
         h.assertEq(sr.ActiveSheet(), first)
+        h.assertTrue(c.scroll:IsVisible(), "and shows it")
 
         local swap
         for _, entry in ipairs(sr.History()) do
@@ -563,21 +594,17 @@ return function(h)
         h.assertEq(sr.History()[1].text, "Approved whisper. Leader Of: added Dreampiercer")
         sr.ConfirmAlias("testwing", "Leeder", "Leader-Of")
         h.assertEq(sr.History()[1].text, "Matched sheet name Leeder to Leader Of")
-        SideQuest.UI.panels.Reserves.history:Hide()
-        c:Show()
-        SideQuest.UI.RefreshReserves()
-        click(c.exportBtn)
-        h.assertEq(sr.History()[1].text, "Matched sheet name Leeder to Leader Of", "sync was already on")
+        WowStub.ReservesTab("sheets")
+        h.assertEq(sr.History()[1].text, "Matched sheet name Leeder to Leader Of", "looking changes nothing")
         click(c.outgoing.toggle)
         h.assertEq(sr.History()[1].text, "Website sync paused")
-        click(c.exportBtn)
-        click(c.exportBtn)
+        click(c.outgoing.toggle)
         h.assertEq(sr.History()[1].text, "Website sync on")
         h.assertEq(sr.History()[2].text, "Website sync paused", "sync is logged once")
     end)
 
     h.test("Reserves history: every raid drop is one row, from looting through award and trade", function()
-        local c = open()
+        open()
         local sr = SideQuest.SoftRes
         local me = { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-UISR001" }
         WowStub.SetForever(true)
@@ -686,7 +713,7 @@ return function(h)
         h.assertEq(#log(), 7)
         _G.Gargul = nil
 
-        c.historyBtn:GetScript("OnClick")(c.historyBtn)
+        WowStub.ReservesTab("history")
         local page = SideQuest.UI.panels.Reserves.history
         h.assertEq(page.tabs.loot.label:GetText(), "Loot (7)")
         h.assertTrue(page.rows[6].text:GetText():find("Boots.*Red Fox") ~= nil)
@@ -709,11 +736,13 @@ return function(h)
         sheet.code, sheet.generated_at = "lootwin8", "2026-12-24T06:26:54Z"
         SideQuestDB.softres.active = sheet.code
         for _, row in ipairs(SideQuestDB.softres.loot) do row.code = sheet.code end
-        c.historyBtn:GetScript("OnClick")(c.historyBtn)
-        h.assertEq(page.finish.label:GetText(), "End raid")
-        page.finish:GetScript("OnClick")()
-        h.assertEq(page.finish.label:GetText(), "Reopen raid")
-        h.assertTrue(page.status:GetText():find("/reload", 1, true) ~= nil)
+        WowStub.ReservesTab("history")
+        local strip = SideQuest.UI.panels.Reserves.strip
+        h.assertEq(strip.finish.label:GetText(), "End raid")
+        strip.finish:GetScript("OnClick")()
+        h.assertEq(strip.finish.label:GetText(), "Reopen raid")
+        h.assertTrue(strip.meta:GetText():find("/reload", 1, true) ~= nil)
+        h.assertTrue(not strip.loot:IsShown(), "a finished raid has no loot to start")
         h.assertEq(sr.History()[1].text, "Raid ended")
         local function sent() return SideQuestJSON.decode(SideQuestBase64.decode(sr.PendingUpload():sub(6))) end
         local payload = sent()
@@ -723,7 +752,7 @@ return function(h)
         h.assertEq(payload.loot[6].how, "SR roll 44")
         h.assertEq(payload.loot[7].kind, "de")
         h.assertEq(payload.loot[7].to, nil)
-        page.finish:GetScript("OnClick")()
+        strip.finish:GetScript("OnClick")()
         h.assertEq(sent().ended_at, nil)
         page:Hide()
 
@@ -902,18 +931,18 @@ return function(h)
         local sheet = sr.ActiveSheet()
         h.assertEq(c.reserveRows[1].itemID, 278202)
         h.assertTrue(c.reserveRows[1].text:GetText():find("Hard reserved", 1, true))
-        click(c.planBtn)
+        click(c.orderBtn)
         click(c.plan.rows[2].up)
         click(c.plan.hideAll)
         click(c.plan.rows[1].include)
         h.assertEq(#sr.BossGroups(sheet), 1)
-        click(c.planBtn)
+        click(c.orderBtn)
         h.assertEq(c.reserveRows[1].itemID, 278271)
         h.assertTrue(not c.reserveRows[2]:IsShown())
         h.assertTrue(sheet.hard_reserves[278202])
-        click(c.planBtn)
+        click(c.orderBtn)
         click(c.plan.rows[2].include)
-        click(c.planBtn)
+        click(c.orderBtn)
         h.assertEq(c.reserveRows[2].itemID, 278202)
         SideQuestDB.softres.announceLoot = false
         WowStub.instance = { name = "Barrow Deeps", instanceType = "raid" }
@@ -1022,7 +1051,7 @@ return function(h)
         WowStub.activeChat = CreateFrame("EditBox")
         row:GetScript("OnClick")(row, "LeftButton")
         local link = WowStub.activeChat:GetText()
-        c.manage:GetScript("OnClick")()
+        WowStub.ReservesTab("players")
         local m = SideQuest.UI.panels.Reserves.manager
         local saved = m.rows[1].item
         WowStub.activeChat = CreateFrame("EditBox")

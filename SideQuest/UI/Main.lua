@@ -3999,7 +3999,7 @@ local function coloredCharacter(character, class, count)
 end
 
 local function formatSheetHeader(sheet)
-    local lockedText = sheet.locked and "Locked" or "Open"
+    local lockedText = sheet.ended_at and "Ended" or sheet.locked and "Locked" or "Open"
     return string.format("%s    /    %s (%d)    /    %d SR%s each    /    %s %s", lockedText,
         sheet.raid or "Raid", sheet.size or 0,
         sheet.reserves or 2, (sheet.reserves == 1) and "" or "s",
@@ -4168,35 +4168,9 @@ function reserveUI.plan(chamber, sheet)
             UI.RefreshReserves()
         end)
         reserveUI.preview(plan.post, function() return sr.PlanLines(sr.ActiveSheet()) end)
-        plan.keep = button(plan, 416, "Lock picks", 100, function() sr.ToggleKeep(sr.ActiveSheet()) end)
-        plan.keep:HookScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Players can't take back a pick they made in game. You still can, and Manage picks can unlock one player.")
-            GameTooltip:Show()
-        end)
         plan.note = makeFontString(plan, FONT_BODY, 12, C.mist, "LEFT")
-        plan.note:SetPoint("TOPLEFT", 0, -56)
-        plan.late = button(plan, 0, "", 192, function() sr.NextLateRule(sr.ActiveSheet()) end, -28)
-        plan.late:HookScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Reserves for players who join after the first kill. With none, they roll MS > OS on items nobody reserved.")
-            GameTooltip:Show()
-        end)
-        plan.kinds = {}
-        for i, short in ipairs({ "HR patterns", "HR crystals", "HR mounts", "HR BoE epics" }) do
-            local kind = sr.KINDS[i]
-            local btn = button(plan, 106 + i * 94, short, 88, function() sr.ToggleKind(sr.ActiveSheet(), kind.key) end, -28)
-            btn:HookScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_TOP")
-                GameTooltip:SetText("Hard reserve all " .. kind.label .. ". Items someone already reserved still go to a roll.")
-                GameTooltip:Show()
-            end)
-            plan.kinds[i] = btn
-        end
+        plan.note:SetPoint("TOPLEFT", 0, -28)
     end
-    plan.keep:SetSelected(sheet.keep == true)
-    plan.late.label:SetText("Late players: " .. sr.LATE[sheet.rules and sheet.rules.late or "full"])
-    for i, btn in ipairs(plan.kinds) do btn:SetSelected((sr.KindOn(sheet, sr.KINDS[i].key))) end
     plan.note:SetText(plan.said or #groups > 0 and "Move bosses up or down. Not this run skips a boss without removing picks."
         or "Add a reserve from this raid to start planning.")
     plan.said = nil
@@ -4205,7 +4179,7 @@ function reserveUI.plan(chamber, sheet)
         if not r then
             r = CreateFrame("Frame", nil, plan)
             r:SetSize(520, 26)
-            r:SetPoint("TOPLEFT", 0, -76 - (i - 1) * 27)
+            r:SetPoint("TOPLEFT", 0, -48 - (i - 1) * 27)
             r.name = makeFontString(r, FONT_BODY, 13, C.ink, "LEFT")
             r.name:SetPoint("LEFT", 2, 0)
             r.up = button(r, 280, "Up", 54, function() sr.MoveBoss(sr.ActiveSheet(), i, -1) end)
@@ -4228,7 +4202,119 @@ function reserveUI.plan(chamber, sheet)
         end)
     end
     for i = #groups + 1, #plan.rows do plan.rows[i]:Hide() end
-    setScrollContentHeight(chamber.planScroll, 76 + #groups * 27)
+    setScrollContentHeight(chamber.planScroll, 48 + #groups * 27)
+end
+
+-- The row of tabs every reserve page shares: always the same names, in the same place. Each opens one page.
+reserveUI.TABS = {
+    { "raid", "Raid", "The bosses in order, who reserved what, and what to post." },
+    { "picks", "Pick items", "The raid's loot. Reserve items, or hard reserve one." },
+    { "players", "Players", "Everyone's picks, swaps, extra reserves and whispered requests." },
+    { "rules", "Rules", "How many reserves each, late players, and what's hard reserved and why." },
+    { "history", "History", "Who got what, and every change to the sheet." },
+    { "sheets", "Sheets", "Start, import, share or switch sheets, and the website sync." },
+    { "options", "Options", "What the addon does on your own screen and in chat." },
+}
+function reserveUI.strip(panel, chamber)
+    local strip = CreateFrame("Frame", nil, panel)
+    strip:SetPoint("TOPLEFT", 34, -48)
+    strip:SetPoint("TOPRIGHT", -34, -48)
+    strip:SetHeight(52)
+    strip:SetFrameLevel(chamber:GetFrameLevel() + 20)
+    strip.title = makeFontString(strip, FONT_BODY, 16, C.ink, "LEFT")
+    strip.title:SetPoint("TOPLEFT", 0, -3)
+    strip.title:SetWordWrap(false)
+    strip.loot = createButton(strip, "primary", "", 104, 23)
+    strip.loot:SetPoint("TOPRIGHT")
+    strip.finish = createButton(strip, "quiet", "", 92, 23)
+    strip.meta = makeFontString(strip, FONT_BODY, 12, C.mist, "LEFT")
+    strip.meta:SetPoint("LEFT", strip.title, "RIGHT", 14, 0)
+    strip.meta:SetPoint("RIGHT", strip.finish, "LEFT", -10, 0)
+    strip.meta:SetWordWrap(false)
+    local line = strip:CreateTexture(nil, "ARTWORK")
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT")
+    line:SetPoint("BOTTOMRIGHT")
+    line:SetColorTexture(unpack(C.mist))
+    line:SetAlpha(0.22)
+    strip.tabs = {}
+    for _, info in ipairs(reserveUI.TABS) do
+        local tab = CreateFrame("Button", nil, strip)
+        tab:SetHeight(24)
+        tab.label = makeFontString(tab, FONT_BODY, 14, C.mist, "CENTER")
+        tab.label:SetPoint("CENTER", 0, 1)
+        tab.on = tab:CreateTexture(nil, "OVERLAY")
+        tab.on:SetHeight(2)
+        tab.on:SetPoint("BOTTOMLEFT")
+        tab.on:SetPoint("BOTTOMRIGHT")
+        local over = tab:CreateTexture(nil, "HIGHLIGHT")
+        over:SetAllPoints(tab)
+        over:SetColorTexture(1, 1, 1, 0.07)
+        tab:SetScript("OnClick", function()
+            if info[1] == "picks" then panel.picker:Open()
+            elseif info[1] == "history" then panel.history:Open()
+            else panel:Go(info[1]) end
+        end)
+        tab:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(info[3])
+            GameTooltip:Show()
+        end)
+        tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        strip.tabs[info[1]] = tab
+    end
+    strip.loot:SetScript("OnClick", function()
+        local pug = SideQuest.PugLoot
+        local run = pug.Run()
+        if not run or run.mode ~= "sr" then
+            local ok, reason
+            if pug.SheetToUse() then ok, reason = pug.UseSheet() else ok, reason = pug.Start("sr") end
+            if not ok then
+                strip.note = reason
+                return UI.RefreshReserves()
+            end
+        end
+        UI.ShowTab("PUG Loot")
+    end)
+    strip.finish:SetScript("OnClick", function()
+        local sheet = SideQuest.SoftRes.ActiveSheet()
+        if not sheet then return end
+        local _, message = SideQuest.SoftRes.EndRaid(sheet, not sheet.ended_at)
+        strip.note = message
+        UI.RefreshReserves()
+    end)
+    --- `view` is the open page. `leads` also shows what only the leader uses.
+    function strip:Refresh(sheet, view, leads, note)
+        local sr, run = SideQuest.SoftRes, SideQuest.PugLoot.Run()
+        self.title:SetText(sheet and (sheet.title or sheet.raid) or "Soft reserves")
+        self.meta:SetText(self.note or sheet and formatSheetHeader(sheet) .. note or "")
+        self.note = nil
+        self.loot:SetShown(sheet ~= nil and not sheet.ended_at)
+        self.loot.label:SetText(run and run.mode == "sr" and "Loot rolls" or "Start loot")
+        self.finish:SetShown(sheet ~= nil and leads)
+        self.finish.label:SetText(sheet and sheet.ended_at and "Reopen raid" or "End raid")
+        self.finish:ClearAllPoints()
+        if self.loot:IsShown() then self.finish:SetPoint("RIGHT", self.loot, "LEFT", -6, 0)
+        else self.finish:SetPoint("TOPRIGHT") end
+        local x = 0
+        for _, info in ipairs(reserveUI.TABS) do
+            local key, tab = info[1], self.tabs[info[1]]
+            local waiting = key == "players" and #sr.requests or 0
+            tab.label:SetText(info[2] .. (waiting > 0 and " (" .. waiting .. ")" or ""))
+            textColor(tab.label, key == view and C.goldHi or C.mist, key == view and "accentText" or "text2")
+            if UI.PlaneActive and UI.PlaneActive() then tab.on:SetColorTexture(SideQuestPlane.Color("accent"))
+            else tab.on:SetColorTexture(unpack(C.goldHi)) end
+            tab.on:SetShown(key == view)
+            tab:SetShown(leads or key ~= "players" and key ~= "rules")
+            if tab:IsShown() then
+                tab:SetWidth(tab.label:GetStringWidth() + 24)
+                tab:ClearAllPoints()
+                tab:SetPoint("BOTTOMLEFT", x, 0)
+                x = x + tab:GetWidth() + 4
+            end
+        end
+    end
+    return strip
 end
 
 -- Limit, raid and Start for a new sheet. `report` shows what happened.
@@ -4284,11 +4370,13 @@ function reserveUI.newSheet(parent, x, y, report)
 end
 
 -- Separate workspace so a long roster never pushes requests or item search out of reach.
-local function buildPickManager(panel, summary)
+local function buildPickManager(panel)
     local sr = SideQuest.SoftRes
     local page = sectionChamber(panel, "SideQuestPickManager")
     page:Hide()
-    local parent = page.inner
+    local parent = CreateFrame("Frame", nil, page.inner)
+    parent:SetPoint("TOPLEFT", 0, -29)
+    parent:SetPoint("BOTTOMRIGHT")
     local function btn(owner, text, x, y, width, primary)
         local b = createButton(owner, primary and "primary" or "quiet", text, width, 23)
         b:SetPoint("TOPLEFT", x, -y)
@@ -4309,8 +4397,6 @@ local function buildPickManager(panel, summary)
         fs:SetWordWrap(false)
         return fs
     end
-    local back = btn(parent, "Back to sheet", 14, 12, 104)
-    page.title = line(parent, 132, 16, 472, C.gold)
     page.listen = btn(parent, "Whispers off", 14, 43, 104)
     page.post = btn(parent, "Post instructions", 126, 43, 126)
     line(parent, 14, 78, 164, C.mist):SetText("Player for SR")
@@ -4365,14 +4451,10 @@ local function buildPickManager(panel, summary)
         page:Refresh()
     end)
     page.player:HookScript("OnTextChanged", function() page:Refresh() end)
-    back:SetScript("OnClick", function()
+    page:HookScript("OnHide", function()
         page.denying = nil
         if page.swap then endSwap(); report(true, "Swap cancelled. No picks changed.") end
-        page:Hide()
-        summary:Show()
-        UI.RefreshReserves()
     end)
-    page.newSheet = reserveUI.newSheet(parent, 276, 43, report)
     page.listen:SetScript("OnClick", function() report(sr.SetListening(not sr.Listening())) end)
     page.post:SetScript("OnClick", function()
         if not sr.Listening() and not SideQuest.LootReserve.IsOpen() then
@@ -4457,10 +4539,7 @@ local function buildPickManager(panel, summary)
             report(true, sheet and sr.Syncing(sheet) and "Changes here go to the website on your next /reload."
                 or "Swap replaces one pick. Changes stay in this addon.")
         end
-        if not sheet then report(true, "Start a sheet to collect !sr whispers and set hard reserves.") end
-        self.newSheet:Refresh()
-        self.title:SetText(sheet and string.format("%s  /  %d SR each  /  %d players", sheet.title or sheet.code,
-            sheet.reserves or 2, #sheet.entries) or "Set an SR limit and start a local sheet, or go back to import.")
+        if not sheet then report(true, "Start a sheet under Sheets first. Then you can add picks and collect !sr whispers.") end
         self.listen.label:SetText((sr.Listening() or SideQuest.LootReserve.IsOpen()) and "Whispers on" or "Whispers off")
         self.listen:SetEnabled(sheet ~= nil)
         self.post:SetEnabled(sheet ~= nil)
@@ -4480,7 +4559,6 @@ local function buildPickManager(panel, summary)
         self.deny:SetShown(denying ~= nil)
         self.itemHint:SetText(denying and "Reason for saying no" or "Item name, ID or Shift-click link")
         if busy then self.swapPlayer:SetText(displayName(denying and denying.player or swap.entry.character)) end
-        self.newSheet.start:SetEnabled(not swap)
         local count, y, limits = 0, 0, {}
         if sheet then
             for _, entry in ipairs(sheet.entries) do limits[entry] = sheet.reserves or 2 end
@@ -4626,11 +4704,13 @@ local function buildPickManager(panel, summary)
 end
 
 -- Everyone's page: the raid's loot by boss, with a button to reserve each item. The leader sets hard reserves here too.
-function reserveUI.picker(panel, summary)
+function reserveUI.picker(panel)
     local lr, sr = SideQuest.LootReserve, SideQuest.SoftRes
     local page = sectionChamber(panel, "SideQuestReservePicker")
     page:Hide()
-    local parent = page.inner
+    local parent = CreateFrame("Frame", nil, page.inner)
+    parent:SetPoint("TOPLEFT", 0, -72)
+    parent:SetPoint("BOTTOMRIGHT")
     local function text(owner, size, color, point, x, y)
         local fs = makeFontString(owner, FONT_BODY, size, color, "LEFT")
         fs:SetPoint(point, x, y)
@@ -4644,19 +4724,10 @@ function reserveUI.picker(panel, summary)
             GameTooltip:Show()
         end)
     end
-    local back = createButton(parent, "quiet", "Back to sheet", 104, 23)
-    back:SetPoint("TOPLEFT", 14, -12)
-    back:SetScript("OnClick", function()
-        page:Hide()
-        summary:Show()
-        UI.RefreshReserves()
-    end)
     page.open = createButton(parent, "primary", "", 160, 23)
-    page.open:SetPoint("TOPRIGHT", -14, -12)
-    page.title = text(parent, 14, C.gold, "TOPLEFT", 262, -16)
-    page.title:SetPoint("TOPRIGHT", -186, -16)
+    page.open:SetPoint("TOPRIGHT", -14, 0)
     page.choose = createButton(parent, "quiet", "", 126, 23)
-    page.choose:SetPoint("TOPLEFT", 126, -12)
+    page.choose:SetPoint("TOPLEFT", 14, 0)
     tip(page.choose, "Click for the next raid's loot.")
 
     -- What the leader sets before opening picks. Kept for next time, and applied to the sheet once there is one.
@@ -4667,8 +4738,8 @@ function reserveUI.picker(panel, summary)
     end
     local TIMERS = { 0, 180, 300, 600, 900 }
     local host = CreateFrame("Frame", nil, parent)
-    host:SetPoint("TOPLEFT", 14, -44)
-    host:SetPoint("TOPRIGHT", -14, -44)
+    host:SetPoint("TOPLEFT", 14, 0)
+    host:SetPoint("TOPRIGHT", -14, 0)
     host:SetHeight(24)
     page.host = host
     local function option(x, width, words, onClick)
@@ -4733,7 +4804,7 @@ function reserveUI.picker(panel, summary)
             page:Refresh()
         end
     end
-    host.keep = option(272, 84, "Players can't take back a pick they made in game. You still can, and Manage picks can unlock one player.",
+    host.keep = option(272, 84, "Players can't take back a pick they made in game. You still can, and the Players tab can unlock one player.",
         toggle("keep", sr.ToggleKeep))
     host.keep.label:SetText("Lock picks")
     host.blind = option(362, 90, "In game, players only see their own picks. You see them all. The website still shows everyone's.",
@@ -4751,40 +4822,36 @@ function reserveUI.picker(panel, summary)
 
     page.search = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     page.search:SetSize(236, 22)
+    page.search:SetPoint("TOPLEFT", 148, 0)
     page.search:SetAutoFocus(false)
     skinEditBox(page.search, "Item name, ID or Shift-click link")
     page.pass = createButton(parent, "quiet", "", 118, 23)
-    page.left = text(parent, 13, C.ink, "TOPLEFT", 262, -48)
-    page.status = text(parent, 13, C.mist, "TOPLEFT", 14, -76)
-    page.rail, page.railContent = buildScroll(parent, -100)
-    page.scroll, page.content = buildScroll(parent, -100)
+    -- One line: whose picks these are, how many you have left, and what's going on.
+    page.title = text(parent, 13, C.gold, "TOPLEFT", 14, -31)
+    page.left = makeFontString(parent, FONT_BODY, 13, C.ink, "LEFT")
+    page.left:SetWordWrap(false)
+    page.status = makeFontString(parent, FONT_BODY, 13, C.mist, "LEFT")
+    page.status:SetWordWrap(false)
+    local RAIL, LIST = 168, -54
+    page.rail, page.railContent = buildScroll(parent, LIST)
+    page.scroll, page.content = buildScroll(parent, LIST)
+    page.rail:ClearAllPoints()
+    page.rail:SetPoint("TOPLEFT", 14, LIST)
+    page.rail:SetPoint("BOTTOMLEFT", 14, 12)
+    page.rail:SetWidth(RAIL)
+    page.scroll:ClearAllPoints()
+    page.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, LIST)
+    page.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
     fitListWidth(page.scroll, page.content)
     fitListWidth(page.rail, page.railContent)
-    local RAIL = 168
-    -- The rows under the host strip move up when it isn't there.
-    local function place(y)
-        if page.top == y then return end
-        page.top = y
-        page.search:ClearAllPoints()
-        page.search:SetPoint("TOPLEFT", 14, -y)
-        page.pass:ClearAllPoints()
-        page.pass:SetPoint("TOPRIGHT", -14, -y)
-        page.left:ClearAllPoints()
-        page.left:SetPoint("TOPLEFT", 262, -y - 5)
-        page.left:SetPoint("TOPRIGHT", -140, -y - 5)
-        page.status:ClearAllPoints()
-        page.status:SetPoint("TOPLEFT", 14, -y - 32)
-        page.status:SetPoint("TOPRIGHT", -14, -y - 32)
-        page.rail:ClearAllPoints()
-        page.rail:SetPoint("TOPLEFT", 14, -y - 56)
-        page.rail:SetPoint("BOTTOMLEFT", 14, 12)
-        page.rail:SetWidth(RAIL)
-        page.scroll:ClearAllPoints()
-        page.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
-        page.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
-        page.rules.scroll:ClearAllPoints()
-        page.rules.scroll:SetPoint("TOPLEFT", 14 + RAIL + 26, -y - 56)
-        page.rules.scroll:SetPoint("BOTTOMRIGHT", -24, 12)
+    local function placeLine()
+        local last
+        for _, fs in ipairs({ page.title, page.left, page.status }) do
+            fs:ClearAllPoints()
+            if last then fs:SetPoint("TOPLEFT", last, "TOPRIGHT", 14, 0) else fs:SetPoint("TOPLEFT", 14, -31) end
+            if (fs:GetText() or "") ~= "" then last = fs end
+        end
+        page.status:SetPoint("TOPRIGHT", -14, -31)
     end
     page.rows, page.bosses, page.asked = {}, {}, {}
     page.empty = text(page.content, 13, C.mist, "TOPLEFT", 0, -6)
@@ -4895,9 +4962,11 @@ function reserveUI.picker(panel, summary)
     local raids = sr.SiteRaids()
     local function current()
         local view, sheet = lr.View(), sr.ActiveSheet()
-        if view and (not page.raid or page.raid == view.raids[1]) then return view end
+        -- Rules are always the open sheet's, whatever raid's loot was looked at last.
+        local picked = not (sheet and panel.view == "rules") and page.raid or nil
+        if view and (not picked or picked == view.raids[1]) then return view end
         local zone = GetInstanceInfo and SideQuest.Unsecret((GetInstanceInfo()))
-        local raid = page.raid or SideQuest.Data.RAID_DROPS[zone] and zone
+        local raid = picked or SideQuest.Data.RAID_DROPS[zone] and zone
             or sheet and SideQuest.Data.RAID_DROPS[sheet.raid] and sheet.raid or raids[1]
         sheet = sheet and sheet.raid == raid and sheet or nil
         return { browsing = true, open = view, raids = { raid }, left = 0, max = 0, multi = 0, total = 0, missing = 0,
@@ -4925,6 +4994,7 @@ function reserveUI.picker(panel, summary)
     local function ensureSheet()
         local view = current()
         if view.mine then return view.sheet end
+        if target and panel.view == "rules" then return target end
         local d = defaults()
         local ok, message = sr.NewSheet(d.limit, view.raids[1], d.single)
         if not ok then report(ok, message); return end
@@ -4950,107 +5020,184 @@ function reserveUI.picker(panel, summary)
         return lr.SetOpenLines(true, sheet, d.timer)
     end, true)
 
-    -- Whole types and the reasons, for the leader.
-    local paneScroll, pane = buildScroll(parent, -100)
+    -- The Rules tab: what's hard reserved and why, then the other limits.
+    local paneScroll, pane = buildScroll(parent, LIST)
+    paneScroll:ClearAllPoints()
+    paneScroll:SetPoint("TOPLEFT", 14, LIST)
+    paneScroll:SetPoint("BOTTOMRIGHT", -24, 12)
     fitListWidth(paneScroll, pane)
     paneScroll:Hide()
     page.rules, pane.scroll = pane, paneScroll
-    text(pane, 13, C.goldHi, "TOPLEFT", 0, -2):SetText("Every drop of a type")
-    pane.kinds = {}
+    local NAME, REASON, REASON_W = 0, 290, 300
+    -- What a box is for is fixed when typing starts: the row may show another item by the time it loses focus.
+    local function reasonBox(owner, y, hint, save)
+        local box = CreateFrame("EditBox", nil, owner, "InputBoxTemplate")
+        box:SetSize(REASON_W, 22)
+        box:SetPoint("TOPLEFT", REASON, y)
+        box:SetAutoFocus(false)
+        box:SetMaxLetters(sr.MAX_WHY)
+        skinEditBox(box, hint)
+        box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        box:HookScript("OnEditFocusGained", function(self) self.editing = self.key end)
+        box:HookScript("OnEditFocusLost", function(self)
+            local key = self.editing or self.key
+            self.editing = nil
+            save(key, self:GetText())
+        end)
+        return box
+    end
+    local function saveWhy(key, typed)
+        if not target and typed:match("^%s*$") then return end
+        local sheet = target or ensureSheet()
+        if sheet then sr.SetWhy(sheet, key, typed) end
+    end
+    text(pane, 13, C.goldHi, "TOPLEFT", NAME, -2):SetText("Hard reserve a whole type")
+    text(pane, 13, C.goldHi, "TOPLEFT", REASON, -2):SetText("Why")
+    pane.kinds, pane.kindWhy = {}, {}
     for i, rule in ipairs(sr.KINDS) do
-        local y = -22 - (i - 1) * 28
-        text(pane, 14, C.ink, "TOPLEFT", 0, y - 4):SetText((rule.label:gsub("^%l", string.upper)))
+        local y = -22 - (i - 1) * 27
+        text(pane, 14, C.ink, "TOPLEFT", NAME, y - 4):SetText((rule.label:gsub("^%l", string.upper)))
         local b = createButton(pane, "quiet", "", 108, 23)
-        b:SetPoint("TOPLEFT", 150, y)
+        b:SetPoint("TOPLEFT", 164, y)
         b:SetScript("OnClick", function()
             local sheet = ensureSheet()
             if sheet then sr.CycleKind(sheet, rule.key); page:Refresh() end
         end)
         tip(b, "Reservable, hard reserved or for disenchant. An item someone already reserved still goes to a roll.")
         pane.kinds[i] = b
+        local box = reasonBox(pane, y, "Uses the general reason", saveWhy)
+        box.key = rule.key
+        pane.kindWhy[rule.key] = box
     end
-    local below = -30 - #sr.KINDS * 28
+    local below = -32 - #sr.KINDS * 27
     pane.why = {}
-    for i, mark in ipairs({ { "hr", "Why hard reserved" }, { "de", "Why disenchant" } }) do
-        local y = below - (i - 1) * 32
-        text(pane, 14, C.ink, "TOPLEFT", 0, y - 3):SetText(mark[2])
-        local box = CreateFrame("EditBox", nil, pane, "InputBoxTemplate")
-        box:SetSize(260, 22)
-        box:SetPoint("TOPLEFT", 150, y)
-        box:SetAutoFocus(false)
-        box:SetMaxLetters(sr.MAX_WHY)
-        skinEditBox(box, i == 1 and "Group repair bot and flasks" or "Shards pay for the repair bot")
-        local function save()
-            local typed = box:GetText()
-            if not target and typed:match("^%s*$") then return end
-            local sheet = target or ensureSheet()
-            if sheet then sr.SetWhy(sheet, mark[1], typed) end
-        end
-        box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-        box:HookScript("OnEditFocusLost", save)
+    for i, mark in ipairs({ { "hr", "Any other hard reserve", "Group repair bot and flasks" },
+        { "de", "Any other disenchant", "Shards pay for the repair bot" } }) do
+        local y = below - (i - 1) * 27
+        text(pane, 14, C.ink, "TOPLEFT", NAME, y - 4):SetText(mark[2])
+        local box = reasonBox(pane, y, mark[3], saveWhy)
+        box.key = mark[1]
         pane.why[mark[1]] = box
     end
-    below = below - 72
-    text(pane, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Players per item")
-    pane.cap = text(pane, 14, C.ink, "TOPLEFT", 180, below + 1)
+    below = below - 66
+    text(pane, 13, C.goldHi, "TOPLEFT", NAME, below):SetText("Single items")
+    pane.items, pane.itemsAt = {}, below - 20
+    pane.noItems = text(pane, 13, C.mist, "TOPLEFT", NAME, pane.itemsAt - 3)
+    pane.noItems:SetText("None yet. Under Pick items, click Reservable beside an item to hard reserve it.")
+    local function itemReason(i)
+        local r = pane.items[i]
+        if r then return r end
+        r = reserveUI.itemButton(pane, 280, 24)
+        local y = pane.itemsAt - (i - 1) * 27
+        r:SetPoint("TOPLEFT", NAME, y)
+        r.name = text(r, 14, C.ink, "LEFT", 0, 0)
+        r.name:SetPoint("RIGHT", -84, 0)
+        r.fate = makeFontString(r, FONT_BODY, 12, C.mist, "RIGHT")
+        r.fate:SetPoint("RIGHT", -8, 0)
+        r.why = reasonBox(pane, y, "Uses the general reason", function(id, typed)
+            local rule = target and target.itemRules and target.itemRules[id]
+            if not target or typed:match("^%s*(.-)%s*$") == (rule and rule.note or "") then return end
+            report(sr.SetItemRule(target, id, "note", typed))
+        end)
+        pane.items[i] = r
+        return r
+    end
+    -- Everything after the list of items, which grows.
+    local rest = CreateFrame("Frame", nil, pane)
+    text(rest, 13, C.goldHi, "TOPLEFT", 0, 0):SetText("Players who join after the first kill")
+    pane.late = createButton(rest, "quiet", "", 126, 23)
+    pane.late:SetPoint("TOPLEFT", REASON, 4)
+    pane.late:SetScript("OnClick", function()
+        local sheet = ensureSheet()
+        if sheet then sr.NextLateRule(sheet) end
+    end)
+    tip(pane.late, "How many reserves they get. With none, they roll MS > OS on items nobody reserved.")
+    below = -32
+    text(rest, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Players who may reserve the same item")
+    pane.cap = text(rest, 14, C.ink, "TOPLEFT", REASON + 32, below + 1)
     local function stepCap(delta)
         return function()
             local sheet = ensureSheet()
             if sheet then report(sr.SetCap(sheet, math.max(0, (sheet.cap or 0) + delta))) end
         end
     end
-    pane.capLess = createButton(pane, "quiet", "-", 24, 23)
-    pane.capLess:SetPoint("TOPLEFT", 150, below + 4)
+    pane.capLess = createButton(rest, "quiet", "-", 24, 23)
+    pane.capLess:SetPoint("TOPLEFT", REASON, below + 4)
     pane.capLess:SetScript("OnClick", stepCap(-1))
-    pane.capMore = createButton(pane, "quiet", "+", 24, 23)
-    pane.capMore:SetPoint("TOPLEFT", 212, below + 4)
+    pane.capMore = createButton(rest, "quiet", "+", 24, 23)
+    pane.capMore:SetPoint("TOPLEFT", REASON + 64, below + 4)
     pane.capMore:SetScript("OnClick", stepCap(1))
-    tip(pane.capMore, "How many players may reserve the same item. Click the dots beside an item to give it its own number.")
+    tip(pane.capMore, "Under Pick items, click the dots beside an item to give it its own number.")
     below = below - 34
-    text(pane, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Extra reserves")
+    text(rest, 13, C.goldHi, "TOPLEFT", 0, below):SetText("Extra reserves")
     pane.bonus = {}
     local bonuses = { { "role:tank", "Tanks" }, { "role:healer", "Healers" }, { "role:dps", "Damage" } }
     for _, class in ipairs(SideQuest.PugRoster.CLASSES) do
         bonuses[#bonuses + 1] = { "class:" .. class, SideQuest.PugRoster.ClassName(class) }
     end
     for i, bonus in ipairs(bonuses) do
-        local b = createButton(pane, "quiet", "", 126, 23)
-        b:SetPoint("TOPLEFT", (i - 1) % 3 * 132, below - 20 - math.floor((i - 1) / 3) * 27)
+        local b = createButton(rest, "quiet", "", 126, 23)
+        b:SetPoint("TOPLEFT", (i - 1) % 4 * 132, below - 20 - math.floor((i - 1) / 4) * 27)
         b:SetScript("OnClick", function()
             local sheet = ensureSheet()
             if sheet then report(sr.CycleBonus(sheet, bonus[1])) end
         end)
-        tip(b, "Click for 1, 2 or 3 more reserves each. A role and a class add up. For one player, use Manage picks.")
+        tip(b, "Click for 1, 2 or 3 more reserves each. A role and a class add up. For one player, use the Players tab.")
         b.key, b.name = bonus[1], bonus[2]
         pane.bonus[i] = b
     end
-    below = below - 136
-    local note = text(pane, 12, C.mist, "TOPLEFT", 0, below)
-    note:SetPoint("TOPRIGHT", 0, below)
-    note:SetWordWrap(true)
-    note:SetText("The reason is posted with your instructions, before each boss and when the item drops. To mark a single item, "
-        .. "pick its boss on the left and click Reservable: once for hard reserved, twice for disenchant. The dots beside it hold "
-        .. "that item's own note, classes and number of players.")
-    setScrollContentHeight(paneScroll, 60 - below)
+    local restHeight = 20 - below + math.ceil(#bonuses / 4) * 27 + 10
+    rest:SetHeight(restHeight)
     function pane:Refresh()
         for i, rule in ipairs(sr.KINDS) do
             local on, de = false, false
             if target then on, de = sr.KindOn(target, rule.key) end
             self.kinds[i].label:SetText(de and "Disenchant" or on and "Hard reserved" or "Reservable")
             self.kinds[i]:SetSelected(on)
+            local box = self.kindWhy[rule.key]
+            box:SetShown(on == true)
+            if not box:HasFocus() then box:SetText(target and target.why and target.why.kinds and target.why.kinds[rule.key] or "") end
         end
+        for fate, box in pairs(self.why) do
+            if not box:HasFocus() then box:SetText(target and target.why and target.why[fate] or "") end
+        end
+        local n = 0
+        for _, id in ipairs(target and target.itemOrder or {}) do
+            if target.hard_reserves[id] then
+                n = n + 1
+                local r, rule = itemReason(n), target.itemRules and target.itemRules[id]
+                local name, _, quality = SideQuest.GetItemInfo(id)
+                if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                r.itemID, r.itemName = id, name
+                r.name:SetText(name or SideQuest.ItemName(id))
+                r.name:SetTextColor(unpack(QUALITY_COLOR[quality] or C.ink))
+                r.fate:SetText(sr.Fate(target, id) == "de" and "Disenchant" or "")
+                r.why.key = id
+                if not r.why:HasFocus() then r.why:SetText(rule and rule.note or "") end
+                r:Show()
+                r.why:Show()
+            end
+        end
+        for i = n + 1, #self.items do
+            self.items[i]:Hide()
+            self.items[i].why:Hide()
+        end
+        self.noItems:SetShown(n == 0)
+        local top = self.itemsAt - math.max(1, n) * 27 - 12
+        rest:ClearAllPoints()
+        rest:SetPoint("TOPLEFT", 0, top)
+        rest:SetPoint("TOPRIGHT", 0, top)
+        self.late.label:SetText((sr.LATE[target and target.rules and target.rules.late or "full"]:gsub("^%l", string.upper)))
         local cap = target and target.cap
         self.cap:SetText(cap and tostring(cap) or "any")
         self.capLess:SetEnabled(cap ~= nil)
         self.capMore:SetEnabled((cap or 0) < 40)
         for _, b in ipairs(self.bonus) do
-            local n = target and target.bonus and target.bonus[b.key]
-            b.label:SetText(b.name .. (n and "  +" .. n or ""))
-            b:SetSelected(n ~= nil)
+            local extra = target and target.bonus and target.bonus[b.key]
+            b.label:SetText(b.name .. (extra and "  +" .. extra or ""))
+            b:SetSelected(extra ~= nil)
         end
-        for fate, box in pairs(self.why) do
-            if not box:HasFocus() then box:SetText(target and target.why and target.why[fate] or "") end
-        end
+        setScrollContentHeight(paneScroll, restHeight - top)
     end
 
     -- One item's own rules, opened under its row.
@@ -5134,9 +5281,11 @@ function reserveUI.picker(panel, summary)
         local leads = view.mine or view.hosting
         target = view.mine and view.sheet or nil
         self.shownRaid = view.raids[1]
-        host:SetShown(leads == true)
-        place(leads and 75 or 44)
-        if leads then
+        local onRules = panel.view == "rules"
+        -- The Rules tab is about the open sheet, even before there's a group to lead.
+        if onRules and not target and (leads or not IsInGroup() or not view.open) then target = sr.ActiveSheet() end
+        host:SetShown(onRules)
+        if onRules then
             local d, open = defaults(), lr.IsOpen()
             local can = not target or sr.CanSetLimits(target)
             local limit = target and target.reserves or d.limit
@@ -5155,23 +5304,37 @@ function reserveUI.picker(panel, summary)
             host.timer.label:SetText(d.timer > 0 and "Timer: " .. d.timer / 60 .. " min" or "No timer")
             host.timer:SetEnabled(not open)
         end
-        self.open:SetShown(leads == true)
-        self.pass:SetShown(not view.browsing and (not view.mine or lr.IsOpen()))
+        self.choose:SetShown(not onRules)
+        self.search:SetShown(not onRules)
+        self.rail:SetShown(not onRules)
+        self.scroll:SetShown(not onRules)
+        self.rules.scroll:SetShown(onRules)
+        self.open:SetShown(leads == true and not onRules)
+        self.pass:SetShown(not onRules and not view.browsing and (not view.mine or lr.IsOpen()))
+        self.pass:ClearAllPoints()
+        if self.open:IsShown() then self.pass:SetPoint("RIGHT", self.open, "LEFT", -6, 0)
+        else self.pass:SetPoint("TOPRIGHT", -14, 0) end
         self.empty:SetText("")
         self.choose.label:SetText(view.raids[1] or "Raid")
         self.ends = view.ends
         self:Clock()
         self.pass.label:SetText(view.out and "Pick after all" or "No reserves for me")
-        self.left:SetText(view.browsing and "" or view.locked and "Your picks are locked in"
+        self.left:SetText((onRules or view.browsing) and "" or view.locked and "Your picks are locked in"
             or string.format("%d of %d left%s", view.left, view.max, view.multi > 1 and "  /  up to " .. view.multi .. " per item" or ""))
         local waiting = view.total > 0 and view.missing > 0 and string.format("%d of %d still picking.", view.missing, view.total) or ""
-        setStateText(self.status, lr.note or view.browsing and (view.hosting and "Mark what's hard reserved, then open picks. That starts a new sheet."
+        setStateText(self.status, lr.note or onRules and (target and "Reasons are posted with your instructions, before each boss and when the item drops."
+            or "Change anything here and a new sheet starts.") or view.browsing and (view.hosting and "Mark what's hard reserved, then open picks. That starts a new sheet."
             or view.open and "Just looking. Picks are for " .. (view.open.raids[1] or "another raid") .. "."
             or "Nobody in your group has picks open.")
             or (not view.accepting and (lr.Theirs() and view.mine
             and "LootReserve has these picks. Change anything, or take them over, and SideQuest carries on with them."
             or view.mine and "Only you can pick until you open picks to the raid." or "Picks are closed.") or waiting ~= "" and waiting
             or "Click Reserve on the items you want."), lr.note and lr.noteBad)
+        placeLine()
+        if onRules then
+            editor:Hide()
+            return self.rules:Refresh()
+        end
         local query = self.search:GetText():match("^%s*(.-)%s*$")
         local wanted = tonumber(query) or tonumber(query:match("item:(%d+)"))
         local needle = not wanted and query:lower() or ""
@@ -5230,7 +5393,7 @@ function reserveUI.picker(panel, summary)
             r.last:SetPoint("RIGHT", -edge, 0)
             r.last:SetEnabled(canPick)
             r.last:SetScript("OnClick", function() report(lr.Unpick(id)) end)
-            -- A type rule from Plan run isn't this item's to lift, and a soft reserve has to go first.
+            -- A type rule from the Rules tab isn't this item's to lift, and a soft reserve has to go first.
             local byRule = hard and not (target and target.hard_reserves[id])
             r.hr:SetShown(leads == true)
             local de = hard and view.sheet and sr.Fate(view.sheet, id) == "de"
@@ -5266,8 +5429,6 @@ function reserveUI.picker(panel, summary)
         if #mine.items > 0 then list[#list + 1] = mine end
         if #hard.items > 0 then list[#list + 1] = hard end
         for _, group in ipairs(bosses) do list[#list + 1] = group end
-        local rules = { name = "Rules and reasons", items = {} }
-        if leads then table.insert(list, 1, rules) end
         local chosen
         for _, group in ipairs(list) do if group.name == self.boss then chosen = group end end
         if not chosen then self.boss = nil end
@@ -5277,7 +5438,7 @@ function reserveUI.picker(panel, summary)
             b.key = group and group.name
             b.name:SetText(group and group.name or "All loot")
             local count = 0
-            for _, id in ipairs(group and group ~= rules and group ~= mine and group ~= hard and group.items or {}) do
+            for _, id in ipairs(group and group ~= mine and group ~= hard and group.items or {}) do
                 if view.hard(id) then count = count + 1 end
             end
             b.note:SetText((group == mine or group == hard) and tostring(#group.items) or count > 0 and count .. " HR" or "")
@@ -5288,10 +5449,6 @@ function reserveUI.picker(panel, summary)
         end
         for i = #list + 2, #self.bosses do self.bosses[i]:Hide() end
         setScrollContentHeight(self.rail, (#list + 1) * 21)
-        local onRules = chosen == rules and not searching
-        self.scroll:SetShown(not onRules)
-        self.rules.scroll:SetShown(onRules)
-        if onRules then return self.rules:Refresh() end
         for _, group in ipairs(chosen and not searching and { chosen } or list) do
             local show = {}
             for _, id in ipairs(group.items) do
@@ -5336,11 +5493,8 @@ function reserveUI.picker(panel, summary)
         local clock = left and sr.Clock(left)
         local view = lr.View()
         self.open.label:SetText(not lr.IsOpen() and (lr.Theirs() and "Take over the picks" or "Open picks to raid") or clock and "Close picks (" .. clock .. ")" or "Close picks")
-        local title = "Raid loot"
-        if view and view.raids[1] == self.shownRaid then
-            title = view.mine and "Your sheet" or displayName(view.host) .. "'s picks" .. (clock and "  /  " .. clock .. " left" or "")
-        end
-        self.title:SetText(title)
+        local theirs = panel.view ~= "rules" and view and not view.mine and view.raids[1] == self.shownRaid
+        self.title:SetText(theirs and displayName(view.host) .. "'s picks" .. (clock and "  /  " .. clock .. " left" or "") or "")
     end
     page:HookScript("OnUpdate", function(self, elapsed)
         if not self.ends then return end
@@ -5363,44 +5517,36 @@ function reserveUI.picker(panel, summary)
         self.raid, self.boss, lr.note = raid or nil, nil, nil
         self.search:SetText("")
         self.search:ClearFocus()
-        summary:Hide()
-        panel.manager:Hide()
-        panel.history:Hide()
-        self:Show()
-        self:Refresh()
+        panel:Go("picks")
     end
     return page
 end
 
 -- Who got what, every recorded change and the other saved sheets, newest first.
-local function buildSheetHistory(panel, summary)
+local function buildSheetHistory(panel)
     local sr = SideQuest.SoftRes
     local page = sectionChamber(panel, "SideQuestSheetHistory")
     page:Hide()
-    local back = createButton(page.inner, "quiet", "Back to sheet", 104, 23)
-    back:SetPoint("TOPLEFT", 14, -12)
-    page.scope = createButton(page.inner, "quiet", "", 104, 23)
-    page.scope:SetPoint("TOPRIGHT", -14, -12)
-    page.title = makeFontString(page.inner, FONT_BODY, 16, C.ink, "LEFT")
-    page.title:SetPoint("TOPLEFT", 132, -15)
-    page.title:SetPoint("TOPRIGHT", -130, -15)
-    page.title:SetWordWrap(false)
-    page.status = makeFontString(page.inner, FONT_BODY, 12, C.mist, "LEFT")
+    local body = CreateFrame("Frame", nil, page.inner)
+    body:SetPoint("TOPLEFT", 0, -30)
+    body:SetPoint("BOTTOMRIGHT")
+    page.scope = createButton(body, "quiet", "All sheets", 104, 23)
+    page.scope:SetPoint("TOPRIGHT", -14, -42)
+    page.status = makeFontString(body, FONT_BODY, 12, C.mist, "LEFT")
     page.status:SetPoint("TOPLEFT", 14, -73)
     page.status:SetPoint("TOPRIGHT", -262, -73)
     page.status:SetWordWrap(false)
-    page.post = createButton(page.inner, "quiet", "", 104, 23)
+    page.post = createButton(body, "quiet", "", 104, 23)
     page.post:SetPoint("TOPRIGHT", -14, -70)
-    page.onlyDE = createButton(page.inner, "quiet", "", 130, 23)
+    page.onlyDE = createButton(body, "quiet", "", 130, 23)
     page.onlyDE:SetPoint("RIGHT", page.post, "LEFT", -6, 0)
     page.picked = {}
-    page.scroll, page.content = buildScroll(page.inner, -101)
+    page.scroll, page.content = buildScroll(body, -101)
     fitListWidth(page.scroll, page.content)
     page.rows, page.tabs = {}, {}
     local HINTS = {
         loot = "Tick drops to post only those.",
         changes = "Go back restores the sheet as it was just before that change.",
-        sheets = "Open switches to that sheet. This one stays saved.",
     }
     function page:SetView(view)
         self.view = view
@@ -5408,21 +5554,12 @@ local function buildSheetHistory(panel, summary)
         self.scroll:SetVerticalScroll(0)
         self:Refresh()
     end
-    for i, view in ipairs({ "loot", "changes", "sheets" }) do
-        local tab = createButton(page.inner, "quiet", "", 104, 23)
+    for i, view in ipairs({ "loot", "changes" }) do
+        local tab = createButton(body, "quiet", "", 104, 23)
         tab:SetPoint("TOPLEFT", 14 + (i - 1) * 110, -42)
         tab:SetScript("OnClick", function() page:SetView(view) end)
         page.tabs[view] = tab
     end
-    page.finish = createButton(page.inner, "primary", "", 104, 23)
-    page.finish:SetPoint("TOPRIGHT", -14, -42)
-    page.finish:SetScript("OnClick", function()
-        local sheet = sr.ActiveSheet()
-        if not sheet then return end
-        local ok, message = sr.EndRaid(sheet, not sheet.ended_at)
-        setStateText(page.status, message, not ok)
-        page:Refresh()
-    end)
     page.onlyDE:SetScript("OnClick", function()
         page.filterDE = not page.filterDE
         page.scroll:SetVerticalScroll(0)
@@ -5444,13 +5581,10 @@ local function buildSheetHistory(panel, summary)
     function page:Open()
         self.picked, self.filterDE = {}, false
         self.all = sr.ActiveSheet() == nil
+        self.view = "loot"
+        panel:Go("history")
         self:SetView("loot")
     end
-    back:SetScript("OnClick", function()
-        page:Hide()
-        summary:Show()
-        UI.RefreshReserves()
-    end)
     page.scope:SetScript("OnClick", function()
         page.all = not page.all
         page.scroll:SetVerticalScroll(0)
@@ -5464,11 +5598,8 @@ local function buildSheetHistory(panel, summary)
         local width = self.scroll:GetWidth()
         self.width = width
         if width <= 0 then width = 560 end
-        self.title:SetText(self.all and "All sheets" or active and (active.title or active.raid) or "Sheet history")
         self.scope:SetShown(active ~= nil)
-        self.scope.label:SetText(self.all and "This sheet" or "All sheets")
-        self.finish:SetShown(active ~= nil and not self.all)
-        self.finish.label:SetText(active and active.ended_at and "Reopen raid" or "End raid")
+        self.scope:SetSelected(self.all == true)
         local count, y = 0, 0
         local function draw(text, meta, action, onClick, color, itemID, loot)
             count = count + 1
@@ -5530,10 +5661,6 @@ local function buildSheetHistory(panel, summary)
             self.scroll:SetVerticalScroll(0)
             self:Refresh()
         end
-        local others = {}
-        for _, sheet in ipairs(sr.Sheets()) do
-            if sheet ~= active then others[#others + 1] = sheet end
-        end
         local loot, changes = {}, {}
         for _, row in ipairs(sr.LootLog()) do
             if self.all or (active and row.code == active.code) then loot[#loot + 1] = row end
@@ -5543,7 +5670,6 @@ local function buildSheetHistory(panel, summary)
         end
         self.tabs.loot.label:SetText("Loot (" .. #loot .. ")")
         self.tabs.changes.label:SetText("Changes (" .. #changes .. ")")
-        self.tabs.sheets.label:SetText("Sheets (" .. #others .. ")")
         for view, tab in pairs(self.tabs) do tab:SetSelected(view == self.view) end
         local set, disenchants = {}, {}
         for _, row in ipairs(loot) do
@@ -5584,7 +5710,7 @@ local function buildSheetHistory(panel, summary)
                 draw("No loot recorded for this sheet yet. Raid drops appear here as they are awarded or looted.",
                     nil, nil, nil, C.mist)
             end
-        elseif self.view == "changes" then
+        else
             for _, entry in ipairs(changes) do
                 draw(entry.text, date("%a %b %d, %I:%M %p", entry.at) .. "   /   "
                     .. (entry.auto and "Detected by " or "") .. displayName(entry.who)
@@ -5594,16 +5720,6 @@ local function buildSheetHistory(panel, summary)
             if #changes == 0 then
                 draw("Nothing recorded yet. Changes appear here from now on.", nil, nil, nil, C.mist)
             end
-        else
-            for _, sheet in ipairs(others) do
-                draw(sheet.title or sheet.raid or sheet.code,
-                    #sheet.entries .. " players   /   " .. date("%a %b %d, %I:%M %p", sheet.imported_at), "Open", function()
-                        local ok, reason = sr.SetActive(sheet.code)
-                        self.all = false
-                        report(ok, ok and "Opened. Your other sheet is still saved here." or reason)
-                    end)
-            end
-            if #others == 0 then draw("No other saved sheets.", nil, nil, nil, C.mist) end
         end
         for i = count + 1, #self.rows do self.rows[i]:Hide() end
         setScrollContentHeight(self.scroll, y)
@@ -5618,11 +5734,25 @@ function UI.BuildReservesPanel(body)
     UI.panels.Reserves = panel
 
     local chamber = sectionChamber(panel, "SideQuestReservesChamber")
+    panel.strip = reserveUI.strip(panel, chamber)
+    chamber.headerText, chamber.meta, chamber.lootBtn = panel.strip.title, panel.strip.meta, panel.strip.loot
 
-    local tools = CreateFrame("Frame", nil, chamber.inner)
-    chamber.tools = tools
-    tools:SetPoint("TOPLEFT", 14, -70)
-    tools:SetPoint("BOTTOMRIGHT", -14, 12)
+    -- The Sheets page. Its sections stack by what this sheet has; placeTools gives each its place.
+    local sheets = CreateFrame("Frame", nil, chamber.inner)
+    chamber.tools = sheets
+    sheets:SetPoint("TOPLEFT", 14, -72)
+    sheets:SetPoint("BOTTOMRIGHT", 0, 12)
+    chamber.toolsScroll, chamber.toolsContent = buildScroll(sheets, 0)
+    chamber.toolsScroll:ClearAllPoints()
+    chamber.toolsScroll:SetPoint("TOPLEFT")
+    chamber.toolsScroll:SetPoint("BOTTOMRIGHT", -296, 0)
+    fitListWidth(chamber.toolsScroll, chamber.toolsContent)
+    local function section(height)
+        local frame = CreateFrame("Frame", nil, chamber.toolsContent)
+        frame:SetHeight(height)
+        return frame
+    end
+    local tools = section(84)
     local importHeading = createSubHeading(tools, "Import or update")
     importHeading:SetPoint("TOPLEFT")
     importHeading:SetPoint("TOPRIGHT")
@@ -5636,19 +5766,18 @@ function UI.BuildReservesPanel(body)
     local importBtn = createButton(tools, "primary", "Import", 122, 23)
     importBtn:SetPoint("LEFT", editBox, "RIGHT", 8, 0)
 
-    local importResult = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
-    importResult:SetPoint("TOPLEFT", 14, -39)
-    importResult:SetPoint("TOPRIGHT", -98, -39)
-    importResult:SetWordWrap(false)
+    local importResult = makeFontString(chamber.toolsContent, FONT_BODY, 13, C.mist, "LEFT")
+    importResult:SetPoint("TOPLEFT")
+    importResult:SetPoint("TOPRIGHT")
+    importResult:SetWordWrap(true)
 
     function chamber:ShowRaidLink(raidID)
-        self.editing, self.planning = true, false
-        self.options:Hide()
-        UI.RefreshReserves()
+        panel:Go("sheets")
         self.editBox:SetText(WEBSITE_URL .. "softres/?softres=" .. raidID)
         self.editBox:SetFocus()
         self.editBox:HighlightText()
         setStateText(importResult, "Open this URL in your browser. Import, then use Copy for addon.", false)
+        UI.RefreshReserves()
     end
 
     local pending, replacement
@@ -5673,12 +5802,12 @@ function UI.BuildReservesPanel(body)
             return
         end
         if ok then
-            chamber.editing = false
             editBox:SetText("")
             editBox:ClearFocus()
             local current = SideQuest.SoftRes.ActiveSheet()
             local action = previous and previous.code == current.code and "Updated" or "Imported"
             setStateText(importResult, string.format("%s: %d players.", action, #current.entries), false)
+            return panel:Go("raid")
         else
             setStateText(importResult, "That isn't a soft reserve string -- see chat for why.", true)
         end
@@ -5688,43 +5817,41 @@ function UI.BuildReservesPanel(body)
     editBox:SetScript("OnEnterPressed", runImport)
 
     local hint = makeFontString(tools, FONT_BODY, 12, C.mist, "LEFT")
-    hint:SetPoint("TOPLEFT", 0, -55)
-    hint:SetPoint("TOPRIGHT", 0, -55)
+    hint:SetPoint("TOPLEFT", 0, -54)
+    hint:SetPoint("TOPRIGHT", 0, -54)
+    hint:SetWordWrap(true)
     hint:SetText("Officers get their own website sheets on /reload. Paste Copy for addon for anyone else's sheet.")
-    local headerText = makeFontString(chamber.inner, FONT_BODY, 16, C.ink, "LEFT")
-    headerText:SetPoint("TOPLEFT", 14, -13)
-    headerText:SetPoint("TOPRIGHT", -400, -13)
-    headerText:SetWordWrap(false)
-    chamber.meta = makeFontString(chamber.inner, FONT_BODY, 12, C.mist, "LEFT")
-    chamber.meta:SetPoint("TOPLEFT", 14, -39)
-    chamber.meta:SetPoint("TOPRIGHT", -356, -39)
-    chamber.meta:SetWordWrap(false)
-    chamber.startHeading = createSubHeading(tools, "Start a new sheet")
-    chamber.startHeading:SetPoint("TOPLEFT", 0, -100)
-    chamber.startHeading:SetPoint("TOPRIGHT", 0, -100)
-    chamber.newSheet = reserveUI.newSheet(tools, 0, 124, function(ok, message)
+    local start = section(84)
+    chamber.startHeading = createSubHeading(start, "Start a new sheet")
+    chamber.startHeading:SetPoint("TOPLEFT")
+    chamber.startHeading:SetPoint("TOPRIGHT")
+    chamber.newSheet = reserveUI.newSheet(start, 0, 24, function(ok, message)
         setStateText(importResult, message, not ok)
-        UI.RefreshReserves()
+        if ok then panel:Go("raid") else UI.RefreshReserves() end
     end)
-    chamber.newSheetHint = makeFontString(tools, FONT_BODY, 12, C.mist, "LEFT")
-    chamber.newSheetHint:SetPoint("TOPLEFT", 0, -156)
+    chamber.newSheetHint = makeFontString(start, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.newSheetHint:SetPoint("TOPLEFT", 0, -54)
+    chamber.newSheetHint:SetPoint("TOPRIGHT", 0, -54)
+    chamber.newSheetHint:SetWordWrap(true)
     chamber.newSheetHint:SetText("Type /reload to put it on the website and share its link. Players can also whisper you !sr [item link].")
-    chamber.shareHeading = createSubHeading(tools, "Share with the raid")
-    chamber.shareHeading:SetPoint("TOPLEFT", 0, -100)
-    chamber.shareHeading:SetPoint("TOPRIGHT", 0, -100)
-    local linkBox = createLinkBox(tools, "")
+    local share = section(50)
+    chamber.shareHeading = createSubHeading(share, "Share with the raid")
+    chamber.shareHeading:SetPoint("TOPLEFT")
+    chamber.shareHeading:SetPoint("TOPRIGHT")
+    local linkBox = createLinkBox(share, "")
     linkBox:SetHeight(23)
-    linkBox:SetPoint("TOPLEFT", 0, -124)
-    linkBox:SetPoint("TOPRIGHT", -130, -124)
+    linkBox:SetPoint("TOPLEFT", 0, -24)
+    linkBox:SetPoint("TOPRIGHT", -130, -24)
     linkBox:Hide()
 
-    local postLinksBtn = createButton(tools, "quiet", "Post to raid", 122, 23)
-    postLinksBtn:SetPoint("LEFT", linkBox, "RIGHT", 8, 0)
+    local postLinksBtn = createButton(share, "quiet", "Post to raid", 122, 23)
+    postLinksBtn:SetPoint("TOPRIGHT", 0, -24)
     postLinksBtn:Hide()
     postLinksBtn:SetScript("OnClick", function()
         local sheet = SideQuest.SoftRes.ActiveSheet()
         if not SideQuest.SoftRes.PostLinks(sheet) then
             setStateText(importResult, "Join a group first.", true)
+            UI.RefreshReserves()
         end
     end)
     UI.PreviewPost(postLinksBtn, function()
@@ -5735,77 +5862,130 @@ function UI.BuildReservesPanel(body)
     end)
 
     chamber.editBox, chamber.importBtn, chamber.importResult = editBox, importBtn, importResult
-    chamber.headerText = headerText
     chamber.linkBox, chamber.postLinksBtn = linkBox, postLinksBtn
-    chamber.exportBtn = createButton(chamber.inner, "quiet", "Export to website", 142, 23)
-    chamber.historyBtn = createButton(chamber.inner, "quiet", "History", 74, 23)
-    chamber.historyBtn:SetPoint("TOPRIGHT", -14, -37)
-    chamber.exportBtn:SetPoint("RIGHT", chamber.historyBtn, "LEFT", -6, 0)
-    chamber.lootBtn = createButton(chamber.inner, "primary", "", 104, 23)
-    chamber.lootBtn:SetPoint("RIGHT", chamber.exportBtn, "LEFT", -6, 0)
-    chamber.lootBtn:SetScript("OnClick", function()
-        local pug = SideQuest.PugLoot
-        local run = pug.Run()
-        if not run or run.mode ~= "sr" then
-            local ok, reason
-            if pug.SheetToUse() then ok, reason = pug.UseSheet() else ok, reason = pug.Start("sr") end
-            if not ok then
-                chamber.lootNote = reason
-                return UI.RefreshReserves()
-            end
-        end
-        UI.ShowTab("PUG Loot")
-    end)
-    local outgoing = CreateFrame("Frame", nil, tools)
+    local outgoing = section(132)
     chamber.outgoing = outgoing
-    outgoing:SetPoint("TOPLEFT", 0, -169)
-    outgoing:SetPoint("BOTTOMRIGHT")
-    local exportTitle = createSubHeading(outgoing, "Export to website")
+    local exportTitle = createSubHeading(outgoing, "Website sync")
     exportTitle:SetPoint("TOPLEFT")
     exportTitle:SetPoint("TOPRIGHT")
     outgoing.status = makeFontString(outgoing, FONT_BODY, 12, C.ink, "LEFT")
-    outgoing.status:SetPoint("TOPLEFT", 0, -25)
-    outgoing.status:SetPoint("TOPRIGHT", -130, -25)
+    outgoing.status:SetPoint("TOPLEFT", 0, -22)
+    outgoing.status:SetPoint("TOPRIGHT", 0, -22)
+    outgoing.status:SetWordWrap(false)
     outgoing.toggle = createButton(outgoing, "quiet", "Pause sync", 122, 23)
-    outgoing.toggle:SetPoint("TOPRIGHT", 0, -20)
+    outgoing.toggle:SetPoint("TOPRIGHT", 0, -42)
     local copyHint = makeFontString(outgoing, FONT_BODY, 12, C.mist, "LEFT")
-    copyHint:SetPoint("TOPLEFT", 0, -55)
-    copyHint:SetText("Manual: copy below and paste into From addon on this sheet. Newer website edits block the update.")
+    copyHint:SetPoint("TOPLEFT", 0, -72)
+    copyHint:SetPoint("TOPRIGHT", 0, -72)
+    copyHint:SetWordWrap(true)
+    copyHint:SetText("Without Companion: copy this, then paste it into From addon on the website. Newer website edits block it.")
     outgoing.keep = createButton(outgoing, "quiet", "Keep mine", 122, 23)
     outgoing.keep:SetPoint("RIGHT", outgoing.toggle, "LEFT", -6, 0)
     outgoing.keep:SetScript("OnClick", function()
         local _, message = SideQuest.SoftRes.KeepMine(SideQuest.SoftRes.ActiveSheet())
         setStateText(importResult, message, false)
+        UI.RefreshReserves()
     end)
     outgoing.box = createLinkBox(outgoing, "")
-    outgoing.box:SetPoint("TOPLEFT", 0, -76)
-    outgoing.box:SetPoint("TOPRIGHT", 0, -76)
+    outgoing.box:SetPoint("TOPLEFT", 0, -104)
+    outgoing.box:SetPoint("TOPRIGHT", 0, -104)
     outgoing.box:SetHeight(23)
     outgoing.toggle:SetScript("OnClick", function()
         local sr, sheet = SideQuest.SoftRes, SideQuest.SoftRes.ActiveSheet()
         if sheet.site then
             local ok, message = sr.UseSite(sheet)
             setStateText(importResult, message, not ok)
-            return
+            return UI.RefreshReserves()
         end
         sr.SetSync(sheet, not sr.Syncing(sheet))
     end)
-    chamber.exportBtn:SetScript("OnClick", function()
-        SideQuest.SoftRes.SetSync(SideQuest.SoftRes.ActiveSheet(), true)
-        chamber.editing, chamber.planning = true, false
-        chamber.options:Hide()
-        importResult:SetText("")
-        UI.RefreshReserves()
-        outgoing.box:SetFocus()
-        outgoing.box:HighlightText()
-    end)
+    function chamber:PlaceTools(sheet, linked)
+        local y = 0
+        local note = importResult:GetText()
+        importResult:SetShown(note ~= nil and note ~= "")
+        if importResult:IsShown() then y = importResult:GetStringHeight() + 12 end
+        share:SetShown(sheet ~= nil and self.shareHeading:IsShown())
+        outgoing:SetShown(not not linked)
+        for _, frame in ipairs({ share, start, tools, outgoing }) do
+            if frame:IsShown() then
+                frame:ClearAllPoints()
+                frame:SetPoint("TOPLEFT", 0, -y)
+                frame:SetPoint("TOPRIGHT", 0, -y)
+                y = y + frame:GetHeight() + 14
+            end
+        end
+        setScrollContentHeight(self.toolsScroll, y)
+    end
+    -- The other sheets saved here, beside the sections.
+    local savedRail = CreateFrame("Frame", nil, sheets)
+    savedRail:SetPoint("TOPRIGHT")
+    savedRail:SetPoint("BOTTOMRIGHT")
+    savedRail:SetWidth(268)
+    local savedLine = savedRail:CreateTexture(nil, "ARTWORK")
+    savedLine:SetWidth(1)
+    savedLine:SetPoint("TOPLEFT")
+    savedLine:SetPoint("BOTTOMLEFT")
+    savedLine:SetColorTexture(unpack(C.mist))
+    savedLine:SetAlpha(0.22)
+    chamber.savedScroll, chamber.saved = buildScroll(savedRail, -4)
+    fitListWidth(chamber.savedScroll, chamber.saved)
+    chamber.savedRows = {}
+    local savedHeading = createSubHeading(chamber.saved, "Your other sheets")
+    savedHeading:SetPoint("TOPLEFT")
+    savedHeading:SetPoint("TOPRIGHT")
+    chamber.savedEmpty = makeFontString(chamber.saved, FONT_BODY, 12, C.mist, "LEFT")
+    chamber.savedEmpty:SetPoint("TOPLEFT", 0, -26)
+    chamber.savedEmpty:SetText("No other saved sheets.")
+    function chamber:ListSaved(active)
+        local n = 0
+        for _, sheet in ipairs(SideQuest.SoftRes.Sheets()) do
+            if sheet ~= active then
+                n = n + 1
+                local r = self.savedRows[n]
+                if not r then
+                    r = CreateFrame("Frame", nil, self.saved)
+                    r:SetHeight(42)
+                    r:SetPoint("TOPLEFT", 0, -24 - (n - 1) * 44)
+                    r:SetPoint("TOPRIGHT", 0, -24 - (n - 1) * 44)
+                    r.text = makeFontString(r, FONT_BODY, 13, C.ink, "LEFT")
+                    r.text:SetPoint("TOPLEFT", 0, -3)
+                    r.text:SetPoint("TOPRIGHT", -66, -3)
+                    r.text:SetWordWrap(false)
+                    r.meta = makeFontString(r, FONT_BODY, 12, C.mist, "LEFT")
+                    r.meta:SetPoint("TOPLEFT", 0, -21)
+                    r.meta:SetPoint("TOPRIGHT", -66, -21)
+                    r.meta:SetWordWrap(false)
+                    r.button = createButton(r, "quiet", "Open", 58, 23)
+                    r.button:SetPoint("TOPRIGHT", 0, -7)
+                    self.savedRows[n] = r
+                end
+                r.text:SetText(sheet.title or sheet.raid or sheet.code)
+                r.meta:SetText(#sheet.entries .. " players  /  " .. date("%a %b %d", sheet.imported_at))
+                r.button:SetScript("OnClick", function()
+                    local ok, reason = SideQuest.SoftRes.SetActive(sheet.code)
+                    setStateText(importResult, ok and "" or reason, not ok)
+                    if ok then panel:Go("raid") else UI.RefreshReserves() end
+                end)
+                r:Show()
+            end
+        end
+        for i = n + 1, #self.savedRows do self.savedRows[i]:Hide() end
+        self.savedEmpty:SetShown(n == 0)
+        setScrollContentHeight(self.savedScroll, 24 + math.max(1, n) * 44)
+    end
     chamber.upcoming = makeFontString(chamber.inner, FONT_BODY, 13, C.goldHi, "LEFT")
-    chamber.upcoming:SetPoint("TOPLEFT", 14, -70)
-    chamber.upcoming:SetPoint("TOPRIGHT", -392, -70)
+    chamber.upcoming:SetPoint("TOPLEFT", 14, -77)
     chamber.upcoming:SetWordWrap(false)
-    chamber.postNext = createButton(chamber.inner, "primary", "Post next", 96, 23)
-    chamber.postNext:SetPoint("TOPRIGHT", -284, -65)
+    chamber.orderBtn = createButton(chamber.inner, "quiet", "Change order", 104, 23)
+    chamber.orderBtn:SetPoint("TOPRIGHT", -284, -72)
+    chamber.orderBtn:SetScript("OnClick", function()
+        chamber.planning = not chamber.planning
+        UI.RefreshReserves()
+    end)
+    chamber.postNext = createButton(chamber.inner, "primary", "Post next", 86, 23)
+    chamber.postNext:SetPoint("RIGHT", chamber.orderBtn, "LEFT", -6, 0)
     chamber.postNext:SetScript("OnClick", function() reserveUI.post() end)
+    chamber.upcoming:SetPoint("TOPRIGHT", chamber.postNext, "TOPLEFT", -8, -5)
     reserveUI.preview(chamber.postNext, function() return SideQuest.SoftRes.BossLines() end)
 
     local scroll, content = buildScroll(chamber.inner, -100)
@@ -5822,7 +6002,7 @@ function UI.BuildReservesPanel(body)
     local rail = CreateFrame("Frame", nil, chamber.inner)
     chamber.rail = rail
     rail:SetWidth(256)
-    rail:SetPoint("TOPRIGHT", 0, -65)
+    rail:SetPoint("TOPRIGHT", 0, -72)
     rail:SetPoint("BOTTOMRIGHT")
     local divider = rail:CreateTexture(nil, "ARTWORK")
     divider:SetWidth(1)
@@ -5834,31 +6014,25 @@ function UI.BuildReservesPanel(body)
     fitListWidth(chamber.rosterScroll, chamber.roster)
     chamber.mismatchRows, chamber.noReserveRows, chamber.reserveRows = {}, {}, {}
     panel.chamber = chamber
-    panel.manager = buildPickManager(panel, chamber)
-    panel.history = buildSheetHistory(panel, chamber)
-    panel.picker = reserveUI.picker(panel, chamber)
-    chamber.pickBtn = createButton(chamber.inner, "primary", "Pick items", 92, 23)
-    chamber.pickBtn:SetScript("OnClick", function()
+    panel.manager = buildPickManager(panel)
+    panel.history = buildSheetHistory(panel)
+    panel.picker = reserveUI.picker(panel)
+    chamber.planScroll, chamber.plan = buildScroll(chamber.inner, -102)
+    --- Opens one of the tabs' pages.
+    function panel:Go(view)
+        self.view = view
         pending, replacement = nil, nil
-        panel.picker:Open()
-    end)
-    chamber.historyBtn:SetScript("OnClick", function()
-        pending, replacement = nil, nil
-        chamber:Hide()
-        panel.history:Show()
-        panel.history:Open()
-    end)
-    chamber.optionsBtn = createButton(chamber.inner, "quiet", "Options", 74, 23)
-    chamber.optionsBtn:SetPoint("TOPRIGHT", -14, -10)
-    chamber.sheetBtn = createButton(chamber.inner, "quiet", "Sheet", 68, 23)
-    chamber.sheetBtn:SetPoint("RIGHT", chamber.optionsBtn, "LEFT", -6, 0)
-    chamber.planScroll, chamber.plan = buildScroll(chamber.inner, -70)
-    chamber.planBtn = createButton(chamber.inner, "quiet", "Plan run", 80, 23)
-    chamber.planBtn:SetPoint("RIGHT", chamber.sheetBtn, "LEFT", -6, 0)
-    chamber.manage = createButton(chamber.inner, "quiet", "Manage picks", 134, 23)
-    chamber.manage:SetPoint("RIGHT", chamber.planBtn, "LEFT", -6, 0)
+        SideQuest.LootReserve.note = nil
+        if view ~= "sheets" and view ~= "raid" then importResult:SetText("") end
+        chamber:SetShown(view == "raid" or view == "sheets" or view == "options")
+        self.manager:SetShown(view == "players")
+        self.history:SetShown(view == "history")
+        self.picker:SetShown(view == "picks" or view == "rules")
+        chamber.planning = false
+        UI.RefreshReserves()
+    end
     chamber.options = CreateFrame("Frame", nil, chamber.inner)
-    chamber.options:SetPoint("TOPLEFT", 14, -70)
+    chamber.options:SetPoint("TOPLEFT", 14, -78)
     chamber.options:SetPoint("BOTTOMRIGHT", -14, 10)
     for i, option in ipairs({
         { "announceLoot", "Announce reservers when loot drops", false },
@@ -5881,28 +6055,6 @@ function UI.BuildReservesPanel(body)
         box:SetScript("OnClick", function() SideQuestDB.softres[option[1]] = not not box:GetChecked() end)
     end
     chamber.options:Hide()
-    chamber.sheetBtn:SetScript("OnClick", function()
-        chamber.editing, chamber.planning = not chamber.editing, false
-        chamber.options:Hide()
-        importResult:SetText("")
-        UI.RefreshReserves()
-    end)
-    chamber.optionsBtn:SetScript("OnClick", function()
-        chamber.editing, chamber.planning = false, false
-        chamber.options:SetShown(not chamber.options:IsShown())
-        UI.RefreshReserves()
-    end)
-    chamber.planBtn:SetScript("OnClick", function()
-        chamber.options:Hide()
-        chamber.editing, chamber.planning = false, not chamber.planning
-        UI.RefreshReserves()
-    end)
-    chamber.manage:SetScript("OnClick", function()
-        pending, replacement = nil, nil
-        chamber:Hide()
-        panel.manager:Show()
-        panel.manager:Refresh()
-    end)
 end
 
 function UI.RefreshReserves()
@@ -5915,60 +6067,45 @@ function UI.RefreshReserves()
     local sheet = SoftRes.ActiveSheet()
 
     chamber.importBtn.label:SetText(sheet and "Import / Update" or "Import")
-    local waiting = #SoftRes.requests
-    chamber.manage.label:SetText(waiting > 0 and ("Manage picks (" .. waiting .. ")") or "Manage picks")
-    if panel.manager:IsShown() then
-        panel.manager:Refresh()
-        return
-    end
-    if panel.history:IsShown() then
-        panel.history:Refresh()
-        return
-    end
-    if panel.picker:IsShown() then
-        panel.picker:Refresh()
-        return
-    end
+    -- Until a tab is picked: the sheet, or where to get one.
+    local view = panel.view or (sheet and "raid" or "sheets")
     -- A leader edits everyone's picks; everyone else only has their own to pick.
-    local leads = SideQuest.PugRoster.CanRunLoot() or not IsInGroup()
-    local canPick = SideQuest.LootReserve.View() ~= nil
-    chamber.pickBtn.label:SetText(canPick and "Pick items" or "Raid loot")
-    chamber.pickBtn:ClearAllPoints()
-    chamber.manage:SetShown(leads or not canPick)
-    if chamber.manage:IsShown() then chamber.pickBtn:SetPoint("RIGHT", chamber.manage, "LEFT", -6, 0)
-    else chamber.pickBtn:SetPoint("RIGHT", chamber.planBtn, "LEFT", -6, 0) end
-    chamber.headerText:SetPoint("TOPRIGHT", -498, -13)
+    local leads = SideQuest.PugRoster.CanRunLoot() or not IsInGroup() or SideQuest.LootReserve.View() == nil
+    if not leads and (view == "players" or view == "rules") then
+        return panel:Go("raid") -- the lead went to someone else
+    end
+    local syncing = sheet and SoftRes.Syncing(sheet)
+    local note = syncing and "    /    Sync on reload" or sheet and (sheet.edited or sheet.routeEdited) and "    /    Local edits" or ""
+    if sheet and sheet.site then note = "    /    Changed on the website too. Open Sheets." end
+    if sheet and sheet.create and not sheet.sent then note = "    /    Type /reload to publish" end
+    panel.strip:Refresh(sheet, view, leads, note)
+    if view == "players" then return panel.manager:Refresh() end
+    if view == "history" then return panel.history:Refresh() end
+    if view == "picks" or view == "rules" then return panel.picker:Refresh() end
 
     if chamber.sheet ~= sheet then
-        chamber.sheet, chamber.planning, chamber.editing = sheet, false, false
+        chamber.sheet, chamber.planning = sheet, false
         chamber.rosterScroll:SetVerticalScroll(0)
-        chamber.options:Hide()
         chamber.scroll:SetVerticalScroll(0)
         chamber.planScroll:SetVerticalScroll(0)
     end
-    local tools = not chamber.options:IsShown() and (not sheet or chamber.editing)
-    local browsing = sheet and not tools and not chamber.planning and not chamber.options:IsShown()
-    chamber.sheetBtn:SetShown(sheet ~= nil)
-    chamber.sheetBtn.label:SetText(tools and "Done" or "Sheet")
-    chamber.tools:SetShown(not not tools)
-    chamber.planBtn:SetShown(sheet ~= nil)
-    chamber.planBtn.label:SetText(chamber.planning and "Done" or "Plan run")
-    chamber.planScroll:SetShown(chamber.planning == true)
-    chamber.scroll:SetShown(not not browsing)
-    chamber.rail:SetShown(not not browsing)
-    chamber.optionsBtn.label:SetText(chamber.options:IsShown() and "Done" or "Options")
+    local onRaid = view == "raid"
+    local planning = onRaid and sheet ~= nil and chamber.planning == true
+    local browsing = onRaid and sheet ~= nil and not planning
+    chamber.tools:SetShown(view == "sheets")
+    chamber.options:SetShown(view == "options")
+    chamber.orderBtn:SetShown(onRaid and sheet ~= nil)
+    chamber.orderBtn:SetSelected(planning)
+    chamber.planScroll:SetShown(planning)
+    chamber.scroll:SetShown(onRaid and not planning)
+    chamber.rail:SetShown(browsing)
     chamber.upcoming:Hide()
     chamber.postNext:Hide()
-    chamber.meta:SetShown(not tools)
     local linked = SoftRes.CanExport(sheet)
-    local syncing = sheet and SoftRes.Syncing(sheet)
-    chamber.exportBtn:SetShown(not tools and not not linked)
-    chamber.outgoing:SetShown(not not linked)
-    if tools and linked then
+    if linked then
         local out = chamber.outgoing
         out.keep:SetShown(sheet.site ~= nil)
         out.toggle.label:SetText(sheet.site and "Use website's" or syncing and "Pause sync" or "Resume sync")
-        out.status:SetPoint("TOPRIGHT", sheet.site and -258 or -130, -25)
         out.status:SetText(sheet.site and "Picks changed on the website and here."
             or syncing and "Sync is on. Companion sends your changes on /reload or logout."
             or "Sync is paused. Resume it, or copy the update below.")
@@ -5977,54 +6114,41 @@ function UI.RefreshReserves()
             out.box:SetLinkText(SoftRes.WebsiteExport(sheet))
         end
     end
-    chamber.importResult:SetShown(not not tools)
-    chamber.startHeading:SetShown(not sheet)
-    chamber.newSheet:SetShown(not sheet)
-    chamber.newSheetHint:SetShown(not sheet)
     chamber.newSheet:Refresh()
-    local run = SideQuest.PugLoot.Run()
-    chamber.lootBtn:SetShown(sheet ~= nil and not tools)
-    chamber.lootBtn.label:SetText(run and run.mode == "sr" and "Loot rolls" or "Start loot")
-    chamber.shareHeading:SetShown(sheet and (sheet.url or sheet.discord or SoftRes.Listening()) and true or false)
+    local links = sheet and sheet.url or ""
+    if sheet and sheet.discord then links = sheet.discord .. "  " .. links end
+    chamber.linkBox:SetLinkText(links)
+    chamber.linkBox:SetShown(links ~= "")
+    chamber.postLinksBtn:SetShown(sheet ~= nil and (links ~= "" or SoftRes.Listening()))
+    chamber.shareHeading:SetShown(chamber.postLinksBtn:IsShown())
+    chamber:PlaceTools(sheet, linked)
+    chamber:ListSaved(sheet)
     if not sheet then
-        chamber.headerText:SetText("Soft reserves")
-        chamber.meta:SetText("")
-        chamber.linkBox:Hide()
-        chamber.postLinksBtn:Hide()
         if not chamber.emptyText then
-            chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 12, C.mist2, "LEFT")
+            chamber.emptyText = makeFontString(chamber.content, FONT_BODY, 13, C.mist2, "LEFT")
             chamber.emptyText:SetPoint("TOPLEFT")
-            chamber.emptyText:SetWidth(500)
+            chamber.emptyText:SetWidth(460)
             chamber.emptyText:SetWordWrap(true)
         end
-        setStateText(chamber.emptyText, "No soft reserve sheet yet. Start one here, or make it on the website "
+        setStateText(chamber.emptyText, "No soft reserve sheet yet. Start or import one under Sheets, or make it on the website "
             .. "and type /reload.", false)
-        return
     elseif chamber.emptyText then
         chamber.emptyText:SetText("")
     end
-
-    chamber.headerText:SetText(sheet.title or sheet.raid or "Soft reserves")
-    local syncNote = syncing and "    /    Sync on reload" or (sheet.edited or sheet.routeEdited) and "    /    Local edits" or ""
-    if sheet.site then syncNote = "    /    Changed on the website too. Open Sheet." end
-    if sheet.create and not sheet.sent then syncNote = "    /    Type /reload to publish" end
-    chamber.meta:SetText(chamber.lootNote or formatSheetHeader(sheet) .. syncNote)
-    chamber.lootNote = nil
-    local links = sheet.url or ""
-    if sheet.discord then
-        links = sheet.discord .. "  " .. links
-    end
-    chamber.linkBox:SetLinkText(links)
-    chamber.linkBox:SetShown(links ~= "")
-    chamber.postLinksBtn:SetShown(links ~= "" or SoftRes.Listening())
-
-    if chamber.planning then return reserveUI.plan(chamber, sheet) end
-    if not browsing then return end
     for _, header in ipairs(chamber.bossRows or {}) do header:Hide() end
     for _, r in ipairs(chamber.mismatchRows) do r:Hide() end
     for _, r in ipairs(chamber.noReserveRows) do r:Hide() end
     for _, r in ipairs(chamber.reserveRows) do r:Hide() end
+    if planning then
+        chamber.upcoming:SetText("Boss order for this run")
+        chamber.upcoming:Show()
+        return reserveUI.plan(chamber, sheet)
+    end
+    if not browsing then return end
     local matched, noReserve, notInRaid = SoftRes.RosterCheck(sheet)
+    -- With nobody to check against, every name would be missing.
+    local grouped = IsInGroup()
+    if not grouped then noReserve, notInRaid = {}, {} end
     local canMatch = SideQuest.PugRoster.CanRunLoot()
     local y = 0
     if not chamber.mismatchHeading then
@@ -6086,7 +6210,8 @@ function UI.RefreshReserves()
     chamber.noReserveEmptyText:SetShown(#noReserve == 0 and #notInRaid == 0)
     if #noReserve == 0 and #notInRaid == 0 then
         chamber.noReserveEmptyText:SetPoint("TOPLEFT", 0, -y)
-        chamber.noReserveEmptyText:SetText(#matched > 0 and "Everyone has a reserve." or "No raid members found.")
+        chamber.noReserveEmptyText:SetText(not grouped and "Join a group to check names."
+            or #matched > 0 and "Everyone has a reserve." or "No raid members found.")
         y = y + 22
     end
     for i, m in ipairs(noReserve) do
@@ -6120,7 +6245,7 @@ function UI.RefreshReserves()
         local summary = n == 0 and "No reserves" or (n .. (n == 1 and " reserved item" or " reserved items"))
         chamber.upcoming:SetText("Next: " .. upcoming.name .. "   /   " .. summary)
         chamber.upcoming:Show()
-        chamber.postNext:SetShown(canMatch)
+        chamber.postNext:SetShown(canMatch and not sheet.ended_at)
     else
         chamber.upcoming:SetText("Reserves by boss")
         chamber.upcoming:Show()
@@ -6131,7 +6256,7 @@ function UI.RefreshReserves()
         end
         chamber.reserveEmptyText:ClearAllPoints()
         chamber.reserveEmptyText:SetPoint("TOPLEFT", 4, -y)
-        chamber.reserveEmptyText:SetText(next(sheet.route.hidden) and "No picks shown. Use Plan run to include bosses."
+        chamber.reserveEmptyText:SetText(next(sheet.route.hidden) and "No picks shown. Use Change order to include bosses."
             or "Nobody has reserved an item yet.")
         chamber.reserveEmptyText:Show()
         y = y + 18
@@ -9013,12 +9138,7 @@ SideQuest.On("SQ_OPEN_SOFTRES", function(raidID)
     if not UI.main or not UI.main:IsShown() then return end
     UI.ShowTab("Reserves")
     if raidID then
-        local panel = UI.panels.Reserves
-        panel.manager:Hide()
-        panel.history:Hide()
-        panel.chamber:Show()
-        UI.RefreshReserves()
-        panel.chamber:ShowRaidLink(raidID)
+        UI.panels.Reserves.chamber:ShowRaidLink(raidID)
     end
 end)
 

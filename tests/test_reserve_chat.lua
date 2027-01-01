@@ -367,6 +367,27 @@ return function(h)
         if not ok then error(err, 0) end
     end)
 
+    test("a hard reserved type has its own reason, and the general one only covers the rest", function()
+        local sr, _, sheet = start(1)
+        local cheap = 99100
+        WowStub.items[cheap] = { name = "Green Belt", quality = 2, link = "|cff1eff00|Hitem:99100|h[Green Belt]|h|r" }
+        sr.SetWhy(sheet, "hr", "Tank progression")
+        sr.CycleKind(sheet, "crystals")
+        sr.CycleKind(sheet, "cheap")
+        h.assertEq(sr.HardLabel(sheet, cheap), "Hard reserved (Tank progression)")
+        sr.SetWhy(sheet, "cheap", "repair gold")
+        h.assertEq(sr.HardLabel(sheet, cheap), "Hard reserved (repair gold)")
+        h.assertEq(sr.HardLines(sheet)[1],
+            "HARD RESERVED (Tank progression): all crystals & mats, all greens & blues (repair gold), " .. L[278208])
+        sr.SetWhy(sheet, "crystals", "repair bots")
+        assert(sr.SetItemRule(sheet, 278208, "note", "for our healer"))
+        h.assertEq(sr.HardLines(sheet)[1],
+            "HARD RESERVED: all crystals & mats (repair bots), all greens & blues (repair gold), " .. L[278208] .. " (for our healer)")
+        h.assertEq(sr.HardLabel(sheet, 278208), "Hard reserved (for our healer)")
+        sr.SetWhy(sheet, "cheap", " ")
+        h.assertEq(sr.HardLabel(sheet, cheap), "Hard reserved (Tank progression)", "an empty one goes back to the general reason")
+    end)
+
     test("disenchant is its own mark, with a reason, in every post", function()
         local sr, _, sheet = start(1)
         sr.SetWhy(sheet, "hr", "  repair bots |cff(and) flasks ")
@@ -410,16 +431,15 @@ return function(h)
         h.assertEq(sr.Fate(new, 1234), nil)
     end)
 
-    test("Manage picks: extra SR and unlock for the named player", function()
+    test("Players: extra SR and unlock for the named player", function()
         local sr, _, sheet = start(1)
         SideQuest.UI.main = nil
         WowStub.inCombat = false
         assert(sr.ChangePick(sheet, { id = 278202 }, LEGS))
         SideQuest.UI.Show()
         SideQuest.UI.ShowTab("Reserves")
+        WowStub.ReservesTab("players")
         local page = SideQuest.UI.panels.Reserves.manager
-        page:Show()
-        page:Refresh()
         local function click(b) b:GetScript("OnClick")(b) end
         local function rowWith(text)
             for _, r in ipairs(page.rows) do

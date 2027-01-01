@@ -302,7 +302,7 @@ return function(h)
         UI.RefreshReserves()
         local c = UI.panels.Reserves.chamber
         matches(c.postNext, "next boss")
-        c.planBtn:GetScript("OnClick")(c.planBtn)
+        c.orderBtn:GetScript("OnClick")(c.orderBtn)
         matches(c.plan.post, "boss order")
         matches(c.postLinksBtn, "link")
     end)
@@ -319,17 +319,17 @@ return function(h)
         SQ.Fire("SQ_RESERVES_OPENED")
         local page = UI.panels.Reserves.picker
         page:Refresh()
-        SideQuestDB.softres.hosting.timer = 300
+        SideQuestDB.softres.hosting = { limit = 2, timer = 300 }
         h.assertTrue(matches(page.open, "open picks").lines[1]:find("Closes in 5:00.", 1, true) ~= nil)
         matches(page.open, "close picks")
         matches(page.open, "open again")
         matches(page.open, "close again")
     end)
 
-    test("Manage picks: the instructions, then approving and denying a whisper", function()
+    test("Players: the instructions, then approving and denying a whisper", function()
         setup(true)
         UI.ShowTab("Reserves")
-        UI.panels.Reserves.chamber.manage:GetScript("OnClick")()
+        WowStub.ReservesTab("players")
         local page = UI.panels.Reserves.manager
         matches(page.post, "instructions", "turns whispers on")
         matches(page.post, "instructions again")

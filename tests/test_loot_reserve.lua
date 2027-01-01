@@ -466,7 +466,9 @@ return function(h)
         local function click(b) b:GetScript("OnClick")(b) end
         page:Open("Hyjal Summit")
         h.assertEq(sr.ActiveSheet(), nil)
-        h.assertTrue(page.host:IsShown() and page.open:IsShown())
+        h.assertTrue(page.open:IsShown() and not page.host:IsShown())
+        WowStub.ReservesTab("rules")
+        h.assertTrue(page.host:IsShown())
         click(page.host.more)
         click(page.host.fewer)
         click(page.host.fewer)
@@ -474,6 +476,7 @@ return function(h)
         click(page.host.timer)
         h.assertEq(page.host.count:GetText() .. page.host.copies:GetText() .. page.host.timer.label:GetText(),
             "31Timer: 3 min")
+        page:Open("Hyjal Summit")
         local rail = {}
         for _, b in ipairs(page.bosses) do if b:IsShown() then rail[b.name:GetText()] = b end end
         local group = SideQuest.Data.RAID_DROPS["Hyjal Summit"][2]
@@ -492,8 +495,31 @@ return function(h)
         h.assertTrue(s.hard_reserves[group.items[1]], "the first mark starts the sheet")
         h.assertTrue(s.reserves == 3 and not s.allow_double and s.keep)
         h.assertTrue(not lr.IsOpen())
-        click(rail["Rules and reasons"])
+        WowStub.ReservesTab("rules")
         h.assertTrue(page.rules.scroll:IsShown() and not page.scroll:IsShown())
+        -- Every single item has a reason of its own here, and so has every type.
+        h.assertEq(page.rules.items[1].itemID, group.items[1])
+        local why = page.rules.items[1].why
+        why:SetText("main tank")
+        why:GetScript("OnEditFocusLost")(why)
+        h.assertEq(sr.HardLabel(s, group.items[1]), "Hard reserved (main tank)")
+        h.assertTrue(not page.rules.kindWhy.crystals:IsShown(), "nothing to explain yet")
+        click(page.rules.kinds[2])
+        h.assertTrue(page.rules.kindWhy.crystals:IsShown())
+        page.rules.kindWhy.crystals:SetText("repair bots")
+        page.rules.kindWhy.crystals:GetScript("OnEditFocusLost")(page.rules.kindWhy.crystals)
+        h.assertEq(s.why.kinds.crystals, "repair bots")
+        for _, box in ipairs({ why, page.rules.kindWhy.crystals }) do box:SetText("") end
+        WowStub.ReservesTab("raid")
+        WowStub.ReservesTab("rules")
+        h.assertEq(why:GetText() .. "/" .. page.rules.kindWhy.crystals:GetText(), "main tank/repair bots", "and they're there next time")
+        click(page.rules.kinds[2])
+        click(page.rules.kinds[2])
+        click(page.rules.late)
+        h.assertEq(s.rules.late .. page.rules.late.label:GetText(), "halfHalf the SRs")
+        click(page.rules.late)
+        click(page.rules.late)
+        click(page.rules.late)
         local cheap = page.rules.kinds[5]
         click(cheap)
         click(cheap)
@@ -573,7 +599,7 @@ return function(h)
     test("limits: there and back through a website update, and an older website leaves them alone", function()
         local sr = start(1)
         local limits = { v = 1, cap = 3, copies = 2, usable = true, cheap = "de", de_kinds = { "boe" },
-            why = { hr = "bot", de = "shards" }, items = { { id = 278202, cap = 1, classes = { "PALADIN" }, note = "tank" },
+            why = { hr = "bot", de = "shards", kinds = { boe = "guild bank", cheap = "repair gold" } }, items = { { id = 278202, cap = 1, classes = { "PALADIN" }, note = "tank" },
                 { id = 278208, de = true } },
             bonus = { { who = "class", name = "PALADIN", n = 1 }, { who = "player", name = "Legs-Behindhead", n = 2 },
                 { who = "role", name = "healer", n = 1 } } }
@@ -604,6 +630,7 @@ return function(h)
         s = sr.ActiveSheet()
         h.assertEq(s.cap, 5)
         h.assertEq(s.itemRules[278202].note, "tank")
+        h.assertEq(s.why.kinds.boe .. "/" .. s.why.kinds.cheap, "guild bank/repair gold")
         payload.limits = { v = 1 }
         assert(sr.Import(payload))
         s = sr.ActiveSheet()

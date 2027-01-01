@@ -428,6 +428,28 @@ return function(h)
         removePlane()
     end)
 
+    h.test("Reserves tabs: the open one uses Plane's accent, and the native gold without Plane", function()
+        fresh()
+        installPlane(true, "dark")
+        SideQuestDB.settings.theme = "plane"
+        local ui = SideQuest.UI
+        ui.main = nil
+        ui.Show()
+        ui.ShowTab("Reserves")
+        local tab = ui.panels.Reserves.strip.tabs.rules
+        local text, line = trackCalls(tab.label, "SetTextColor"), trackCalls(tab.on, "SetColorTexture")
+        WowStub.ReservesTab("rules")
+        h.assertEq(text[#text][1], (FakePlane.Color("accentText")))
+        h.assertEq(line[#line][1], (FakePlane.Color("accent")))
+        WowStub.ReservesTab("options")
+        h.assertEq(text[#text][1], (FakePlane.Color("text2")))
+        removePlane()
+        WowStub.ReservesTab("rules")
+        h.assertEq(text[#text][1], ui.Colors.goldHi[1])
+        h.assertEq(line[#line][1], ui.Colors.goldHi[1])
+        ui.main:Hide()
+    end)
+
     h.test("plane theme: the options checkbox saves settings.theme and fires a repaint", function()
         fresh()
         installPlane(true, "dark")
