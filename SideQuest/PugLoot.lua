@@ -565,6 +565,8 @@ local function startWindow(round, instruction)
     local run = P.Run()
     local duration = run.seconds or 30
     local started = now()
+    -- The server clock only has whole seconds and timers run a little late, so the calls go by the game's own clock.
+    local ends = GetTime() + duration
     round.deadline, round.instruction = started + duration, instruction
     round.closedAt, round.outside = nil, {}
     if not round.auction and not round.runoff then
@@ -583,14 +585,15 @@ local function startWindow(round, instruction)
     if not run.quietCountdown then
         for seconds = 5, 1, -1 do
             C_Timer.After(duration - seconds, function()
-                if current() and round.deadline - now() == seconds and canLead() then
+                local left = ends - GetTime()
+                if current() and left < seconds + 0.5 and left > seconds - 1 and canLead() then
                     announce(seconds .. (round.auction and "s to bid" or "s to roll"))
                 end
             end)
         end
     end
     C_Timer.After(duration, function()
-        if current() and now() >= round.deadline then P.Close() end
+        if current() and GetTime() > ends - 0.5 then P.Close() end
     end)
     P.Warn()
     if not round.auction then

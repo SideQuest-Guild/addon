@@ -150,26 +150,18 @@ end
 
 -- Use the registered settings so the quick menu and the full panel share
 -- the same saved values, change callbacks and live repaint.
-local function checked(setting)
-    return setting:GetValue()
-end
-
-local function toggle(setting)
-    setting:SetValue(not setting:GetValue())
-end
-
-local function populateMenu(_, menu)
-    if planeSetting then menu:CreateCheckbox(planeSetting:GetName(), checked, toggle, planeSetting) end
-    menu:CreateCheckbox(motionSetting:GetName(), checked, toggle, motionSetting)
-    menu:CreateCheckbox(minimapSetting:GetName(), checked, toggle, minimapSetting)
-    menu:CreateDivider()
-    menu:CreateButton("All settings", openOptions)
+local function checkRow(setting)
+    return { setting:GetName(), function() setting:SetValue(not setting:GetValue()) end, function() return setting:GetValue() end }
 end
 
 function Options.ShowMenu(button)
-    if not (MenuUtil and MenuUtil.CreateContextMenu) then return openOptions() end
     Options.Register()
-    MenuUtil.CreateContextMenu(button, populateMenu)
+    local rows = {}
+    if planeSetting then rows[1] = checkRow(planeSetting) end
+    rows[#rows + 1] = checkRow(motionSetting)
+    rows[#rows + 1] = checkRow(minimapSetting)
+    rows[#rows + 1] = { "All settings", openOptions }
+    SideQuest.UI.ShowMenu(button, rows)
 end
 
 SideQuest.RegisterSlash("options", openOptions, "options - open the SideQuest settings panel")

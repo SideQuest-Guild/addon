@@ -1021,6 +1021,101 @@ local function stampWaxSeal(parent, point, relFrame, relPoint, x, y, playAnim)
 end
 
 --------------------------------------------------------------------------
+-- A short list to pick from, under the button that opens it. Blizzard's own context menus share one pooled frame:
+-- after one of the game's menus has held secret text, opening it from an addon fails on its layout, mid-raid.
+--------------------------------------------------------------------------
+
+local MENU_ROW_H, MENU_MAX_H = 22, 360
+
+local function buildMenu()
+    local menu = createChamber(UIParent, "SideQuestMenu")
+    menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    menu:SetToplevel(true)
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    menu:Hide()
+    if UISpecialFrames then table.insert(UISpecialFrames, "SideQuestMenu") end
+    menu.scroll, menu.content = buildScroll(menu.inner, -4)
+    menu.scroll:ClearAllPoints()
+    menu.scroll:SetPoint("TOPLEFT", 4, -4)
+    menu.rows = {}
+    menu:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    menu:SetScript("OnEvent", function(self)
+        if self:IsShown() and not self:IsMouseOver() and not self.owner:IsMouseOver() then self:Hide() end
+    end)
+    menu:SetScript("OnUpdate", function(self)
+        if not self.owner:IsVisible() then self:Hide() end
+    end)
+    return menu
+end
+
+local function menuRow(menu, i)
+    local row = menu.rows[i]
+    if row then return row end
+    row = CreateFrame("Button", nil, menu.content)
+    row:SetHeight(MENU_ROW_H)
+    row:SetPoint("TOPLEFT", 0, -(i - 1) * MENU_ROW_H)
+    row:SetPoint("TOPRIGHT", 0, -(i - 1) * MENU_ROW_H)
+    local over = row:CreateTexture(nil, "HIGHLIGHT")
+    over:SetAllPoints(row)
+    over:SetColorTexture(1, 1, 1, 0.1)
+    row.mark = createCheckbox(row, 15)
+    row.mark:SetPoint("LEFT", 4, 0)
+    row.mark:EnableMouse(false)
+    row.text = makeFontString(row, FONT_BODY, 13, C.ink, "LEFT")
+    row.text:SetWordWrap(false)
+    menu.rows[i] = row
+    return row
+end
+
+--- `rows` are { text, onClick, isChecked }. With isChecked the row has a checkbox. Opening it again closes it.
+function UI.ShowMenu(owner, rows)
+    local menu = UI.menu
+    if menu and menu:IsShown() and menu.owner == owner then return menu:Hide() end
+    if not menu then
+        menu = buildMenu()
+        UI.menu = menu
+    end
+    menu.owner = owner
+    local width = 120
+    for i, data in ipairs(rows) do
+        local row = menuRow(menu, i)
+        local indent = data[3] and 26 or 8
+        row.mark:SetShown(data[3] ~= nil)
+        if data[3] then row.mark:SetChecked(data[3]() == true) end
+        row.text:ClearAllPoints()
+        row.text:SetPoint("LEFT", indent, 0)
+        row.text:SetText(data[1])
+        row:SetScript("OnClick", function()
+            menu:Hide()
+            data[2]()
+        end)
+        row:Show()
+        width = math.max(width, row.text:GetStringWidth() + indent + 12)
+    end
+    for i = #rows + 1, #menu.rows do menu.rows[i]:Hide() end
+    local height = #rows * MENU_ROW_H
+    local scrolls = height > MENU_MAX_H
+    menu:SetSize(width + 24 + (scrolls and 18 or 0), math.min(height, MENU_MAX_H) + 24)
+    menu.scroll:SetPoint("BOTTOMRIGHT", scrolls and -22 or -4, 4)
+    menu.content:SetWidth(width)
+    menu:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
+    menu:Show()
+    setScrollContentHeight(menu.scroll, height)
+    menu.scroll:SetVerticalScroll(0)
+end
+
+--- Shift-click: puts a link in the chat box the player already opened. Never opens it for them: from addon code that
+-- leaves the box tainted, and the game's own chat code then errors on it.
+function UI.LinkInChat(link)
+    if not ChatFrameUtil.InsertLink(link) and not GetCurrentKeyBoardFocus() then
+        SideQuest.Print("Press Enter to open chat first, then Shift-click to link an item.")
+    end
+end
+
+--------------------------------------------------------------------------
 -- Exports
 --------------------------------------------------------------------------
 

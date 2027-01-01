@@ -439,17 +439,14 @@ local function quickRow(f, index)
     row.assign = button(row, "Assign…", 250, 23, 66, function(self)
         local drop = row.drop
         if chosenFor(drop) then return choose(drop, nil) end
-        if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return end
-        local members = R.Members()
+        local members, rows = R.Members(), {}
         local candidates = R.Eligibility(row.id, drop.slot, members).candidates or {}
-        _G.MenuUtil.CreateContextMenu(self, function(_, menu)
-            if menu.SetScrollMode then menu:SetScrollMode(360) end
-            for _, member in ipairs(members) do
-                if candidates[member.character] then
-                    menu:CreateButton(UI.DisplayName(member.character), function() choose(drop, member.character) end)
-                end
+        for _, member in ipairs(members) do
+            if candidates[member.character] then
+                rows[#rows + 1] = { UI.DisplayName(member.character), function() choose(drop, member.character) end }
             end
-        end)
+        end
+        UI.ShowMenu(self, rows)
     end)
     row.button = button(row, "Roll", 320, 23, 98, function() quickAction(row) end)
     UI.PreviewPost(row.button, function()
@@ -494,7 +491,7 @@ local function quickRow(f, index)
         elseif _G.IsControlKeyDown() and _G.IsShiftKeyDown() then
             quickAction(self, "de")
         elseif IsModifiedClick("CHATLINK") then
-            if not ChatFrameUtil.InsertLink(self.drop.link) then ChatFrameUtil.OpenChat(self.drop.link) end
+            UI.LinkInChat(self.drop.link)
         else
             _G.SetItemRef("item:" .. self.id, self.drop.link, mouse, self)
         end
@@ -509,14 +506,11 @@ local function choosePlayer(owner, set, fail)
         local ok, message = set(character)
         if not ok then fail(message) end
     end
-    if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return pick(SQ.NormalizeUnit("target")) end
-    _G.MenuUtil.CreateContextMenu(owner, function(_, menu)
-        if menu.SetScrollMode then menu:SetScrollMode(360) end
-        menu:CreateButton("Nobody", function() pick(nil) end)
-        for _, member in ipairs(R.Members()) do
-            menu:CreateButton(UI.DisplayName(member.character), function() pick(member.character) end)
-        end
-    end)
+    local rows = { { "Nobody", function() pick(nil) end } }
+    for _, member in ipairs(R.Members()) do
+        rows[#rows + 1] = { UI.DisplayName(member.character), function() pick(member.character) end }
+    end
+    UI.ShowMenu(owner, rows)
 end
 
 -- The two choices, for the loot window and the PUG Loot page. `fail` shows why one didn't work.
@@ -968,11 +962,10 @@ local function buildBoard(panel, acceptLinks, parseItem)
     f.cheap:SetPoint("TOPLEFT", 14, -116)
     f.disenchanter:SetPoint("TOPLEFT", 284, -116)
     f.mats = button(f, "", 14, 146, 262, function(self)
-        if not (_G.MenuUtil and _G.MenuUtil.CreateContextMenu) then return end
-        _G.MenuUtil.CreateContextMenu(self, function(_, menu)
-            for _, choice in ipairs(P.MATS) do menu:CreateButton(choice[2], function() P.SetMats(choice[1]) end) end
-            menu:CreateButton("Don't say", function() P.SetMats(nil) end)
-        end)
+        local rows = {}
+        for i, choice in ipairs(P.MATS) do rows[i] = { choice[2], function() P.SetMats(choice[1]) end } end
+        rows[#rows + 1] = { "Don't say", function() P.SetMats(nil) end }
+        UI.ShowMenu(self, rows)
     end)
     f.mats:HookScript("OnEnter", function(self)
         local mats = P.Mats()

@@ -1016,9 +1016,12 @@ return function(h)
         WowStub.modifier = nil
         row:GetScript("OnClick")(row, "LeftButton")
         sr.SetBossDown(sr.ActiveSheet(), "Bandalar", true)
-        WowStub.activeChat, WowStub.modifier = nil, "CHATLINK"
+        WowStub.chatBox, WowStub.activeChat, WowStub.modifier = nil, nil, "CHATLINK"
         row:GetScript("OnClick")(row, "LeftButton")
-        local link = WowStub.chatBox
+        local forced = WowStub.chatBox
+        WowStub.activeChat = CreateFrame("EditBox")
+        row:GetScript("OnClick")(row, "LeftButton")
+        local link = WowStub.activeChat:GetText()
         c.manage:GetScript("OnClick")()
         local m = SideQuest.UI.panels.Reserves.manager
         local saved = m.rows[1].item
@@ -1029,6 +1032,7 @@ return function(h)
         _G.GameTooltip, _G.SetItemRef = oldTip, oldRef
         h.assertEq(hover, "item:278202")
         h.assertEq(opened, "item:278202")
+        h.assertEq(forced, nil, "an addon opening the chat box breaks it")
         h.assertTrue(link:find("|Hitem:278271", 1, true))
         h.assertEq(inserted, link)
     end)

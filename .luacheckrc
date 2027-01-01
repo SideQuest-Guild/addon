@@ -61,7 +61,7 @@ read_globals = {
     "SetRaidSubgroup", "SwapRaidSubgroup", "GetItemInfo", "IsRaidLeader", "IsPartyLeader", "GameTooltip",
     "C_Texture", "NineSliceUtil", "CreateColor", "ColorMixin",
     "C_Reputation", "TooltipDataProcessor", "hooksecurefunc", "ChatEdit_InsertLink",
-    "GetCurrentKeyBoardFocus", "IsModifiedClick", "HandleModifiedItemClick", "MenuUtil",
+    "GetCurrentKeyBoardFocus", "IsModifiedClick", "HandleModifiedItemClick",
     -- directory: professions/character/cooldowns/stock
     "C_SkillInfo", "C_SpecializationInfo", "C_Spell", "C_SpellBook", "C_QuestLog",
     "C_Container", "GetAverageItemLevel",
@@ -176,7 +176,7 @@ files["tests/test_guild_item_level_import.lua"] = {
 }
 
 files["tests/test_plane_theme.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "MenuUtil" },
+    globals = { "WowStub", "SideQuestDB" },
 }
 
 files["tests/test_guild_battlenet_fallback.lua"] = {
@@ -287,11 +287,11 @@ files["tests/test_roll_window.lua"] = {
 }
 
 files["tests/test_post_preview.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "SideQuestCompanionPullRecap", "GameTooltip", "MenuUtil" },
+    globals = { "WowStub", "SideQuestDB", "SideQuestCompanionPullRecap", "GameTooltip" },
 }
 
 files["tests/test_pug_loot.lua"] = {
-    globals = { "WowStub", "SideQuestDB", "MenuUtil", "GetCurrentRegion", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "LE_GAME_ERR_TRADE_COMPLETE" },
+    globals = { "WowStub", "SideQuestDB", "GetServerTime", "GetCurrentRegion", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "LE_GAME_ERR_TRADE_COMPLETE" },
 }
 
 files["tests/test_loot_sessions.lua"] = {

@@ -1524,6 +1524,7 @@ local NUMERIC_GETTERS = {
     GetWidth = function(t) return lastSize(t, "w") end,
     GetHeight = function(t) return lastSize(t, "h") end,
     GetStringWidth = stringWidth,
+    GetEffectiveScale = function() return 1 end,
     GetStringHeight = function(t)
         local width = lastSize(t, "w")
         return 13 * (width > 0 and math.max(1, math.ceil(stringWidth(t) / width)) or 1)
@@ -1927,6 +1928,18 @@ function WowStub.FireEvent(eventName, ...)
             entry.scripts.OnEvent(entry.frame, eventName, ...)
         end
     end
+end
+
+--- Clicks the row of the addon's open menu with this text. False when there isn't one.
+function WowStub.PickMenu(text)
+    local menu = SideQuest.UI.menu
+    for _, row in ipairs(menu and menu:IsShown() and menu.rows or {}) do
+        if row:IsShown() and row.text:GetText() == text then
+            row:GetScript("OnClick")(row)
+            return true
+        end
+    end
+    return false
 end
 
 function WowStub.DeliverAddonMessage(sender, message, channel)

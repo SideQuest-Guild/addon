@@ -4062,8 +4062,7 @@ function reserveUI.itemButton(parent, width, height)
             if not link or not link:find("|Hitem:", 1, true) then
                 link = "|H" .. ref .. "|h[" .. (self.itemName or SideQuest.ItemName(self.itemID)) .. "]|h"
             end
-            if ChatFrameUtil.GetActiveWindow() then ChatFrameUtil.InsertLink(link)
-            else ChatFrameUtil.OpenChat(link) end
+            UI.LinkInChat(link)
         elseif _G.SetItemRef then
             _G.SetItemRef(ref, link or ref, button, self)
         else

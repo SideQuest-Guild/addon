@@ -1789,6 +1789,15 @@ SideQuest.Whisper("Demo2-Whitemane")
 emit("whisper", UI.whisperFrame, 380, 112, 1)
 emit("whisper-064", UI.whisperFrame, 380, 112, 0.64)
 
+-- The addon's own pick list: a checkbox row, plain rows, and enough of them to scroll.
+do
+    local rows = { { "Use the Plane theme", function() end, function() return true end }, { "Nobody", function() end } }
+    for i = 1, 20 do rows[#rows + 1] = { "Player Number " .. i, function() end } end
+    UI.ShowMenu(UI.main, rows)
+    emit("menu", UI.menu, UI.menu:GetWidth(), UI.menu:GetHeight(), 1)
+    UI.menu:Hide()
+end
+
 -- Recruiting commands stay in the popup, with a separate line for each whisper.
 WowStub.canGuildInvite = true
 SideQuest.RecruitInvite.OnPost("<SideQuest> is recruiting all levels, /w me for an invite!", "Demo1-Whitemane",

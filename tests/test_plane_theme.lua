@@ -395,20 +395,18 @@ return function(h)
         ui.ShowTab("News")
         local main, section = ui.main, ui.tabButtons.Guild
         local page = main.pageButtons.News
-        local oldMenu, items = MenuUtil, {}
-        MenuUtil = { CreateContextMenu = function(owner, populate)
-            h.assertEq(owner, main.optionsBtn)
-            populate(owner, {
-                CreateCheckbox = function(_, label, get, set, data)
-                    items[label] = { checked = function() return get(data) end, click = function() set(data) end }
-                end,
-                CreateDivider = function() end,
-                CreateButton = function(_, label, click) items[label] = { click = click } end,
-            })
-        end }
-        main.optionsBtn:GetScript("OnClick")(main.optionsBtn)
-        MenuUtil = oldMenu
-        local plane = items["Use the Plane theme"]
+        local plane = {
+            checked = function()
+                if not (ui.menu and ui.menu:IsShown()) then main.optionsBtn:GetScript("OnClick")(main.optionsBtn) end
+                for _, row in ipairs(ui.menu.rows) do
+                    if row.text:GetText() == "Use the Plane theme" then return row.mark:GetChecked() end
+                end
+            end,
+            click = function()
+                if not (ui.menu and ui.menu:IsShown()) then main.optionsBtn:GetScript("OnClick")(main.optionsBtn) end
+                assert(WowStub.PickMenu("Use the Plane theme"))
+            end,
+        }
         h.assertTrue(not plane.checked())
         local original = section.label:GetText()
         local primary, secondary = trackCalls(section.label, "SetFont"), trackCalls(page.label, "SetFont")
@@ -423,7 +421,8 @@ return function(h)
         h.assertEq(section.label:GetText(), original)
         h.assertEq(primary[#primary][1], ui.FontDisplay)
         h.assertTrue(section.MiddleActive:IsShown() and page.MiddleActive:IsShown())
-        items["All settings"].click()
+        main.optionsBtn:GetScript("OnClick")(main.optionsBtn)
+        assert(WowStub.PickMenu("All settings"))
         h.assertEq(WowStub.openedSettingsCategoryID, ui.Options.category:GetID())
         main:Hide()
         removePlane()

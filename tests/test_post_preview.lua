@@ -169,34 +169,28 @@ return function(h)
         assert(P.Start("msos"))
         local panel, f = board()
         h.assertTrue(f.cheap:IsShown() and f.disenchanter:IsShown())
-        local menu, real = nil, MenuUtil
-        MenuUtil = { CreateContextMenu = function(owner, build)
-            menu = {}
-            build(owner, { CreateButton = function(_, text, click) menu[text] = click end })
-        end }
         f.disenchanter:GetScript("OnClick")(f.disenchanter)
-        menu[UI.DisplayName("Red-Fox")]()
+        assert(WowStub.PickMenu(UI.DisplayName("Red-Fox")))
         WowStub.chatLog = {}
         f.cheap:GetScript("OnClick")(f.cheap)
-        menu[UI.DisplayName("Blue-Moon")]()
+        assert(WowStub.PickMenu(UI.DisplayName("Blue-Moon")))
         h.assertEq(sent()[1].msg, "Greens and blues go to Blue-Moon.")
         h.assertTrue(f.disenchanter:GetText():find(UI.DisplayName("Red-Fox"), 1, true) ~= nil)
         h.assertEq(matches(panel.post, "rules").lines[2],
             "Greens and blues go to Blue-Moon. Drops nobody wants go to Red-Fox for disenchanting.")
         for _, choice in ipairs(P.MATS) do
             f.mats:GetScript("OnClick")(f.mats)
-            menu[choice[2]]()
+            assert(WowStub.PickMenu(choice[2]))
             h.assertTrue(f.mats:GetText():find("^DE mats: ") ~= nil)
             h.assertEq(matches(panel.post, choice[1]).lines[2], "Greens and blues go to Blue-Moon. "
                 .. "Drops nobody wants go to Red-Fox for disenchanting. " .. choice[3])
         end
         f.mats:GetScript("OnClick")(f.mats)
-        menu["Don't say"]()
+        assert(WowStub.PickMenu("Don't say"))
         for _, b in ipairs({ f.cheap, f.disenchanter }) do
             b:GetScript("OnClick")(b)
-            menu.Nobody()
+            assert(WowStub.PickMenu("Nobody"))
         end
-        MenuUtil = real
         h.assertEq(#hover(panel.post).lines, 1)
         assert(P.Open(100))
         UI.RefreshPugLoot()

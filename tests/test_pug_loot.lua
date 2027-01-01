@@ -735,23 +735,18 @@ return function(h)
         WowStub.masterLootCandidates = { "Legs Behindhead", "Red Fox" }
         WowStub.lootItems = { { link = WowStub.items[100].link, sourceGuid = "BossA" }, { link = WowStub.items[101].link, sourceGuid = "BossA" } }
         WowStub.lastGive = nil
-        local menu, real = {}, MenuUtil
-        MenuUtil = { CreateContextMenu = function(owner, build)
-            menu = {}
-            build(owner, { CreateButton = function(_, text, click) menu[text] = click end })
-        end }
         SQ.Fire("LOOT_OPENED")
         local rows = SQ.UI.quickLoot.rows
         local function click(b) b:GetScript("OnClick")(b) end
         local function state(row) return row.button:GetText() .. "|" .. row.assign:GetText() .. "|" .. row.detail:GetText() end
         click(rows[1].assign)
-        h.assertEq(menu["Blue Moon"], nil, "the game won't give it to them")
-        menu["Red Fox"]()
+        h.assertTrue(not WowStub.PickMenu("Blue Moon"), "the game won't give it to them")
+        assert(WowStub.PickMenu("Red Fox"))
         h.assertEq(state(rows[1]), "Confirm|Cancel|Give to Red Fox?")
         click(rows[1].assign)
         h.assertEq(rows[1].button:GetText(), "Start roll")
         click(rows[1].assign)
-        menu["Red Fox"]()
+        assert(WowStub.PickMenu("Red Fox"))
         click(rows[1].button)
         h.assertEq(WowStub.lastGive, nil, "the same click can't pick and confirm")
         WowStub.Advance(1)
@@ -781,7 +776,6 @@ return function(h)
         SQ.Fire("LOOT_OPENED")
         h.assertTrue(not rows[1].assign:IsShown())
         SQ.Fire("LOOT_CLOSED")
-        MenuUtil = real
         WowStub.lootItems = {}
         WowStub.lootMethod, WowStub.masterRaidIndex, WowStub.masterLootCandidates = nil, nil, nil
     end)
@@ -1376,6 +1370,46 @@ return function(h)
         end)
         WowStub.pendingTimers = nil
         assert(ok, err)
+    end)
+
+    h.test("PUG: every second is called when timers run late and the roll starts at the end of a server second", function()
+        setup("open")
+        WowStub.inRaid = false
+        local clock, server = WowStub.time + 0.97, GetServerTime
+        GetServerTime = function() return math.floor(WowStub.time) end
+        WowStub.time, WowStub.pendingTimers = clock, {}
+        local ok, err = pcall(function()
+            assert(P.Open(100))
+            local timers = WowStub.pendingTimers
+            WowStub.pendingTimers = nil
+            table.sort(timers, function(a, b) return a.delay < b.delay end)
+            WowStub.chatLog = {}
+            for _, timer in ipairs(timers) do
+                WowStub.time = clock + timer.delay + 0.06
+                timer.callback()
+            end
+            local said = {}
+            for i = 1, 5 do said[i] = WowStub.chatLog[i].msg end
+            h.assertEq(table.concat(said, ","), "5s to roll,4s to roll,3s to roll,2s to roll,1s to roll")
+            h.assertTrue(P.Run().round.closed, "and it closes by itself")
+        end)
+        GetServerTime, WowStub.pendingTimers, WowStub.time = server, nil, math.floor(clock)
+        assert(ok, err)
+    end)
+
+    h.test("PUG: Shift-clicking a drop never opens the game's chat box", function()
+        setup("open")
+        WowStub.lootItems = { { link = WowStub.items[100].link, sourceGuid = "BossA" } }
+        SQ.Fire("LOOT_OPENED")
+        local row = SQ.UI.quickLoot.rows[1]
+        WowStub.chatBox, WowStub.modifier = nil, "CHATLINK"
+        row:GetScript("OnClick")(row, "LeftButton")
+        h.assertEq(WowStub.chatBox, nil, "opening it from an addon breaks it")
+        WowStub.activeChat = CreateFrame("EditBox")
+        row:GetScript("OnClick")(row, "LeftButton")
+        h.assertEq(WowStub.activeChat:GetText(), WowStub.items[100].link)
+        WowStub.activeChat, WowStub.modifier, WowStub.lootItems = nil, nil, {}
+        SQ.Fire("LOOT_CLOSED")
     end)
 
     h.test("PUG UI: an icon ID or plain item string never goes to chat; corrected ID links the item", function()
