@@ -238,7 +238,8 @@ link itself. The copy does not update when someone changes a pick on Softres.it.
 With master loot, only the master looter announces drops. Otherwise the group leader does.
 With "Announce reservers when loot drops" checked (on by default), SideQuest posts who
 reserved each dropped item to raid chat as it drops, and tells you locally when an epic has no reservers so you know
-to open it up for rolls. Hovering a reserved item anywhere also shows who reserved it.
+to open it up for rolls. It only does this inside the sheet's raid, and stops when you end the raid or its loot run.
+Hovering a reserved item anywhere also shows who reserved it.
 
 Click **Sheet** to find the sheet link and, if the leader opened a Discord group from the website, its
 invite: click it and press Ctrl+C to copy. **Post to raid** puts both in raid chat, and every Whisper button sends them

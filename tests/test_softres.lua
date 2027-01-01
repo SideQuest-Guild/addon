@@ -362,6 +362,7 @@ return function(h)
         SideQuest.SoftRes.Import(payload)
 
         WowStub.isGroupLeader = true
+        WowStub.instance = { name = "Hyjal Summit", instanceType = "raid" }
         WowStub.SetUnit("player", { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" })
         WowStub.SetRaid({ { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" } })
         WowStub.items = {
@@ -437,9 +438,54 @@ return function(h)
         h.assertEq(#sent, 4, "nothing is sent outside a group")
     end)
 
+    h.test("Loot announce: only in the sheet's raid, and not once the raid or its loot run has ended", function()
+        h.resetAddon()
+        local sr, loot = SideQuest.SoftRes, SideQuest.PugLoot
+        sr.Import({
+            v = 1, code = "LOOT0002", url = "https://x/LOOT0002", title = "Loot Test", raid = "Hyjal Summit",
+            size = 20, reserves = 2, allow_double = false, locked = false, generated_at = "2026-01-01T00:00:00Z",
+            items = {}, hard_reserves = { 200 }, entries = {},
+        })
+        local sheet = sr.ActiveSheet()
+        WowStub.isGroupLeader = true
+        WowStub.SetUnit("player", { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" })
+        WowStub.SetRaid({ { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" } })
+        WowStub.items = { [200] = { name = "Thorium Ore", link = "item:200", quality = 1 } }
+        WowStub.lootItems = { { link = "item:200", sourceGuid = "Creature-0001" } }
+
+        local function calls(name, kind)
+            WowStub.instance = { name = name, instanceType = kind }
+            WowStub.chatLog = {}
+            sr.ResetAnnounced()
+            SideQuest.Fire("LOOT_OPENED")
+            for _, entry in ipairs(WowStub.chatLog) do
+                if type(entry) == "table" and entry.msg:find("^HR ") then return true end
+            end
+            return false
+        end
+
+        h.assertTrue(calls("Hyjal Summit", "raid"), "in the sheet's raid")
+        h.assertTrue(not calls("Blackrock Depths", "party"), "a dungeon afterwards")
+        h.assertTrue(not calls("Azeroth", "none"), "mining outdoors")
+        h.assertTrue(not calls("Barrow Deeps", "raid"), "another raid")
+
+        assert(sr.EndRaid(sheet, true))
+        h.assertTrue(not calls("Hyjal Summit", "raid"), "after End raid")
+        assert(sr.EndRaid(sheet, false))
+        h.assertTrue(calls("Hyjal Summit", "raid"), "after Reopen raid")
+
+        assert(loot.Start("sr"))
+        h.assertTrue(calls("Hyjal Summit", "raid"), "during the loot run")
+        assert(loot.End())
+        h.assertTrue(not calls("Hyjal Summit", "raid"), "after the loot run ended")
+        assert(loot.Start("sr"))
+        h.assertTrue(calls("Hyjal Summit", "raid"), "a new loot run")
+    end)
+
     h.test("Loot announce: does nothing for a non-leader, or with no active sheet, or with the option off", function()
         h.resetAddon()
         local sheet = seedSheet()
+        WowStub.instance = { name = "Hyjal Summit", instanceType = "raid" }
         WowStub.SetUnit("player", { name = "Leader", realm = "Of", class = "PALADIN", guid = "Player-1-0001" })
         WowStub.items = { [100] = { name = "Sword of Testing", link = "item:100", quality = 4 } }
         WowStub.lootItems = { { link = "item:100", sourceGuid = "Creature-0001" } }

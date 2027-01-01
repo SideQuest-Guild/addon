@@ -2763,6 +2763,17 @@ local function announceItem(sheet, itemId, itemLink, quality)
     end
 end
 
+-- Drops are only called out in the sheet's raid while it's running. Hard reserves by type match any ore or green,
+-- so a finished sheet would otherwise call out the loot of the leader's next dungeon.
+local function callsDrops(sheet)
+    local saved = SideQuest.PugLoot.Saved()
+    if sheet.ended_at or saved and saved.ended and saved.sheet == sheet.code then return false end
+    local zone, kind = GetInstanceInfo()
+    zone = SideQuest.Unsecret(zone)
+    local raid, known = raidFor(sheet), SideQuest.Data.RAID_DROPS
+    return SideQuest.Unsecret(kind) == "raid" and (zone == raid or not (known[zone] and known[raid]))
+end
+
 SideQuest.On("LOOT_OPENED", function()
     logDrops()
     local sheet = SoftRes.ActiveSheet()
@@ -2772,7 +2783,7 @@ SideQuest.On("LOOT_OPENED", function()
     end
     -- Track progress independently of who sends announcements.
     local isMaster, usingMaster = SideQuest.PugRoster.MasterLoot()
-    local announce = SideQuestDB.softres.announceLoot and raidChannel()
+    local announce = SideQuestDB.softres.announceLoot and raidChannel() and callsDrops(sheet)
         and (isMaster or (not usingMaster and SideQuest.IsGroupLeader()))
     local tracking = activeRaid(sheet)
     if not tracking and not announce then return end
