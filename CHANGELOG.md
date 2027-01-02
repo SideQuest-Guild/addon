@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.28.3 (2027-01-01)
+
+### New
+
+- Reserves has seven tabs that stay in place: Raid, Pick items, Players, Rules, History, Sheets and Options
+- Each type you hard reserve has its own reason, like "repair bots" for greens and blues. So does each single item, in one list under **Rules**. Anything left empty uses the general reason.
+- **Start loot** and **End raid** are in the same corner on every Reserves tab. A raid you ended says **Ended**.
+
+### Fixed
+
+- Drops are no longer called out in chat after the raid or its loot run has ended, or outside the sheet's raid
+- The last 5 seconds of a roll are always counted down in chat
+- Closing a roll when its time is up no longer depends on the server clock either.
+- **Assign…**, **Disenchanter**, **Greens and blues**, **DE mats** and the **Options** button open a list of our own. The game's shared menu could fail with a Lua error during a raid.
+- Shift-clicking an item links it when chat is already open, and no longer opens the chat box for you. That could leave the chat box with Lua errors.
+- A drop called out as hard reserved from PUG Loot gives that item's own reason.
+- Names aren't listed as missing from the raid when you aren't in a group.
+
 ## v0.28.2 (2026-12-30)
 
 ### Fixed
