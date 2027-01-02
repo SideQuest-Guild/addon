@@ -4205,17 +4205,9 @@ function reserveUI.plan(chamber, sheet)
     setScrollContentHeight(chamber.planScroll, 48 + #groups * 27)
 end
 
--- The row of tabs every reserve page shares: always the same names, in the same place. Each opens one page.
-reserveUI.TABS = {
-    { "raid", "Raid", "The bosses in order, who reserved what, and what to post." },
-    { "picks", "Pick items", "The raid's loot. Reserve items, or hard reserve one." },
-    { "players", "Players", "Everyone's picks, swaps, extra reserves and whispered requests." },
-    { "rules", "Rules", "How many reserves each, late players, and what's hard reserved and why." },
-    { "history", "History", "Who got what, and every change to the sheet." },
-    { "sheets", "Sheets", "Start, import, share or switch sheets, and the website sync." },
-    { "options", "Options", "What the addon does on your own screen and in chat." },
-}
-function reserveUI.strip(panel, chamber)
+--- The head of a page with several parts: its name, two buttons in the corner and a row of tabs that never moves.
+-- `tabs` are { key, name, what's there }, and `open(key)` shows one. Hide either button when it has nothing to do.
+function UI.CreateTabStrip(panel, chamber, tabs, open)
     local strip = CreateFrame("Frame", nil, panel)
     strip:SetPoint("TOPLEFT", 34, -48)
     strip:SetPoint("TOPRIGHT", -34, -48)
@@ -4224,12 +4216,12 @@ function reserveUI.strip(panel, chamber)
     strip.title = makeFontString(strip, FONT_BODY, 16, C.ink, "LEFT")
     strip.title:SetPoint("TOPLEFT", 0, -3)
     strip.title:SetWordWrap(false)
-    strip.loot = createButton(strip, "primary", "", 104, 23)
-    strip.loot:SetPoint("TOPRIGHT")
-    strip.finish = createButton(strip, "quiet", "", 92, 23)
+    strip.main = createButton(strip, "primary", "", 104, 23)
+    strip.main:SetPoint("TOPRIGHT")
+    strip.side = createButton(strip, "quiet", "", 92, 23)
     strip.meta = makeFontString(strip, FONT_BODY, 12, C.mist, "LEFT")
     strip.meta:SetPoint("LEFT", strip.title, "RIGHT", 14, 0)
-    strip.meta:SetPoint("RIGHT", strip.finish, "LEFT", -10, 0)
+    strip.meta:SetPoint("RIGHT", strip.side, "LEFT", -10, 0)
     strip.meta:SetWordWrap(false)
     local line = strip:CreateTexture(nil, "ARTWORK")
     line:SetHeight(1)
@@ -4238,7 +4230,7 @@ function reserveUI.strip(panel, chamber)
     line:SetColorTexture(unpack(C.mist))
     line:SetAlpha(0.22)
     strip.tabs = {}
-    for _, info in ipairs(reserveUI.TABS) do
+    for _, info in ipairs(tabs) do
         local tab = CreateFrame("Button", nil, strip)
         tab:SetHeight(24)
         tab.label = makeFontString(tab, FONT_BODY, 14, C.mist, "CENTER")
@@ -4250,19 +4242,61 @@ function reserveUI.strip(panel, chamber)
         local over = tab:CreateTexture(nil, "HIGHLIGHT")
         over:SetAllPoints(tab)
         over:SetColorTexture(1, 1, 1, 0.07)
-        tab:SetScript("OnClick", function()
-            if info[1] == "picks" then panel.picker:Open()
-            elseif info[1] == "history" then panel.history:Open()
-            else panel:Go(info[1]) end
-        end)
+        tab:SetScript("OnClick", function() if not tab.reason then open(info[1]) end end)
         tab:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(info[3])
+            GameTooltip:SetText(self.reason or info[3])
             GameTooltip:Show()
         end)
         tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
         strip.tabs[info[1]] = tab
     end
+    --- Marks `view` as the open tab. `state(key)` returns false to leave a tab out, and optionally another name for it
+    --- and why it can't be opened now: that one stays in place, dimmed.
+    function strip:Select(view, state)
+        self.side:ClearAllPoints()
+        if self.main:IsShown() then self.side:SetPoint("RIGHT", self.main, "LEFT", -6, 0)
+        else self.side:SetPoint("TOPRIGHT") end
+        local x = 0
+        for _, info in ipairs(tabs) do
+            local key, tab = info[1], self.tabs[info[1]]
+            local shown, name, reason = state(key)
+            local on = key == view
+            tab.reason = reason
+            tab.label:SetText(name or info[2])
+            textColor(tab.label, on and C.goldHi or reason and C.inkFaint or C.mist, on and "accentText" or reason and "text3" or "text2")
+            if UI.PlaneActive and UI.PlaneActive() then tab.on:SetColorTexture(SideQuestPlane.Color("accent"))
+            else tab.on:SetColorTexture(unpack(C.goldHi)) end
+            tab.on:SetShown(on)
+            tab:SetShown(shown)
+            if shown then
+                tab:SetWidth(tab.label:GetStringWidth() + 24)
+                tab:ClearAllPoints()
+                tab:SetPoint("BOTTOMLEFT", x, 0)
+                x = x + tab:GetWidth() + 4
+            end
+        end
+    end
+    return strip
+end
+
+-- Every reserve page has the same tabs, in the same place. Each opens one page.
+reserveUI.TABS = {
+    { "raid", "Raid", "The bosses in order, who reserved what, and what to post." },
+    { "picks", "Pick items", "The raid's loot. Reserve items, or hard reserve one." },
+    { "players", "Players", "Everyone's picks, swaps, extra reserves and whispered requests." },
+    { "rules", "Rules", "How many reserves each, late players, and what's hard reserved and why." },
+    { "history", "History", "Who got what, and every change to the sheet." },
+    { "sheets", "Sheets", "Start, import, share or switch sheets, and the website sync." },
+    { "options", "Options", "What the addon does on your own screen and in chat." },
+}
+function reserveUI.strip(panel, chamber)
+    local strip = UI.CreateTabStrip(panel, chamber, reserveUI.TABS, function(key)
+        if key == "picks" then panel.picker:Open()
+        elseif key == "history" then panel.history:Open()
+        else panel:Go(key) end
+    end)
+    strip.loot, strip.finish = strip.main, strip.side
     strip.loot:SetScript("OnClick", function()
         local pug = SideQuest.PugLoot
         local run = pug.Run()
@@ -4293,26 +4327,10 @@ function reserveUI.strip(panel, chamber)
         self.loot.label:SetText(run and run.mode == "sr" and "Loot rolls" or "Start loot")
         self.finish:SetShown(sheet ~= nil and leads)
         self.finish.label:SetText(sheet and sheet.ended_at and "Reopen raid" or "End raid")
-        self.finish:ClearAllPoints()
-        if self.loot:IsShown() then self.finish:SetPoint("RIGHT", self.loot, "LEFT", -6, 0)
-        else self.finish:SetPoint("TOPRIGHT") end
-        local x = 0
-        for _, info in ipairs(reserveUI.TABS) do
-            local key, tab = info[1], self.tabs[info[1]]
+        self:Select(view, function(key)
             local waiting = key == "players" and #sr.requests or 0
-            tab.label:SetText(info[2] .. (waiting > 0 and " (" .. waiting .. ")" or ""))
-            textColor(tab.label, key == view and C.goldHi or C.mist, key == view and "accentText" or "text2")
-            if UI.PlaneActive and UI.PlaneActive() then tab.on:SetColorTexture(SideQuestPlane.Color("accent"))
-            else tab.on:SetColorTexture(unpack(C.goldHi)) end
-            tab.on:SetShown(key == view)
-            tab:SetShown(leads or key ~= "players" and key ~= "rules")
-            if tab:IsShown() then
-                tab:SetWidth(tab.label:GetStringWidth() + 24)
-                tab:ClearAllPoints()
-                tab:SetPoint("BOTTOMLEFT", x, 0)
-                x = x + tab:GetWidth() + 4
-            end
-        end
+            return leads or key ~= "players" and key ~= "rules", waiting > 0 and "Players (" .. waiting .. ")" or nil
+        end)
     end
     return strip
 end

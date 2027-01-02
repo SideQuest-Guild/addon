@@ -35,14 +35,24 @@ local function previews(b, args)
     end)
 end
 
-local function page(parent)
+local function page(parent, top)
     local frame = CreateFrame("Frame", nil, parent)
-    frame:SetAllPoints(parent)
+    frame:SetPoint("TOPLEFT", 0, -(top or 0))
+    frame:SetPoint("BOTTOMRIGHT")
     frame:Hide()
     return frame
 end
 
--- On the setup page a message takes the heading's place. A long one pushes the choices down, never under it.
+-- A setting: its button, and beside it what it's for.
+local NOTE_X = 290
+local function note(parent, y, text)
+    local fs = label(parent, NOTE_X, y + 5, 300, 13, C.mist)
+    fs:SetPoint("TOPRIGHT", -14, -y - 5)
+    fs:SetText(text)
+    return fs
+end
+
+-- On the Method page a message takes the heading's place. A long one pushes the choices down, never under it.
 local function placeSetup(panel)
     local f = panel.setup
     local shown = panel.setup:IsShown() and (panel.error:GetText() or "") ~= ""
@@ -77,8 +87,6 @@ end
 local function buildSetup(panel)
     local f = panel.setup
     f.title = label(f, 14, 12, 480, 18, C.goldHi)
-    f.title:SetText("How will this group share loot?")
-    f.resume = button(f, "Resume run", 460, 10, 116, function() result(panel, P.Start(nil, true)) end)
     f.body = page(f)
     f.body:Show()
     f.choices, f.descriptions = {}, {}
@@ -113,110 +121,13 @@ local function buildSetup(panel)
     end, true)
     f.start.label:SetWidth(440)
     f.start.label:SetWordWrap(false)
-    y = y + 32
-    f.sheet = button(f.body, "Next sheet", 14, y, 106, function()
+    f.sheet = button(f.body, "Next sheet", 482, y + 2, 106, function()
         local sheets, current = SQ.SoftRes.Sheets(), SQ.SoftRes.ActiveSheet()
         for i, sheet in ipairs(sheets) do
             if sheet == current then SQ.SoftRes.SetActive(sheets[i % #sheets + 1].code); break end
         end
         refresh()
     end)
-    f.reserves = button(f.body, "Reserves", 128, y, 100, function() UI.ShowTab("Reserves") end)
-    f.history = button(f.body, "Last run", 236, y, 98, function() panel.view = "history"; refresh() end)
-end
-
-local function buildRules(panel, acceptLinks, parseItem)
-    local f = panel.rules
-    label(f, 14, 55, 100, 13, C.goldHi):SetText("Discord invite")
-    f.discord = edit(f, "https://discord.gg/…", 118, 51, 250)
-    f.saveDiscord = button(f, "Save", 376, 50, 74, function()
-        if result(panel, SQ.SoftRes.SetDiscord(f.discord:GetText())) then
-            f.discord:ClearFocus()
-            refresh()
-        end
-    end)
-    f.discord:HookScript("OnEnterPressed", function() f.saveDiscord:GetScript("OnClick")() end)
-    f.discordNote = label(f, 460, 55, 176, 12, C.mist)
-    f.loot = UI.CreateCheckbox(f, 18)
-    f.loot:SetPoint("TOPLEFT", 14, -89)
-    f.loot:SetScript("OnClick", function(self)
-        local run = P.Run()
-        if run then run.autoLoot = not not self:GetChecked() end
-    end)
-    label(f, 39, 89, 525):SetText("Auto loot currency and safe, low-quality drops this run")
-    label(f, 14, 121, 560, 13, C.goldHi):SetText("Your own roll   /   When the game asks you to roll on this item, answer for me:")
-    f.item = edit(f, "Shift-click item or type ID", 14, 145, 213)
-    acceptLinks(f.item)
-    f.actions = {}
-    for i, action in ipairs({ "Ask", "Pass", "Greed", "Need" }) do
-        f.actions[i] = button(f, action, 235 + 80 * (i - 1), 144, 74, function()
-            local run, id = P.Run(), parseItem(f.item)
-            if not run or not id then return result(panel, false, "Enter an item first.") end
-            run.rolls[id] = action ~= "Ask" and action:lower() or nil
-            f.item:ClearFocus()
-            panel.error:SetText("")
-            refresh()
-        end)
-    end
-    f.special = page(f)
-    -- Keep mode-specific inputs independent of the item rule field.
-    f.member = edit(f.special, "Full player name", 14, 186, 213)
-    f.points = edit(f.special, "Points", 235, 186, 93)
-    f.set = button(f.special, "Set points", 336, 185, 128, function()
-        if result(panel, P.SetPoints(f.member:GetText(), f.points:GetText())) then
-            f.member:ClearFocus(); f.points:ClearFocus()
-        end
-    end)
-    f.priority = page(f)
-    local viewport = CreateFrame("ScrollFrame", nil, f.priority)
-    viewport:SetSize(345, 24)
-    viewport:SetPoint("TOPLEFT", 14, -186)
-    f.data = edit(viewport, "Paste TMB / DFT priorities", 0, 0, 345)
-    f.data:ClearAllPoints()
-    f.data:SetMaxLetters(SQ.PugPriority.MAX_INPUT_LEN + 1)
-    f.data:SetMultiLine(true)
-    viewport:SetScrollChild(f.data)
-    f.data:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    f.import = button(f.priority, "Import", 369, 185, 96, function()
-        if result(panel, P.Import(f.data:GetText())) then f.data:SetText(""); f.data:ClearFocus() end
-    end, true)
-    f.help = label(f, 14, 218, 566, 12, C.mist)
-    f.scroll, f.content = UI.BuildScroll(f, -242)
-    f.content:SetWidth(568)
-    f.entries = {}
-end
-
-local function showRules(f, run)
-    local saved, own = SideQuestDB.softres.discord, P.Discord(run)
-    if not f.discord:HasFocus() then f.discord:SetText(saved or "") end
-    f.discordNote:SetText(own ~= saved and "This sheet has its own." or saved and "Posted with the rules." or "")
-    f.loot:SetChecked(run.autoLoot or false)
-    f.special:SetShown(run.mode == "boost" or run.mode == "dkp")
-    f.priority:SetShown(run.mode == "prio")
-    f.set:SetEnabled(not run.round, "Wait for the item to close.")
-    f.import:SetEnabled(not run.round, "Wait for the item to close.")
-    local lines = {}
-    for id, action in pairs(run.rolls) do lines[#lines + 1] = SQ.ItemName(id) .. "  (#" .. id .. ")  ·  " .. action end
-    if run.mode == "dkp" or run.mode == "boost" then
-        f.help:SetText(run.mode == "dkp" and "Points left for bids" or "Bonus added to each /roll. A win costs up to 10 bonus points.")
-        for _, member in ipairs(SQ.PugRoster.Members()) do
-            local pts = run.points[member.character] or (run.mode == "dkp" and 100 or 0)
-            lines[#lines + 1] = UI.DisplayName(member.character) .. "  ·  " .. pts .. " points"
-        end
-    elseif run.mode == "prio" then
-        local count = 0
-        for _ in pairs(run.priority or {}) do count = count + 1 end
-        f.help:SetText(count .. " items loaded. Import replaces the list for this run.")
-    else f.help:SetText("Only answers your own Group Loot pop-ups, and stops when the run ends. Ask brings the pop-up back.") end
-    if #lines == 0 then lines[1] = "No answers saved. The game will ask you on each drop." end
-    table.sort(lines)
-    for i, text in ipairs(lines) do
-        f.entries[i] = f.entries[i] or label(f.content, 0, (i - 1) * 22, 560)
-        f.entries[i]:SetText(text)
-        f.entries[i]:Show()
-    end
-    for i = #lines + 1, #f.entries do f.entries[i]:Hide() end
-    UI.SetScrollContentHeight(f.scroll, #lines * 22)
 end
 
 local function rollLabel(run)
@@ -530,6 +441,196 @@ local function showRecipients(f, run)
     f.disenchanter:SetText(run.disenchanter and "Disenchanter: " .. UI.DisplayName(run.disenchanter) or "Disenchanter…")
 end
 
+-- What the group agrees on for this run, and what Post rules tells them.
+local function buildRules(panel)
+    local f = panel.rules
+    label(f, 14, 56, 100, 13, C.goldHi):SetText("Discord invite")
+    f.discord = edit(f, "https://discord.gg/…", 118, 52, 250)
+    f.saveDiscord = button(f, "Save", 376, 51, 60, function()
+        if result(panel, SQ.SoftRes.SetDiscord(f.discord:GetText())) then
+            f.discord:ClearFocus()
+            refresh()
+        end
+    end)
+    f.discord:HookScript("OnEnterPressed", function() f.saveDiscord:GetScript("OnClick")() end)
+    f.postDiscord = button(f, "Post link", 442, 51, 78, function()
+        if P.Discord(P.Run()) then return result(panel, P.PostDiscord()) end
+        f.discord:SetFocus()
+    end)
+    previews(f.postDiscord, "discord")
+    f.discordNote = label(f, 530, 56, 176, 12, C.mist)
+    f.timer = button(f, "", 14, 87, 262, function()
+        local run = P.Run()
+        run.seconds = (run.seconds or 30) % 60 + 15
+        refresh()
+    end)
+    f.timerNote = note(f, 87, "How long a roll or bid stays open.")
+    recipientButtons(f, function(message) result(panel, false, message) end)
+    f.cheap:SetPoint("TOPLEFT", 14, -117)
+    f.cheapNote = note(f, 117, "Gets every green and blue, for repairs or disenchanting.")
+    f.disenchanter:SetPoint("TOPLEFT", 14, -147)
+    f.disenchanterNote = note(f, 147, "Gets what nobody wants, and items marked for disenchant.")
+    f.mats = button(f, "", 14, 177, 262, function(self)
+        local rows = {}
+        for i, choice in ipairs(P.MATS) do rows[i] = { choice[2], function() P.SetMats(choice[1]) end } end
+        rows[#rows + 1] = { "Don't say", function() P.SetMats(nil) end }
+        UI.ShowMenu(self, rows)
+    end)
+    f.mats:HookScript("OnEnter", function(self)
+        local mats = P.Mats()
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(mats and "Post rules says: " .. mats[3]
+            or "Who gets the shards and crystals. Post rules tells the group.")
+        GameTooltip:Show()
+    end)
+    f.matsNote = note(f, 177, "Where the shards and crystals go.")
+    -- The methods with points or a priority list have no disenchanter, so these share the room.
+    f.special = page(f)
+    f.member = edit(f.special, "Full player name", 14, 156, 213)
+    f.points = edit(f.special, "Points", 235, 156, 93)
+    f.set = button(f.special, "Set points", 336, 155, 128, function()
+        if result(panel, P.SetPoints(f.member:GetText(), f.points:GetText())) then
+            f.member:ClearFocus(); f.points:ClearFocus()
+        end
+    end)
+    f.priority = page(f)
+    local viewport = CreateFrame("ScrollFrame", nil, f.priority)
+    viewport:SetSize(345, 24)
+    viewport:SetPoint("TOPLEFT", 14, -156)
+    f.data = edit(viewport, "Paste TMB / DFT priorities", 0, 0, 345)
+    f.data:ClearAllPoints()
+    f.data:SetMaxLetters(SQ.PugPriority.MAX_INPUT_LEN + 1)
+    f.data:SetMultiLine(true)
+    viewport:SetScrollChild(f.data)
+    f.data:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    f.import = button(f.priority, "Import", 369, 155, 96, function()
+        if result(panel, P.Import(f.data:GetText())) then f.data:SetText(""); f.data:ClearFocus() end
+    end, true)
+    f.help = label(f, 14, 188, 566, 12, C.mist)
+    f.scroll, f.content = UI.BuildScroll(f, -212)
+    f.content:SetWidth(568)
+    f.entries = {}
+end
+
+local WAIT = "Wait for the item to close."
+
+local function listLines(f, lines)
+    table.sort(lines)
+    for i, text in ipairs(lines) do
+        f.entries[i] = f.entries[i] or label(f.content, 0, (i - 1) * 22, 560)
+        f.entries[i]:SetText(text)
+        f.entries[i]:Show()
+    end
+    for i = #lines + 1, #f.entries do f.entries[i]:Hide() end
+    UI.SetScrollContentHeight(f.scroll, #lines * 22)
+end
+
+local function showRules(f, run)
+    local saved, own = SideQuestDB.softres.discord, P.Discord(run)
+    if not f.discord:HasFocus() then f.discord:SetText(saved or "") end
+    f.discordNote:SetText(own ~= saved and "This sheet has its own." or "")
+    local rolls, de = not run.sales, P.UsesDisenchanter(run)
+    for _, name in ipairs({ "timer", "cheap" }) do
+        f[name]:SetShown(rolls)
+        f[name .. "Note"]:SetShown(rolls)
+        f[name]:SetEnabled(not run.round, WAIT)
+    end
+    for _, name in ipairs({ "disenchanter", "mats" }) do
+        f[name]:SetShown(de)
+        f[name .. "Note"]:SetShown(de)
+        f[name]:SetEnabled(not run.round, WAIT)
+    end
+    f.timer:SetText("Timer: " .. (run.seconds or 30) .. "s")
+    showRecipients(f, run)
+    local mats = P.Mats()
+    f.mats:SetText(mats and "DE mats: " .. mats[2]:gsub("^%u", string.lower) or "DE mats…")
+    f.special:SetShown(run.mode == "boost" or run.mode == "dkp")
+    f.priority:SetShown(run.mode == "prio")
+    f.set:SetEnabled(not run.round, WAIT)
+    f.import:SetEnabled(not run.round, WAIT)
+    local lines = {}
+    if run.mode == "dkp" or run.mode == "boost" then
+        f.help:SetText(run.mode == "dkp" and "Points left for bids" or "Bonus added to each /roll. A win costs up to 10 bonus points.")
+        for _, member in ipairs(SQ.PugRoster.Members()) do
+            local pts = run.points[member.character] or (run.mode == "dkp" and 100 or 0)
+            lines[#lines + 1] = UI.DisplayName(member.character) .. "  ·  " .. pts .. " points"
+        end
+    elseif run.mode == "prio" then
+        local count = 0
+        for _ in pairs(run.priority or {}) do count = count + 1 end
+        f.help:SetText(count .. " items loaded. Import replaces the list for this run.")
+    else f.help:SetText("") end
+    listLines(f, lines)
+end
+
+-- How the addon behaves for whoever runs the loot. Nobody else is told about these.
+local function buildOptions(panel, acceptLinks, parseItem)
+    local f = panel.options
+    f.channel = button(f, "", 14, 51, 262, function()
+        local run = P.Run()
+        run.chatOnly = not run.chatOnly
+        refresh()
+    end)
+    note(f, 51, "Where your rolls are called.")
+    f.countdown = button(f, "", 14, 81, 262, function()
+        local run = P.Run()
+        run.quietCountdown = not run.quietCountdown
+        refresh()
+    end)
+    note(f, 81, "Counts down the end of every roll in chat.")
+    f.drops = button(f, "", 14, 111, 262, function()
+        local run = P.Run()
+        if not run then return end
+        run.hideDrops = not run.hideDrops
+        dismissed = false
+        panel.RefreshLoot()
+        refresh()
+    end)
+    note(f, 111, "The window that lists every drop when you open loot.")
+    f.loot = UI.CreateCheckbox(f, 18)
+    f.loot:SetPoint("TOPLEFT", 14, -147)
+    f.loot:SetScript("OnClick", function(self)
+        local run = P.Run()
+        if run then run.autoLoot = not not self:GetChecked() end
+    end)
+    label(f, 39, 147, 525):SetText("Auto loot currency and safe, low-quality drops this run")
+    label(f, 14, 181, 560, 13, C.goldHi):SetText("Your own roll   /   When the game asks you to roll on this item, answer for me:")
+    f.item = edit(f, "Shift-click item or type ID", 14, 205, 213)
+    acceptLinks(f.item)
+    f.actions = {}
+    for i, action in ipairs({ "Ask", "Pass", "Greed", "Need" }) do
+        f.actions[i] = button(f, action, 235 + 80 * (i - 1), 204, 74, function()
+            local run, id = P.Run(), parseItem(f.item)
+            if not run or not id then return result(panel, false, "Enter an item first.") end
+            run.rolls[id] = action ~= "Ask" and action:lower() or nil
+            f.item:ClearFocus()
+            panel.error:SetText("")
+            refresh()
+        end)
+    end
+    label(f, 14, 236, 566, 12, C.mist):SetText("Only answers your own Group Loot pop-ups, and stops when the run ends. Ask brings the pop-up back.")
+    f.scroll, f.content = UI.BuildScroll(f, -260)
+    f.content:SetWidth(568)
+    f.entries = {}
+end
+
+local function showOptions(f, run)
+    local channel = P.RollChannel(run)
+    f.channel:SetText(channel == "RAID_WARNING" and "Raid warning" or channel == "RAID" and "Raid chat" or "Party chat")
+    f.countdown:SetText(run.quietCountdown and "Countdown: off" or "Countdown: last 5s")
+    f.drops:SetText(run.hideDrops and "Drop list: off" or "Drop list: on")
+    local blocked = run.sales and "AH Split has no rolls." or run.round and WAIT or nil
+    f.channel:SetEnabled(not blocked and (channel == "RAID_WARNING" or (run.chatOnly and IsInRaid())) or false,
+        blocked or "Raid warnings require raid leader or assistant.")
+    f.countdown:SetEnabled(not blocked, blocked)
+    f.drops:SetEnabled(not run.sales, blocked)
+    f.loot:SetChecked(run.autoLoot or false)
+    local lines = {}
+    for id, action in pairs(run.rolls) do lines[#lines + 1] = SQ.ItemName(id) .. "  (#" .. id .. ")  ·  " .. action end
+    if #lines == 0 then lines[1] = "No answers saved. The game will ask you on each drop." end
+    listLines(f, lines)
+end
+
 local QUICK_W, QUICK_TOP, QUICK_LIST = 460, 74, 340
 
 local function buildQuickLoot()
@@ -786,7 +887,7 @@ local function refreshLoot()
     UI.ApplyWindowScale(f)
     UI.SetScrollContentHeight(f.scroll, y)
     f.title:SetText(count .. (count == 1 and " drop" or " drops"))
-    f.manage:SetText(run and "Rolls" or "Options")
+    f.manage:SetText(run and "Rolls" or "Method")
     local current = run or P.Saved()
     if current and current.ended then current = nil end
     local using = sheet and current and current.mode == "sr" and current.sheet == sheet.code
@@ -850,7 +951,7 @@ local function buildOpenButton(panel, f, parseItem)
         local slots = selected()
         return math.min(panel.copies or slots and #slots or 1, slots and #slots or P.MAX_COPIES), slots
     end
-    f.copies = button(f, "x1", 578, 51, 40, function()
+    f.copies = button(f, "x1", 482, 51, 40, function()
         local count, slots = f.Copies()
         panel.copies = count % (slots and #slots or P.MAX_COPIES) + 1
         refresh()
@@ -934,46 +1035,9 @@ local function buildBoard(panel, acceptLinks, parseItem)
     previews(f.force, "de")
     f.title = label(f, 14, 54, 275, 16, C.goldHi)
     f.clock = label(f, 293, 54, 69, 14, C.mist, "RIGHT")
-    f.timer = button(f, "", 482, 51, 90, function()
-        local run = P.Run()
-        run.seconds = (run.seconds or 30) % 60 + 15
-        refresh()
-    end)
-    f.channel = button(f, "", 14, 86, 138, function()
-        local run = P.Run()
-        run.chatOnly = not run.chatOnly
-        refresh()
-    end)
-    f.countdown = button(f, "", 160, 86, 147, function()
-        local run = P.Run()
-        run.quietCountdown = not run.quietCountdown
-        refresh()
-    end)
-    f.drops = button(f, "", 315, 86, 147, function()
-        local run = P.Run()
-        if not run then return end
-        run.hideDrops = not run.hideDrops
-        dismissed = false
-        refreshLoot()
-        refresh()
-    end)
-    f.useSheet = button(f, "Use sheet", 470, 86, 102, function() result(panel, P.UseSheet()) end, true)
-    recipientButtons(f, function(message) result(panel, false, message) end)
-    f.cheap:SetPoint("TOPLEFT", 14, -116)
-    f.disenchanter:SetPoint("TOPLEFT", 284, -116)
-    f.mats = button(f, "", 14, 146, 262, function(self)
-        local rows = {}
-        for i, choice in ipairs(P.MATS) do rows[i] = { choice[2], function() P.SetMats(choice[1]) end } end
-        rows[#rows + 1] = { "Don't say", function() P.SetMats(nil) end }
-        UI.ShowMenu(self, rows)
-    end)
-    f.mats:HookScript("OnEnter", function(self)
-        local mats = P.Mats()
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(mats and "Post rules says: " .. mats[3]
-            or "Who gets the shards and crystals. Post rules tells the group.")
-        GameTooltip:Show()
-    end)
+    f.useSheet = button(f, "Use sheet", 0, 0, 102, function() result(panel, P.UseSheet()) end, true)
+    f.useSheet:ClearAllPoints()
+    f.useSheet:SetPoint("TOPRIGHT", -14, -81)
     f.warn = button(f, "Warn again", 460, 87, 112, function() result(panel, P.Warn()) end)
     previews(f.warn, "warn")
     f.close = button(f, "Stop roll", 370, 51, 106, function() P.Close() end)
@@ -997,7 +1061,6 @@ local function buildBoard(panel, acceptLinks, parseItem)
     f.content:SetWidth(562)
     f.rows, f.pending = {}, {}
     f.scores = CreateFrame("Frame", nil, f.content)
-    f.reason:SetPoint("TOPRIGHT", -14, -116)
     f.clockDriver = function(_, elapsed)
         f.tick = (f.tick or 0) + elapsed
         if f.tick < 0.15 then return end
@@ -1147,7 +1210,10 @@ local function drawRows(f, list, history, winner, split, pending)
     local headers = { "Player", "Class", offset > 0 and "Spec / timing" or "Spec",
         split and "Spent" or history and "Result" or "Score",
         split and "Net trade" or history and "Item" or "Eligibility" }
-    for i, text in ipairs(headers) do f.headers[i]:SetText(text) end
+    for i, text in ipairs(headers) do
+        f.headers[i]:SetText(text)
+        f.headers[i]:SetShown(#list + offset > 0)
+    end
     for i = 1, #list do
         local data = list[history and #list - i + 1 or i]
         local row = f.rows[i]
@@ -1215,10 +1281,16 @@ local function drawRows(f, list, history, winner, split, pending)
     UI.SetScrollContentHeight(f.scroll, offset + #list * 24)
 end
 
-local function showBoard(f, run, history)
-    local split = run.sales ~= nil or (history and f.splitMode and run.mode == "gold")
-    f.split:SetShown(history and run.mode == "gold" or false)
-    f.split:SetText(split and "Awards" or "Split pot")
+-- Where a page's lines go: the status, the explanation, the column names and the list. A roll has its buttons above them.
+local PLACES = {
+    ready = { 54, 86, 116, 138 },
+    past = { 54, 78, 108, 130 },
+    round = { 92, 116, 147, 169 },
+}
+
+-- `view` is "roll", or "history" or "pot" for what the run recorded.
+local function showBoard(f, run, view)
+    local split, history = view == "pot", view ~= "roll"
     local round = not history and run.round
     local rows, winner, tied, winners
     if round then rows, winner, tied, winners = P.Results() end
@@ -1250,42 +1322,24 @@ local function showBoard(f, run, history)
     if not f.open:IsEventRegistered("ITEM_DATA_LOAD_RESULT") then f.open:SetText(f.OpenLabel(run)) end
     local ready = not history and not round
     local rolling = round and not round.closed or false
-    f.timer:SetShown(ready)
-    f.channel:SetShown(ready)
-    f.countdown:SetShown(ready)
-    f.drops:SetShown(ready)
-    f.cheap:SetShown(ready)
-    local de = ready and P.UsesDisenchanter(run)
-    f.disenchanter:SetShown(de)
-    f.mats:SetShown(de)
-    -- Between drops there are more rows of choices above the list.
-    local shift = de and 60 or ready and 30 or 0
-    f.reason:SetPoint("TOPLEFT", 14, -116 - shift)
-    for i, x in ipairs(COLUMNS) do f.headers[i]:SetPoint("TOPLEFT", x, -147 - shift) end
-    f.scroll:SetPoint("TOPLEFT", 14, -169 - shift)
+    local place = PLACES[history and "past" or round and "round" or "ready"]
     local sheet = SQ.SoftRes.ActiveSheet()
     local unused = ready and P.SheetToUse()
     f.useSheet:SetShown(not not unused)
+    f.status:SetPoint("TOPLEFT", 14, -place[1])
+    f.reason:SetPoint("TOPLEFT", 14, -place[2])
+    f.reason:SetPoint("TOPRIGHT", unused and -126 or -14, -place[2])
+    for i, x in ipairs(COLUMNS) do f.headers[i]:SetPoint("TOPLEFT", x, -place[3]) end
+    f.scroll:SetPoint("TOPLEFT", 14, -place[4])
     f.status:SetShown(not ready)
     f.warn:SetShown(rolling and not pick)
-    if ready then
-        showRecipients(f, run)
-        local mats = P.Mats()
-        f.mats:SetText(mats and "DE mats: " .. mats[2]:gsub("^%u", string.lower) or "DE mats…")
-        f.timer:SetText("Timer: " .. (run.seconds or 30) .. "s")
-        f.drops:SetText(run.hideDrops and "Drop list: off" or "Drop list: on")
-        local channel = P.RollChannel(run)
-        f.channel:SetText(channel == "RAID_WARNING" and "Raid warning" or channel == "RAID" and "Raid chat" or "Party chat")
-        f.channel:SetEnabled(channel == "RAID_WARNING" or (run.chatOnly and IsInRaid()) or false,
-            "Raid warnings require raid leader or assistant.")
-        f.countdown:SetText(run.quietCountdown and "Countdown: off" or "Countdown: last 5s")
-    elseif rolling then
+    if rolling then
         f.close:SetText(round.auction and "Stop bids" or "Stop roll")
         f.clock:SetText(math.max(0, round.deadline - GetServerTime()) .. "s")
     end
     f.cancel:SetShown(not not round)
     f.cancel:SetText(pick and "Back" or "Cancel")
-    f.title:SetShown(history or not not round)
+    f.title:SetShown(not not round)
     f.clock:SetShown(round and not round.closed or false)
     f:SetScript("OnUpdate", round and not round.closed and f.clockDriver or nil)
     f.close:SetShown(rolling and not pick)
@@ -1306,13 +1360,11 @@ local function showBoard(f, run, history)
     f.last = nil
     if split then
         local payouts, share, remainder = P.Settlement(run)
-        f.title:SetText("Pot split")
         f.status:SetText(money(share) .. " each   /   " .. remainder .. "c left in the pot")
         f.reason:SetText(run.sales and "Starting roster only. Pending sales are excluded. Pay each player by hand."
             or "Net amounts include winning bids. Only the closing roster receives a share. Trade by hand.")
         drawRows(f, payouts, false, nil, true)
     elseif history or not round then
-        f.title:SetText("Run history")
         local last = run.history[#run.history]
         f.status:SetText(last and ((last.de and "For DE" or "Last win: " .. UI.DisplayName(last.character))
             .. "   /   " .. SQ.ItemName(last.id)) or "No awards yet")
@@ -1352,38 +1404,44 @@ local function showBoard(f, run, history)
     end
 end
 
+-- The same tabs for every method. Pot split is there when the gold is shared out.
+local TABS = {
+    { "method", "Method", "How this group shares loot." },
+    { "roll", "Roll", "Call a roll on a drop and award it." },
+    { "rules", "Rules", "The timer, who gets greens and disenchants, points, and the Discord invite." },
+    { "history", "History", "Who won what, and what's still to hand over." },
+    { "options", "Options", "Where rolls are called, the drop list, and answers to your own loot pop-ups." },
+    { "pot", "Pot split", "What everyone gets from the pot." },
+}
+
+-- Why a tab can't be opened now, or nil.
+local function blockedTab(key, run, data)
+    if key == "method" then return end
+    if not data then return "Choose a loot method first." end
+    if key == "history" then return data.sales and "AH Split has sales instead of wins." or nil end
+    if key == "pot" or key == "roll" and data.sales then return end
+    return not run and "Start or resume the run first." or nil
+end
+
 function UI.BuildPugLoot(body, sectionChamber, acceptLinks, parseItem, fitListWidth)
     local panel = page(body)
     UI.panels["PUG Loot"] = panel
     local chamber = sectionChamber(panel, "SideQuestPugLootChamber")
     local parent = chamber.inner
-    panel.setup, panel.rules, panel.board = page(parent), page(parent), page(parent)
-    panel.sales = page(parent)
-    panel.header = page(parent)
-    panel.method = label(panel.header, 14, 13, 146, 16, C.goldHi)
-    panel.post = button(panel.header, "Post rules", 164, 10, 84, function() result(panel, P.PostRules()) end)
+    panel.strip = UI.CreateTabStrip(panel, chamber, TABS, function(key)
+        panel.view = key
+        panel.error:SetText("")
+        refresh()
+    end)
+    panel.RefreshLoot = refreshLoot
+    panel.setup = page(parent, 58)
+    panel.rules, panel.options, panel.board, panel.sales = page(parent, 21), page(parent, 21), page(parent, 21), page(parent, 21)
+    panel.post, panel.finish = panel.strip.main, panel.strip.side
+    panel.post:SetText("Post rules")
+    panel.post:SetScript("OnClick", function() result(panel, P.PostRules()) end)
     previews(panel.post, "rules")
-    panel.discord = button(panel.header, "Discord", 254, 10, 74, function()
-        if P.Discord(P.Run()) then return result(panel, P.PostDiscord()) end
-        panel.view = "rules"
-        refresh()
-        panel.rules.discord:SetFocus()
-    end)
-    previews(panel.discord, "discord")
-    panel.settings = button(panel.header, "Rules", 334, 10, 60, function()
-        panel.view = panel.view ~= "rules" and "rules" or nil; refresh()
-    end)
-    panel.reserves = button(panel.header, "Reserves", 562, 10, 72, function() UI.ShowTab("Reserves") end)
-    panel.history = button(panel.header, "History", 400, 10, 70, function()
-        if P.Saved().sales then
-            panel.view = panel.view == "split" and "history" or "split"
-        else
-            panel.view = panel.view ~= "history" and "history" or nil
-        end
-        refresh()
-    end)
-    panel.finish = button(panel.header, "End run", 476, 10, 80, function()
-        if not P.Run() then panel.view = nil; refresh(); return end
+    panel.finish:SetScript("OnClick", function()
+        if not P.Run() then return result(panel, P.Start(nil, true)) end
         if not panel.confirm then panel.confirm = true; panel.finish:SetText("Confirm end"); return end
         panel.confirm = nil
         if result(panel, P.End()) then panel.view = nil; refresh() end
@@ -1397,20 +1455,18 @@ function UI.BuildPugLoot(body, sectionChamber, acceptLinks, parseItem, fitListWi
         acceptLinks(box, linked)
     end
     buildSetup(panel)
-    buildRules(panel, acceptPugLinks, parseItem)
+    buildRules(panel)
+    buildOptions(panel, acceptPugLinks, parseItem)
     buildBoard(panel, acceptPugLinks, parseItem)
     buildSales(panel, acceptPugLinks, parseItem)
     fitListWidth(panel.sales.scroll, panel.sales.content)
     fitListWidth(panel.board.scroll, panel.board.content)
-    panel.board.split = button(panel.board, "Split pot", 370, 51, 106, function()
-        panel.board.splitMode = not panel.board.splitMode; refresh()
-    end)
     panel.error = UI.MakeFontString(parent, UI.FontBody, 12, C.errorC, "LEFT")
     panel.error:SetPoint("BOTTOMLEFT", 14, 5)
     panel.error:SetWidth(565)
-    for _, f in ipairs({ panel.rules, panel.board, panel.sales }) do
+    for f, top in pairs({ [panel.rules] = 212, [panel.options] = 260, [panel.board] = 169, [panel.sales] = 169 }) do
         f.scroll:ClearAllPoints()
-        f.scroll:SetPoint("TOPLEFT", 14, f == panel.rules and -242 or -169)
+        f.scroll:SetPoint("TOPLEFT", 14, -top)
         f.scroll:SetPoint("BOTTOMRIGHT", -24, 26)
     end
 end
@@ -1418,82 +1474,78 @@ end
 function UI.RefreshPugLoot()
     local panel = UI.panels["PUG Loot"]
     local run, saved, sheet = P.Run(), P.Saved(), SQ.SoftRes.ActiveSheet()
-    if not run and (not saved or (panel.view ~= "history" and panel.view ~= "split")) then panel.view = nil end
     if panel.run ~= run then
         panel.run, panel.view, panel.replace, panel.drop = run, nil, nil, nil
         panel.board.item:SetText(run and panel.wanted or "")
         if run then panel.wanted = nil end
-        panel.board.splitMode = nil
         editSale(panel.sales)
         panel.rules.data:SetText("")
         panel.error:SetText("")
     end
-    local setup = not run and not panel.view
-    panel.setup:SetShown(setup)
-    panel.header:SetShown(not setup)
-    panel.rules:SetShown(panel.view == "rules")
     local data = run or saved
-    local sales = not setup and data.sales and panel.view ~= "split" and panel.view ~= "rules"
-    panel.sales:SetShown(not not sales)
-    panel.board:SetShown(not setup and not sales and panel.view ~= "rules")
+    local pot = data ~= nil and (data.sales ~= nil or data.mode == "gold")
+    if panel.view and (blockedTab(panel.view, run, data) or panel.view == "pot" and not pot) then panel.view = nil end
+    local view = panel.view or run and "roll" or "method"
+    local sales = view == "roll" and data.sales ~= nil
+    panel.setup:SetShown(view == "method")
+    panel.rules:SetShown(view == "rules")
+    panel.options:SetShown(view == "options")
+    panel.sales:SetShown(sales)
+    panel.board:SetShown(view == "history" or view == "pot" or view == "roll" and not sales)
+    local ready, reason = P.CanLead()
+
+    local strip, meta = panel.strip, ""
+    if run and run.mode == "sr" then meta = sheet and sheet.code == run.sheet and sheetName(sheet) or run.sheet
+    elseif run and run.mode == "gold" then meta = run.pot .. "g pot"
+    elseif not run and saved then meta = saved.ended and "Ended" or "Paused" end
+    strip.title:SetText(data and modeName(data.mode) or "PUG loot")
+    strip.meta:SetText(meta)
     panel.confirm = nil
-    -- Setup's buttons sit far above the footer, so its messages take the heading's place.
+    panel.post:SetShown(run ~= nil)
+    panel.finish:SetShown(data ~= nil)
+    panel.finish:SetText(run and "End run" or saved and saved.ended and "Reopen run" or "Resume run")
+    if run then panel.finish:SetEnabled(not run.round, "Cancel or award this drop first.")
+    else panel.finish:SetEnabled(ready, reason) end
+    strip:Select(view, function(key)
+        return key ~= "pot" or pot, key == "roll" and data and data.sales and "Sales" or nil, blockedTab(key, run, data)
+    end)
+
+    -- Method's buttons sit far above the footer, so its messages take the heading's place.
     panel.error:ClearAllPoints()
-    if setup then panel.error:SetPoint("TOPLEFT", 14, -15) else panel.error:SetPoint("BOTTOMLEFT", 14, 5) end
-    panel.error:SetWidth(setup and 440 or 565)
-    if setup then
-        local f = panel.setup
-        local ready, reason = P.CanLead()
+    if view == "method" then panel.error:SetPoint("TOPLEFT", panel.setup, "TOPLEFT", 14, -12)
+    else panel.error:SetPoint("BOTTOMLEFT", 14, 5) end
+    if view == "method" then
+        local f, use = panel.setup, run and P.SheetToUse()
         if not ready then
             panel.replace = nil
             panel.error:SetText("")
         end
-        f.title:SetText(ready and "How will this group share loot?" or reason)
+        f.title:SetText(not ready and reason or run and "End the run to choose another method." or "How will this group share loot?")
         f.title:SetTextColor(unpack(ready and C.goldHi or C.errorC))
         -- Starting over drops the last run's awards, so the button that was clicked asks first.
         for _, mode in ipairs(P.modes) do
             local choice, asking = f.choices[mode[1]], panel.replace == mode[1]
             if choice then
-                choice:SetEnabled(ready, reason)
+                choice:SetSelected(run ~= nil and run.mode == mode[1])
+                choice:SetEnabled(ready and (not run or mode[1] == "sr" and use ~= nil), reason or "End this run first.")
                 choice:SetText(asking and "Confirm" or mode[2])
                 f.descriptions[mode[1]]:SetText(asking and "This deletes your last run and its awards." or mode[3])
                 f.descriptions[mode[1]]:SetTextColor(unpack(asking and C.errorC or C.mist))
             end
         end
-        f.resume:SetEnabled(ready, reason)
+        f.start:SetShown(not run or use ~= nil)
         f.start:SetEnabled(ready or not sheet, reason)
         f.start:SetText(not sheet and "Add a soft-reserve sheet"
+            or run and "Switch this run to SoftRes: " .. sheetName(sheet)
             or panel.replace == "sr" and "Confirm: delete the last run and start " .. sheetName(sheet)
             or (pausedOnSheet(sheet) and "Resume SoftRes: " or "Start SoftRes: ") .. sheetName(sheet))
-        f.resume:SetShown(saved ~= nil)
-        f.resume:SetText(saved and saved.ended and "Reopen run" or "Resume run")
-        f.history:SetShown(saved ~= nil)
-        f.sheet:SetEnabled(#SQ.SoftRes.Sheets() > 1, "Import another SQS1 sheet on Reserves.")
+        f.sheet:SetShown(f.start:IsShown())
+        f.sheet:SetEnabled(#SQ.SoftRes.Sheets() > 1, "Import another sheet under Reserves, in Sheets.")
         placeSetup(panel)
-        return
-    end
-    local title = modeName(data.mode)
-    if data.mode == "sr" then
-        title = title .. "   /   " .. (sheet and sheet.code == data.sheet and sheetName(sheet) or data.sheet)
-    end
-    if data.mode == "gold" then title = "GDKP   /   " .. data.pot .. "g pot" end
-    panel.method:SetText(title .. (run and "" or "   /   Last run"))
-    panel.post:SetShown(not not run)
-    panel.discord:SetShown(not not run)
-    panel.settings:SetShown(not not run)
-    panel.reserves:SetShown(data.mode == "sr")
-    panel.settings:SetText(panel.view == "rules" and (data.sales and "Sales" or "Rolls") or "Rules")
-    panel.history:SetShown(run ~= nil or data.sales ~= nil)
-    if data.sales then
-        panel.history:SetText(panel.view == "split" and "Sales" or "Split pot")
-    else
-        panel.history:SetText(panel.view == "history" and "Rolls" or "History")
-    end
-    panel.finish:SetText(run and "End run" or "Back")
-    panel.finish:SetEnabled(not run or not data.round, "Cancel or award this drop first.")
-    if panel.view == "rules" then showRules(panel.rules, data)
+    elseif view == "rules" then showRules(panel.rules, run)
+    elseif view == "options" then showOptions(panel.options, run)
     elseif sales then showSales(panel.sales, data)
-    else showBoard(panel.board, data, panel.view == "history" or panel.view == "split") end
+    else showBoard(panel.board, data, view) end
 end
 
 -- Alt-click a bag item to line it up for a roll. With no run yet, the item waits

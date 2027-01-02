@@ -1938,6 +1938,13 @@ function WowStub.ReservesTab(key)
     tab:GetScript("OnClick")(tab)
 end
 
+--- Clicks one of the PUG Loot tabs: method, roll, rules, history, options or pot.
+function WowStub.PugTab(key)
+    local tab = SideQuest.UI.panels["PUG Loot"].strip.tabs[key]
+    assert(tab:IsShown() and not tab.reason, key .. " tab can't be opened: " .. tostring(tab.reason))
+    tab:GetScript("OnClick")(tab)
+end
+
 --- Clicks the row of the addon's open menu with this text. False when there isn't one.
 function WowStub.PickMenu(text)
     local menu = SideQuest.UI.menu

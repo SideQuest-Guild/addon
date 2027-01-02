@@ -1229,7 +1229,7 @@ end
 function previews.discord(run)
     local link = P.Discord(run)
     if not link then return nil, "Add a Discord invite. Then this posts it, and so does Post rules." end
-    return { "Discord: " .. link }, "Change it under Rules."
+    return { "Discord: " .. link }
 end
 function previews.open(run, id, slots, copies)
     if P.HardReserved(id) then return previews.hard(run, id, slots and slots[1]) end

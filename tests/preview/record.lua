@@ -1440,15 +1440,31 @@ local VIEWS = {
         SideQuest.Loot.activeBid = bid
     end },
     { name = "pug-split", setup = function()
-        UI.panels["PUG Loot"].history:GetScript("OnClick")()
+        WowStub.PugTab("pot")
     end },
     { name = "pug-rules", setup = function()
         local bid = SideQuest.Loot.activeBid
         SideQuest.Loot.activeBid = nil
         assert(SideQuest.PugLoot.Start("boost"))
         UI.ShowTab("PUG Loot")
-        UI.panels["PUG Loot"].settings:GetScript("OnClick")()
+        WowStub.PugTab("rules")
         SideQuest.Loot.activeBid = bid
+    end },
+    { name = "pug-rules-msos", setup = function()
+        local bid = SideQuest.Loot.activeBid
+        SideQuest.Loot.activeBid = nil
+        assert(SideQuest.PugLoot.Start("msos"))
+        UI.ShowTab("PUG Loot")
+        WowStub.PugTab("rules")
+        SideQuest.Loot.activeBid = bid
+    end },
+    { name = "pug-options", setup = function() WowStub.PugTab("options") end },
+    { name = "pug-method", setup = function() WowStub.PugTab("method") end },
+    { name = "pug-history", setup = function()
+        local history = SideQuest.PugLoot.Run().history
+        history[1] = { id = 278202, character = "Demo2", score = 87, class = "Mage", spec = "Frost" }
+        history[2] = { id = 100, character = "Demo3", score = 64, class = "Warrior" }
+        WowStub.PugTab("history")
     end },
     { name = "ledger", setup = function() UI.ShowTab("Ledger") end },
     { name = "news", setup = function() UI.ShowTab("News") end },
@@ -1706,7 +1722,8 @@ for _, view in ipairs(VIEWS) do
         UI.panels.Reserves.picker:Hide()
         UI.panels.Reserves.chamber:Show()
     end
-    if view.name == "pug-loot" or view.name == "pug-ready" or view.name == "pug-rules" or view.name == "pug-split" then
+    if view.name == "pug-loot" or view.name == "pug-ready" or view.name == "pug-rules" or view.name == "pug-split"
+        or view.name == "pug-history" then
         SideQuest.PugLoot.Cancel()
         SideQuest.PugLoot.End()
     end

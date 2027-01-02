@@ -122,7 +122,7 @@ click **Whisper all** to remind everyone who still needs a pick.
 win the encounter or open loot with a known boss drop in that raid. Click its name to see picks again,
 or **Undo down** to correct it. Import **Copy for addon** to pick up a changed website plan.
 
-**Start loot** begins a SoftRes run on the open sheet and takes you to PUG Loot. **Reserves** there brings you back.
+**Start loot** begins a SoftRes run on the open sheet and takes you to PUG Loot. The **Reserves** page brings you back.
 A SoftRes run always uses the sheet open in Reserves.
 
 With Companion running, your own sheets stay in step. Raid loot goes to the website on every `/reload` or logout. An officer's website sheets, and the picks players make on them, arrive in game on `/reload`. Kills
@@ -272,9 +272,20 @@ As group leader or master looter, open **Raids > PUG Loot** (`/sq pug`) and choo
 Only the master looter can give out a drop through the loot window. Raiders need only the game.
 Guild Loot Council and its points stay separate.
 
+The page has the same tabs for every method, always in the same place:
+
+- **Method**: how the group shares loot. Start here.
+- **Roll**: call a roll, see the scores and award the drop. On AH Split this is **Sales**.
+- **Rules**: the timer, who gets greens and disenchants, points or priority lists, and your Discord invite.
+- **History**: who won what, and what's still to hand over.
+- **Options**: where rolls are called, the countdown, the drop list, and answers to your own loot pop-ups.
+- **Pot split**: what everyone gets, on AH Split and GDKP.
+
+**Post rules** and **End run** stay in the top right corner. A dimmed tab says why it can't be opened yet.
+
 Select a method, then click **Post rules** to explain it in raid or party chat. Choosing a method alone sends nothing.
 Hover any button that posts or whispers to read its exact message and where it goes before you click.
-Save a Discord invite under **Rules** and **Discord** posts it in one click, for every method and every run. **Post rules**
+Save a Discord invite under **Rules** and **Post link** there posts it, for every method and every run. **Post rules**
 and **Post to raid** include it too. A sheet that has its own invite uses that one.
 On a SoftRes run it also tells players they can whisper you `!sr [item link]`, and turns whispers on unless the sheet is locked.
 
@@ -283,8 +294,8 @@ On a SoftRes run it also tells players they can whisper you `!sr [item link]`, a
   **MS +1** also favors players with fewer main-spec wins before comparing main-spec rolls.
 - **AH Split**: start with everyone present. Enter each tradeable drop or check **DE mats** for a drop
   you disenchanted. Sell on the auction house yourself. Leave the amount blank until paid, then **Edit**
-  the entry and enter the total after fees. **Split pot** divides receipts among the starting roster.
-  Pay players manually. Use **Last run** for late sales before starting another run. No player bids.
+  the entry and enter the total after fees. **Pot split** divides receipts among the starting roster.
+  Pay players manually. Late sales can still be entered under **Sales** until you start another run. No player bids.
 - **SoftRes**: import the guild site's SQS1 export on **Reserves**, match names, then click **Start SoftRes**
   with your sheet's name on PUG Loot. Each reserve gives one roll. Hard reserves stay out. Unreserved drops use **MS > OS**.
   **Call HR** tells the group a drop is hard reserved. If nobody rolls, **Mark for DE** records the decision.
@@ -298,7 +309,7 @@ On a SoftRes run it also tells players they can whisper you `!sr [item link]`, a
   in North America, Europe and unknown regions.
 
 If you open raid loot before starting a run, click **Use sheet** beside an epic drop to roll by your active
-sheet, or **Set up** if you have none. After a reload, click **Resume** to continue your saved run. This
+sheet, or **Set up** if you have none. After a reload, click **Resume run** to continue your saved run. This
 restores the drop list without starting a roll. The list names your sheet and says when a run is not using
 it. **Use sheet** moves an Open roll, MS > OS or MS +1 run onto it and keeps the awards.
 
@@ -308,13 +319,13 @@ first. As master looter, click a player there to give it to them instead, or use
 without a roll. Both ask you to **Confirm**, and chat says it was your choice. After the roll closes, **Alt-Shift-click** gives the
 winner the item if master loot allows it. **Ctrl-Shift-click** marks an unclaimed MS > OS drop for DE.
 It does not cast a spell or transfer the item. Choose **Rolls** to review a tie or late roll. **Hide**
-or right-click an item to dismiss this list. Turn **Drop list** off in `/sq pug` to hide it for the run.
+or right-click an item to dismiss this list. Turn **Drop list** off under **Options** to hide it for the run.
 
 You can also click **Pick drop** to cycle through drops. For manual distribution, enter an
 item ID (not the icon ID) or Shift-click a bag item. If you're typing in chat or another field, finish
 there first. You don't need to focus the item field. **Alt-click** a bag item to open PUG Loot with it ready to roll.
 
-As master looter, click **Greens & blues to** on PUG Loot or the drop list and pick a player, for repair costs or disenchanting.
+As master looter, click **Greens & blues to** under **Rules** or on the drop list and pick a player, for repair costs or disenchanting.
 **Give all** hands them every green and blue in the window. Reserved items and the one being rolled stay put.
 
 On a SoftRes run, a drop only one player reserved shows **Only reserver** and a **Give** button, so nobody has to roll.
@@ -322,17 +333,17 @@ You need to be the master looter and they need to be in range. **Alt-click** the
 
 **Disenchanter**, in the same two places, picks who gets what nobody wants. Then an item marked for
 disenchant, or a roll that closed with nobody on it, shows **Give to DE**. Without one, **Mark DE** sets it aside and you
-hand it over yourself. **DE mats** on PUG Loot says what happens to the shards and crystals: rolled off, split, kept or
+hand it over yourself. **DE mats** under **Rules** says what happens to the shards and crystals: rolled off, split, kept or
 sent to the guild bank. It's kept for the next run. **Post rules** names both players and says where the mats go.
 
 Every button that hands out loot asks first: it changes to **Confirm**, and the second click sends the item.
 
-**Timer** cycles through 15, 30, 45 and 60 seconds.
+**Timer**, under **Rules**, cycles through 15, 30, 45 and 60 seconds.
 **Start roll** waits for the item link, then posts the rules and time left. Raid leaders and assistants
-can switch between raid warning and raid chat. Other master looters use group chat.
+can switch between raid warning and raid chat under **Options**. Other master looters use group chat.
 A roll between reservers, or a tiebreak, ends by itself once everyone in it has rolled or passed.
 **Warn again** repeats the call without resetting the timer. The last five seconds count down in chat
-unless you turn off **Countdown**. **Stop roll** closes early and keeps the results. Check the winner,
+unless you turn off **Countdown** under **Options**. **Stop roll** closes early and keeps the results. Check the winner,
 class, spec and eligibility. An unknown spec means SideQuest could not confirm it. It does not block a win.
 
 During a run, server rolls up to 10 seconds early or late appear above the scores. Click **Add roll**
@@ -358,7 +369,7 @@ To overrule the rolls, click any player in the list, then **Award**. **Back** re
 the item aside instead and asks you to confirm. Both work before or after the roll closes, tell the group, and
 charge no points or bids.
 
-**Rules** also controls optional auto loot and can answer your own Group Loot pop-ups: enter an item and choose
+**Options** also controls optional auto loot and can answer your own Group Loot pop-ups: enter an item and choose
 Need, Greed or Pass. Choose **Ask** to get the pop-up back. Leaving the group, reloading or opening a guild bid pauses the run. Resume it to keep the same rules
 and history. **End run** clears automation. **Reopen run** continues a run you ended by mistake. Starting a new
 run replaces this character's last run.
