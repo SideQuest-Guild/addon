@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.29.0 (2027-01-01)
+
+### New
+
+- An item can take no reserves, so everyone rolls when it drops
+
 ## v0.28.3 (2027-01-01)
 
 ### New
