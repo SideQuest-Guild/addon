@@ -95,6 +95,8 @@ local function onItemTooltip(tooltip, data)
                 tooltip:AddLine("Soft reserved: " .. joinCapped(reservers, function(r)
                     return shortName(r.character) .. (r.count > 1 and (" x" .. r.count) or "")
                 end), tipColor())
+            elseif SoftRes.IsOpen(sheet, itemId) then
+                tooltip:AddLine(SoftRes.OPEN, tipColor())
             end
         end
     end

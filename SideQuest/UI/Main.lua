@@ -4972,6 +4972,7 @@ function reserveUI.picker(panel)
         return { browsing = true, open = view, raids = { raid }, left = 0, max = 0, multi = 0, total = 0, missing = 0,
             custom = sheet and sheet.items or {}, hosting = lr.CanHost() and not lr.IsOpen(),
             sheet = sheet, hard = function(id) return sheet ~= nil and sr.IsHard(sheet, id) end,
+            openRoll = function(id) return sheet ~= nil and sr.IsOpen(sheet, id) end,
             classes = function(id) if sheet then return sr.Classes(sheet, id) end return SideQuest.PugRoster.ItemClasses(id) end,
             cap = function(id) return sheet and sr.Cap(sheet, id) end,
             names = function(id)
@@ -5264,12 +5265,14 @@ function reserveUI.picker(panel)
     -- "Paladin only", "2 of 3 players", "main tank first"
     local function rulesOf(view, id, players)
         local parts, classes = {}, view.classes and view.classes(id)
-        if classes then
+        local openRoll = view.openRoll(id)
+        if openRoll then parts[1] = sr.OPEN
+        elseif classes then
             local names = {}
             for i, class in ipairs(classes) do names[i] = SideQuest.PugRoster.ClassName(class) end
             parts[1] = table.concat(names, "/") .. " only"
         end
-        local cap = view.cap and view.cap(id)
+        local cap = not openRoll and view.cap and view.cap(id)
         if cap then parts[#parts + 1] = (view.blind and "" or players .. " of ") .. cap .. (cap == 1 and " player" or " players") end
         local rule = view.sheet and view.sheet.itemRules and view.sheet.itemRules[id]
         if rule and rule.note and not view.hard(id) then parts[#parts + 1] = rule.note end
@@ -5361,7 +5364,7 @@ function reserveUI.picker(panel)
             r.icon:SetTexture(select(5, C_Item.GetItemInfoInstant(id)))
             r.name:SetText(name or SideQuest.ItemName(id))
             r.name:SetTextColor(unpack(QUALITY_COLOR[quality] or C.ink))
-            local hard, mine, names, copies = view.hard(id), lr.Mine(view, id), {}, {}
+            local hard, openRoll, mine, names, copies = view.hard(id), view.openRoll(id), lr.Mine(view, id), {}, {}
             for _, character in ipairs(view.names(id)) do
                 if not copies[character] then names[#names + 1] = character end
                 copies[character] = (copies[character] or 0) + 1
@@ -5382,7 +5385,7 @@ function reserveUI.picker(panel)
             r.who:SetTextColor(unpack(hard and C.gold or mine > 0 and C.ink or C.mist))
             local edge = leads and 146 or 0
             local canPick = not hard and (view.accepting or view.mine) and not view.locked and not lr.Pending(id)
-            r.pick:SetShown(not hard and not view.browsing)
+            r.pick:SetShown(not hard and not openRoll and not view.browsing)
             r.pick:ClearAllPoints()
             r.pick:SetPoint("RIGHT", -edge - 76, 0)
             r.pick.label:SetText(lr.Pending(id) and "..." or mine > 0 and view.multi > mine and "Again" or "Reserve")
@@ -5398,9 +5401,9 @@ function reserveUI.picker(panel)
             r.hr:SetShown(leads == true)
             local de = hard and view.sheet and sr.Fate(view.sheet, id) == "de"
             r.hr.label:SetText(byRule and (de and "DE by type" or "HR by type") or de and "Disenchant" or hard and "Hard reserved"
-                or "Reservable")
-            r.hr:SetSelected(hard)
-            r.hr:SetEnabled(not byRule and (hard or #names == 0))
+                or openRoll and "No reserve" or "Reservable")
+            r.hr:SetSelected(hard or openRoll)
+            r.hr:SetEnabled(not byRule and (hard or openRoll or #names == 0))
             r.hr:SetScript("OnClick", function()
                 local sheet = ensureSheet()
                 if not sheet then return end

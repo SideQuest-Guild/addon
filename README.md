@@ -166,7 +166,8 @@ instructions, before each boss and when the item drops.
 **Lock picks** stops players from taking back a pick they made in game. You still can.
 
 Everything hard reserved is called out by name. **Post instructions**, **Post to raid** and **Post rules** send a
-`HARD RESERVED` and a `FOR DISENCHANT` line for the rest of the run, and **Post next** and **Post SRs** start with that boss's hard reserves.
+`HARD RESERVED`, a `FOR DISENCHANT` and a `NO RESERVES, EVERYONE ROLLS` line for the rest of the run, and **Post next** and
+**Post SRs** start with that boss's own.
 
 Hover a reserve to inspect it, click to open the item or Shift-click to link it in chat. **Options**
 controls tooltip details, group filtering, names in roll calls, the roll window and personal `!sr` replies.
@@ -182,8 +183,9 @@ and under **Rules**:
 
 - **SRs each** sets the picks per player. **Per item** is how often one player may reserve the same item: 1 is no
   doubles. A sheet that's already on the website takes its SR limit, and whether doubles are allowed, from there.
-- Click **Reservable** beside an item once for **Hard reserved**, twice for **Disenchant**. The list on the left jumps
-  to a boss and counts its HRs.
+- Click **Reservable** beside an item once for **Hard reserved**, twice for **Disenchant**, three times for **No
+  reserve**: nobody can reserve it and everyone rolls when it drops. The list on the left jumps to a boss and counts its
+  HRs.
 - **Players who may reserve the same item**, under **Rules**, stops an item once that many have it. **Extra reserves** gives a role
   or a class 1 to 3 more each. A player's role is the one set in the group, or else what their spec is for.
 - The dots beside an item hold its own note, number of players and classes. A note like "main tank first" shows in the

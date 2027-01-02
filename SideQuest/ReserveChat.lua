@@ -201,7 +201,8 @@ local function who(sheet, character, ids)
         end
         local item = label(ids[i])
         if #names > 0 then say(character, item .. ": ", names)
-        else say(character, item .. (sr.IsHard(sheet, ids[i]) and ": " .. sr.HardLabel(sheet, ids[i]):lower() .. "." or ": nobody.")) end
+        else say(character, item .. ": " .. (sr.IsHard(sheet, ids[i]) and sr.HardLabel(sheet, ids[i]):lower()
+            or sr.IsOpen(sheet, ids[i]) and sr.OPEN:lower() or "nobody") .. ".") end
     end
 end
 

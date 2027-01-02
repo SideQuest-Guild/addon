@@ -361,7 +361,7 @@ return function(h)
                 for _, id in ipairs(b.items) do if not sheet.hard_reserves[id] then assert(sr.ChangePick(sheet, { id = id })) end end
             end
             h.assertEq(#sr.HardLines(sheet), 4)
-            h.assertTrue(sr.HardLines(sheet)[4]:find("More is hard reserved", 1, true) ~= nil)
+            h.assertTrue(sr.HardLines(sheet)[4]:find("There's more than fits here", 1, true) ~= nil)
         end)
         kind.test = real
         if not ok then error(err, 0) end
@@ -429,6 +429,52 @@ return function(h)
         h.assertTrue(not new.hard_reserves[278271] and not new.de[278271])
         sr.CycleKind(new, "cheap")
         h.assertEq(sr.Fate(new, 1234), nil)
+    end)
+
+    test("an item can take no reserves at all, so everyone rolls", function()
+        local sr, lr, sheet = start(1)
+        local item, boss = { id = 278271 }, nil
+        for _, b in ipairs(SideQuest.Data.RAID_DROPS["Hyjal Summit"]) do
+            for _, id in ipairs(b.items) do if id == item.id then boss = boss or b.name end end
+        end
+        assert(sr.SetItemRule(sheet, item.id, "note", "one mount each"))
+        for _ = 1, 3 do assert(sr.CycleItem(sheet, item)) end
+        h.assertTrue(sr.IsOpen(sheet, item.id) and not sr.IsHard(sheet, item.id) and not sheet.de[item.id])
+        local ok, reason = sr.ChangePick(sheet, item, LEGS)
+        h.assertTrue(not ok and reason:find("No reserves", 1, true) == 1, reason)
+        assert(lr.SetOpen(true))
+        ok, reason = lr.Take(LEGS, item.id)
+        h.assertTrue(not ok and reason:find("Everyone rolls", 1, true) ~= nil, reason)
+
+        local line = "NO RESERVES, EVERYONE ROLLS: " .. L[278271] .. " (one mount each)"
+        local lines = sr.HardLines(sheet)
+        h.assertEq(lines[#lines], line)
+        WowStub.chatLog = {}
+        assert(sr.PostBoss(boss))
+        local posted = false
+        for _, m in ipairs(WowStub.chatLog) do posted = posted or m.msg == boss .. " - " .. line end
+        h.assertTrue(posted, "called out before the pull")
+
+        -- To the website and back.
+        local payload = { v = 1, code = "abcdefgh", raid = "Hyjal Summit", reserves = 2, hard_reserves = {}, entries = {},
+            limits = { v = 1, items = { { id = item.id, open = true } } } }
+        assert(sr.Import(payload, sheet))
+        local new = sr.ActiveSheet()
+        h.assertTrue(sr.IsOpen(new, item.id))
+        local with = sr.PicksKey(payload)
+        payload.limits.items[1].open = nil
+        h.assertTrue(with ~= sr.PicksKey(payload), "a change the sync has to notice")
+
+        -- One more click takes it back. Hard reserving it by hand comes first and clears the mark.
+        assert(sr.CycleItem(new, item))
+        h.assertTrue(not sr.IsOpen(new, item.id) and new.itemRules[item.id] == nil)
+        assert(sr.ChangePick(new, item, LEGS))
+        assert(sr.ChangePick(new, item, LEGS, true))
+        assert(sr.SetItemRule(new, item.id, "open", true))
+        assert(sr.ChangePick(new, item))
+        h.assertTrue(sr.IsHard(new, item.id) and not sr.IsOpen(new, item.id))
+        assert(sr.ChangePick(new, item, nil, true))
+        h.assertTrue(not sr.IsOpen(new, item.id), "the old mark is gone")
     end)
 
     test("Players: extra SR and unlock for the named player", function()

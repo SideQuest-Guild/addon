@@ -60,7 +60,8 @@ local function readLimits(sheet, limits)
         if type(row) == "table" and type(row.id) == "number" then
             local classes = {}
             for _, class in ipairs(rows(row.classes)) do if type(class) == "string" then classes[#classes + 1] = class end end
-            local rule = { cap = number(row.cap, 40), note = whyText(row.note), classes = #classes > 0 and classes or nil }
+            local rule = { cap = number(row.cap, 40), note = whyText(row.note), classes = #classes > 0 and classes or nil,
+                open = row.open == true or nil }
             sheet.de[row.id] = row.de == true or nil
             sheet.itemRules[row.id] = next(rule) and rule or nil
         end
@@ -84,7 +85,7 @@ local function limitsFor(sheet)
     if #kinds > 0 then limits.de_kinds = kinds end
     if sheet.why and next(sheet.why) then limits.why = { hr = sheet.why.hr, de = sheet.why.de, kinds = sheet.why.kinds } end
     for id, rule in pairs(sheet.itemRules or {}) do
-        if rule.cap or rule.note or rule.classes and #rule.classes > 0 then ids[id] = true end
+        if rule.cap or rule.note or rule.open or rule.classes and #rule.classes > 0 then ids[id] = true end
     end
     for id in pairs(sheet.de or {}) do if sheet.hard_reserves[id] then ids[id] = true end end
     local items = {}
@@ -92,7 +93,8 @@ local function limitsFor(sheet)
         local rule = sheet.itemRules and sheet.itemRules[id] or {}
         items[#items + 1] = { id = id, cap = rule.cap, note = rule.note,
             classes = rule.classes and #rule.classes > 0 and rule.classes or nil,
-            de = sheet.de and sheet.de[id] and sheet.hard_reserves[id] or nil }
+            de = sheet.de and sheet.de[id] and sheet.hard_reserves[id] or nil,
+            open = rule.open and not sheet.hard_reserves[id] or nil }
     end
     table.sort(items, function(a, b) return a.id < b.id end)
     if #items > 0 then limits.items = items end
@@ -126,7 +128,7 @@ local function limitsKey(payload)
     if limits.de_kinds and #limits.de_kinds > 0 then parts[#parts + 1] = "de_kinds=" .. table.concat(limits.de_kinds, ",") end
     for _, row in ipairs(limits.items or {}) do
         parts[#parts + 1] = table.concat({ row.id, row.cap or "", row.note or "", table.concat(row.classes or {}, ","),
-            row.de and "de" or "" }, ":")
+            row.de and "de" or row.open and "open" or "" }, ":")
     end
     for _, row in ipairs(limits.bonus or {}) do parts[#parts + 1] = row.who .. ":" .. row.name:lower() .. ":" .. row.n end
     return table.concat(parts, ";")
@@ -360,6 +362,7 @@ local function describe(before, after)
         local a, b = hadRules[id] or {}, hasRules[id] or {}
         if a.cap ~= b.cap then add(b.cap and "%s: up to %d players" or "%s: no player limit of its own", itemName(id), b.cap) end
         if a.note ~= b.note then add("%s: %s", itemName(id), b.note and "note \"" .. b.note .. "\"" or "note removed") end
+        if a.open ~= b.open then add(b.open and "%s: no reserves, everyone rolls" or "%s: can be reserved again", itemName(id)) end
         if table.concat(a.classes or {}, ",") ~= table.concat(b.classes or {}, ",") then
             add("%s: %s", itemName(id), b.classes and #b.classes > 0 and "only " .. table.concat(b.classes, ", "):lower() or "any class")
         end
@@ -1277,6 +1280,13 @@ function SoftRes.IsHard(sheet, id)
     return SoftRes.HardKind(sheet, id) ~= nil and #SoftRes.Reservers(sheet, id) == 0
 end
 
+--- Nobody can reserve it and everyone rolls when it drops. Hard reserving it, or its whole type, comes first.
+function SoftRes.IsOpen(sheet, id)
+    local rule = sheet.itemRules and sheet.itemRules[id]
+    return rule ~= nil and rule.open == true and not SoftRes.IsHard(sheet, id)
+end
+SoftRes.OPEN = "No reserves, everyone rolls"
+
 local function editRules(sheet, change)
     sheet.rules = sheet.rules or { late = "full", hr = {} }
     change(sheet.rules)
@@ -1429,13 +1439,14 @@ function SoftRes.SetCap(sheet, n)
     return true
 end
 
---- Changes one item's own rules: `cap` (0 is the sheet's), `class` (toggled) or `note`.
+--- Changes one item's own rules: `cap` (0 is the sheet's), `class` (toggled), `note` or `open` (nobody can reserve it).
 function SoftRes.SetItemRule(sheet, id, key, value)
     local ok, reason = own(sheet)
     if not ok then return false, reason end
     sheet.itemRules = sheet.itemRules or {}
     local rule = sheet.itemRules[id] or {}
     if key == "cap" then rule.cap = value > 0 and math.min(40, value) or nil
+    elseif key == "open" then rule.open = value or nil
     elseif key == "note" then
         value = whyText(value)
         if rule.note == value then return true end
@@ -2265,6 +2276,7 @@ local function canReserve(sheet, entry, id, slot)
     if sheet.hard_reserves[id] then return false, "Hard reserved. Remove the HR first." end
     local kind = SoftRes.HardKind(sheet, id)
     if kind then return false, "All " .. kind .. " are hard reserved. Change this under Rules." end
+    if SoftRes.IsOpen(sheet, id) then return false, "No reserves on this item. Change this under Pick items." end
     if entry and not sheet.allow_double then
         for i, pick in ipairs(entry.items) do
             if i ~= slot and pick == id then return false, "Double reserves are off." end
@@ -2332,6 +2344,11 @@ function SoftRes.ChangePick(sheet, item, player, remove, label)
         if not remove and #SoftRes.Reservers(sheet, id) > 0 then return false, "Remove the soft reserves first." end
         sheet.hard_reserves[id] = not remove or nil
         if sheet.de then sheet.de[id] = nil end
+        local rule = sheet.itemRules and sheet.itemRules[id]
+        if rule then
+            rule.open = nil
+            if not next(rule) then sheet.itemRules[id] = nil end
+        end
     elseif remove then
         for _, entry in ipairs(sheet.entries) do
             if entry.character == player then
@@ -2365,13 +2382,20 @@ function SoftRes.ChangePick(sheet, item, player, remove, label)
     return true, (remove and "Removed " or "Added ") .. (player and "SR for " .. player or "HR") .. ": " .. (item.name or SideQuest.ItemName(id))
 end
 
---- Reservable -> hard reserved -> for disenchant -> reservable, for one item.
+--- Reservable -> hard reserved -> for disenchant -> no reserves -> reservable, for one item.
 function SoftRes.CycleItem(sheet, item)
     local id = item.id
-    if not sheet.hard_reserves[id] then return SoftRes.ChangePick(sheet, item) end
-    if sheet.de and sheet.de[id] then return SoftRes.ChangePick(sheet, item, nil, true) end
+    local open = SoftRes.IsOpen(sheet, id)
+    if not open and not sheet.hard_reserves[id] then return SoftRes.ChangePick(sheet, item) end
     local ok, message = canEditPick(sheet, item)
     if not ok then return false, message end
+    if open or sheet.de and sheet.de[id] then
+        sheet.hard_reserves[id] = nil
+        if sheet.de then sheet.de[id] = nil end
+        ok, message = SoftRes.SetItemRule(sheet, id, "open", not open)
+        if not ok then return false, message end
+        return true, (open and "Reservable: " or SoftRes.OPEN .. ": ") .. (item.name or SideQuest.ItemName(id))
+    end
     sheet.de = sheet.de or {}
     sheet.de[id] = true
     edited(sheet)
@@ -2538,14 +2562,44 @@ local function hardItem(sheet, id, name)
     return chatItem(id, name) .. (why and " (" .. why .. ")" or "")
 end
 
+local FATES = { "hr", "de", "open" } -- in the order they're posted
+local FATE_NAMES = { hr = "HARD RESERVED", de = "FOR DISENCHANT", open = "NO RESERVES, EVERYONE ROLLS" }
+
 -- The general reason goes in front only when something behind it has none of its own.
 local function hardPrefix(sheet, fate, general)
-    return (fate == "de" and "FOR DISENCHANT" or "HARD RESERVED") .. (general and SoftRes.Why(sheet, fate) or "") .. ": "
+    return FATE_NAMES[fate] .. (general and SoftRes.Why(sheet, fate) or "") .. ": "
 end
 
---- What's hard reserved for the rest of the run, as group chat lines. None when nothing is.
+-- The raid's drops from one boss.
+local function dropsOf(sheet, name)
+    for _, boss in ipairs(SideQuest.Data.RAID_DROPS[raidFor(sheet)] or {}) do
+        if boss.name == name then return boss.items end
+    end
+    return {}
+end
+
+-- What everyone rolls for on the bosses still to come, in their order, then what no boss is known to drop.
+local function openItems(sheet, groups)
+    local out, known, added, rest = {}, {}, {}, {}
+    for _, group in ipairs(groups) do
+        for _, id in ipairs(dropsOf(sheet, group.name)) do
+            known[id] = true
+            if not group.hidden and not group.down and not added[id] and SoftRes.IsOpen(sheet, id) then
+                added[id], out[#out + 1] = true, id
+            end
+        end
+    end
+    for id in pairs(sheet.itemRules or {}) do
+        if not known[id] and SoftRes.IsOpen(sheet, id) then rest[#rest + 1] = id end
+    end
+    table.sort(rest)
+    for _, id in ipairs(rest) do out[#out + 1] = id end
+    return out
+end
+
+--- What nobody can reserve for the rest of the run, as group chat lines. None when everything can be.
 function SoftRes.HardLines(sheet)
-    local parts, lines, general = { hr = {}, de = {} }, {}, {}
+    local parts, lines, general = { hr = {}, de = {}, open = {} }, {}, {}
     local reasons = sheet.why and sheet.why.kinds or {}
     for _, kind in ipairs(SoftRes.KINDS) do
         local on, de = SoftRes.KindOn(sheet, kind.key)
@@ -2555,7 +2609,8 @@ function SoftRes.HardLines(sheet)
             general[fate] = general[fate] or not why
         end
     end
-    for _, group in ipairs(SoftRes.BossGroups(sheet, true)) do
+    local groups = SoftRes.BossGroups(sheet, true)
+    for _, group in ipairs(groups) do
         for _, hit in ipairs(group.hits) do
             if hit.hard and not group.hidden and not group.down then
                 local fate = SoftRes.Fate(sheet, hit.item.id) or "hr"
@@ -2564,14 +2619,15 @@ function SoftRes.HardLines(sheet)
             end
         end
     end
-    for _, fate in ipairs({ "hr", "de" }) do
+    for _, id in ipairs(openItems(sheet, groups)) do table.insert(parts.open, hardItem(sheet, id)) end
+    for _, fate in ipairs(FATES) do
         for _, line in ipairs(#parts[fate] > 0 and packLines(hardPrefix(sheet, fate, general[fate]), parts[fate], ", ") or {}) do
             lines[#lines + 1] = line
         end
     end
     if #lines > MAX_HARD_LINES then
         for i = #lines, MAX_HARD_LINES, -1 do lines[i] = nil end
-        lines[#lines + 1] = "More is hard reserved than fits here. Ask, or check the sheet" .. (sheet.url and ": " .. sheet.url or ".")
+        lines[#lines + 1] = "There's more than fits here. Ask, or check the sheet" .. (sheet.url and ": " .. sheet.url or ".")
     end
     return lines
 end
@@ -2686,7 +2742,7 @@ end
 
 local function pullLines(sheet, group)
     local prefix = chatText(group.name) .. " - "
-    local lines, line, hard, soft, had = {}, prefix, { hr = {}, de = {} }, {}, {}
+    local lines, line, hard, soft, had = {}, prefix, { hr = {}, de = {}, open = {} }, {}, {}
     local general = {}
     local function add(fate, id, name)
         table.insert(hard[fate], hardItem(sheet, id, name))
@@ -2697,13 +2753,12 @@ local function pullLines(sheet, group)
         if hit.hard then add(SoftRes.Fate(sheet, hit.item.id) or "hr", hit.item.id, hit.item.name)
         else soft[#soft + 1] = hit end
     end
-    -- What a type rule ("all BoE epics") takes from this boss.
-    for _, boss in ipairs(SideQuest.Data.RAID_DROPS[raidFor(sheet)] or {}) do
-        for _, id in ipairs(boss.name == group.name and boss.items or {}) do
-            if not had[id] and SoftRes.IsHard(sheet, id) then add(SoftRes.Fate(sheet, id), id) end
-        end
+    -- What a type rule ("all BoE epics") takes from this boss, and what everyone rolls for.
+    for _, id in ipairs(dropsOf(sheet, group.name)) do
+        local fate = not had[id] and (SoftRes.IsHard(sheet, id) and SoftRes.Fate(sheet, id) or SoftRes.IsOpen(sheet, id) and "open")
+        if fate then add(fate, id) end
     end
-    for _, fate in ipairs({ "hr", "de" }) do
+    for _, fate in ipairs(FATES) do
         for _, text in ipairs(#hard[fate] > 0 and packLines(prefix .. hardPrefix(sheet, fate, general[fate]), hard[fate], ", ") or {}) do
             lines[#lines + 1] = text
         end

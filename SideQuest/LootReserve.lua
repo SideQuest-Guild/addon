@@ -185,8 +185,10 @@ local CLASS_BIT = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16
 
 -- What LootReserve should know about one item, in its own shorthand: "-" can't be reserved, "+" isn't in its list,
 -- C = classes, L = most reserves. It counts reserves and we count players, so L only goes out when that's the same.
+-- "N" is ours, and LootReserve skips it: it can't be reserved because everyone rolls, not because it's hard reserved.
 local function condition(sheet, id, known)
     if sr.IsHard(sheet, id) then return "-" end
+    if sr.IsOpen(sheet, id) then return "-N" end
     local text, rule, mask = known and "" or "+", sheet.itemRules and sheet.itemRules[id], 0
     for _, class in ipairs(rule and rule.classes or {}) do mask = mask + (CLASS_BIT[class] or 0) end
     local cap = sr.CopyLimit(sheet) == 1 and sr.Cap(sheet, id)
@@ -460,6 +462,7 @@ local function take(character, id)
     local sheet = hostSheet()
     if not sheet or not host.accepting then return RESERVE.closed end
     if sr.IsHard(sheet, id) then return RESERVE.item end
+    if sr.IsOpen(sheet, id) then return RESERVE.item, "Nobody can reserve that one. Everyone rolls for it." end
     local member = memberOf(character)
     local entry = sr.EntryFor(sheet, character)
     local blocked = sr.Blocked(sheet, member or { class = entry and entry.class }, entry, id)
@@ -550,14 +553,16 @@ local function mirror()
 end
 
 local function conditions(text)
-    local hard, custom, classes, caps = {}, {}, {}, {}
+    local hard, custom, classes, caps, open = {}, {}, {}, {}, {}
     for _, row in ipairs(list(text, ";")) do
         local id, packed = row:match("^(%d+)=(.*)$")
         id = tonumber(id)
-        if id and packed:find("-", 1, true) then hard[id] = true elseif id and packed:find("+", 1, true) then custom[id] = true end
+        if id and packed == "-N" then open[id] = true
+        elseif id and packed:find("-", 1, true) then hard[id] = true
+        elseif id and packed:find("+", 1, true) then custom[id] = true end
         if id then classes[id], caps[id] = tonumber(packed:match("C(%d+)")), tonumber(packed:match("L(%d+)")) end
     end
-    return hard, custom, classes, caps
+    return hard, custom, classes, caps, open
 end
 
 local function onSessionInfo(member, raw, p)
@@ -592,7 +597,7 @@ local function onSessionInfo(member, raw, p)
             end
         end
     end
-    s.hard, s.custom, s.classes, s.caps = conditions(p[9] or "")
+    s.hard, s.custom, s.classes, s.caps, s.openRoll = conditions(p[9] or "")
     for _, row in ipairs(list(p[13], ";")) do
         local name, out = row:match("^(.-)=(%d)")
         if name and SQ.NormalizeName(name) == mine then s.out = out == "1" end
@@ -835,7 +840,7 @@ end
 --------------------------------------------------------------------------
 
 --- What the pick window shows, or nil when nobody has a sheet open: { host, mine, accepting, raids, left, max, locked,
--- out, multi, total, missing, hard(id), names(id), custom }.
+-- out, multi, total, missing, hard(id), openRoll(id), names(id), custom }.
 function LR.View()
     local sheet = hostSheet()
     if not sheet and not session and sr.ActiveSheet() and IsInGroup() and SQ.PugRoster.CanRunLoot()
@@ -848,7 +853,7 @@ function LR.View()
         return { mine = true, host = me(), sheet = sheet, accepting = LR.IsOpen(), raids = { sheet.raid },
             left = left(sheet, entry, me()), max = sr.PickLimit(sheet, entry, me()), multi = multi(sheet),
             ends = LR.IsOpen() and host.ends or nil, out = host and host.out[me()], total = s and s.total or 0, missing = s and s.missing or 0, custom = sheet.items,
-            hard = function(id) return sr.IsHard(sheet, id) end,
+            hard = function(id) return sr.IsHard(sheet, id) end, openRoll = function(id) return sr.IsOpen(sheet, id) end,
             classes = function(id) return sr.Classes(sheet, id) end, cap = function(id) return sr.Cap(sheet, id) end,
             names = function(id)
                 local names = {}
@@ -865,6 +870,7 @@ function LR.View()
         max = session.max, locked = session.locked, out = session.out, multi = session.multi, total = session.total,
         missing = session.missing, blind = session.blind, custom = custom, ends = session.accepting and session.ends or nil,
         hard = function(id) return session.hard[id] == true end, cap = function(id) return session.caps[id] end,
+        openRoll = function(id) return session.openRoll[id] == true end,
         classes = function(id)
             local mask, classes = session.classes[id] or 0, {}
             for _, class in ipairs(SQ.PugRoster.CLASSES) do
